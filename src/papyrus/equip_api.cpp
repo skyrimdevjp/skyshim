@@ -142,7 +142,9 @@ namespace skyshim::papyrus
 		const auto equipSlotTypeID = static_cast<RE::VMTypeID>(RE::FormType::EquipSlot);
 		const bool registered = a_vm->RegisterObjectType(equipSlotTypeID, "EquipSlot");
 
-		// 診断: 登録の結果と、型が実際に解決できるか(解決できないと、戻り値の型が「なし」になり、宣言と一致しない)。
+		// 型の登録のあと、その型を、ID と名前で、実際に解決しておく(必要な手順)。関数を作るとき、戻り値の型を ID から引くため、
+		// ここで解決しておかないと、戻り値の型が「なし」になり、宣言と一致しない(1.7.104 の実機で、解決を入れたところ、エラーが消えた)。
+		// 結果は、確認用に skyshim.log へも出す(EQUIPSLOT_TYPE の行)。
 		{
 			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> byID;
 			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> byName;
