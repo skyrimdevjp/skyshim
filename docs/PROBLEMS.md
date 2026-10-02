@@ -763,7 +763,8 @@ stack:
 - SKSE は、起動時に、フォームの種類(EquipSlot)に型名を結び付けている。Skyshim では、この登録が未実装だった(`STATUS.md` に、懸念として残していた)。
 
 **修正**
-- 関数を登録する前に、`a_vm->RegisterObjectType(FormType::EquipSlot, "EquipSlot")` を呼ぶ(`src\papyrus\equip_api.cpp`)。
+- 関数を登録する前に、`a_vm->RegisterObjectType(FormType::EquipSlot, "EquipSlot")` を呼び、さらに、その型を ID と名前で解決しておく(`GetScriptObjectType`、`GetTypeIDForScriptObject`)(`src\papyrus\equip_api.cpp`)。
+- 型の登録だけでは、エラーは消えなかった。登録の直後に、型を解決する呼び出しを入れたところ、1.7.104 の実機で、エラーが消えた(`EQUIPSLOT_TYPE` の行を出す診断として入れたものが、効いた)。関数を作るときに、戻り値の型を ID から引くため、先に解決しておく必要があると考えている。
 
 **確認**
 - `Papyrus.0.log` に、`GetEquipType ... does not match existing signature` が出なくなること。
