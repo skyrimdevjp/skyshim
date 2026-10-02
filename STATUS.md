@@ -249,3 +249,9 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   "EquipSlot" (it was the open risk noted earlier; never implemented). Fix: a_vm->RegisterObjectType(FormType::EquipSlot, "EquipSlot") before registering the equip natives (equip_api.cpp).
 - 1.7.104 (second PC): with c893552 (register EquipSlot + resolve it by ID and by name, with the EQUIPSLOT_TYPE log line) the GetEquipType signature error is gone from Papyrus.0.log.
   The registration alone (c6aef97) was not enough; resolving the type right after registering is what fixed it. Kept as a required step (equip_api.cpp). In-game check of spell hand slots in favorites groups: pending.
+
+## 1.7.104: favorites groups do not work (2026-10-03) - diagnostics added
+- User (second PC, MO2): MCM, translation, inventory, favorites display, crafting, map (wheel, F key to move), HUD widget all work. In the favorites menu the A/D keys do not switch groups and
+  items cannot be assigned to groups (same symptom as on 1.5.97 before ExtendData / the input sink fix; see "ExtendData first cut").
+- Two candidate causes: (1) input: the BSInputDeviceManager sink or ButtonEvent layout on 1.7.104, so skse.GetLastKeycode returns 0; (2) ExtendData: FavoritesMenu::favorites / ItemList layout on 1.7.104,
+  so formId is never set on the entries. Added log lines: DIAG_INPUT_BUTTON, DIAG_GETLASTKEYCODE, DIAG_ITEMLIST, DIAG_FAVORITES (first few occurrences only).

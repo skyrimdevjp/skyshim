@@ -6,6 +6,7 @@
 
 #include "RE/Skyrim.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,7 @@ namespace skyshim::events
 		std::chrono::steady_clock::time_point g_remapStart;
 		// 最後に押した、または離したキーの番号と操作名(SkyUI は skse.GetLastKeycode / GetLastControl で読む)。
 		std::int32_t g_lastKeyDown = 0, g_lastKeyUp = 0;
+		void (*g_diagLog)(const char*, ...) = nullptr;  // 診断用(SetLog で設定)
 		std::string  g_lastControlDown, g_lastControlUp;
 
 		RE::BSScript::IVirtualMachine* VM()
@@ -135,6 +137,13 @@ namespace skyshim::events
 					auto* button = e->AsButtonEvent();
 					if (!button || !(button->IsDown() || button->IsUp())) continue;
 					const auto key = KeyCode(button);
+
+					// 診断: ボタンの入力が、このシンクに届いているか(最初の数回だけ)。
+					static std::atomic<int> s_seen{ 0 };
+					if (g_diagLog && button->IsDown() && s_seen++ < 12)
+						g_diagLog("DIAG_INPUT_BUTTON device=%d idCode=%u key=%d control=%s", static_cast<int>(button->GetDevice()),
+							static_cast<unsigned>(button->GetIDCode()), key, button->QUserEvent().c_str() ? button->QUserEvent().c_str() : "");
+
 					if (key < 0) continue;
 					const std::string control = button->QUserEvent().c_str() ? button->QUserEvent().c_str() : "";
 					if (button->IsDown()) {
@@ -217,11 +226,20 @@ namespace skyshim::events
 		g_remapStart = std::chrono::steady_clock::now();
 	}
 
+	void SetLog(void (*a_log)(const char*, ...)) { g_diagLog = a_log; }
+
 	// 最後に押した(a_isDown が真)、または離したキーの番号。
 	std::int32_t LastKeycode(bool a_isDown)
 	{
-		std::lock_guard l(g_mutex);
-		return a_isDown ? g_lastKeyDown : g_lastKeyUp;
+		std::int32_t key;
+		{
+			std::lock_guard l(g_mutex);
+			key = a_isDown ? g_lastKeyDown : g_lastKeyUp;
+		}
+		// 診断: SkyUI が読んだ値(お気に入りの A/D キーが動かないときの切り分け用)。最初の数回だけ。
+		static std::atomic<int> s_count{ 0 };
+		if (g_diagLog && s_count++ < 12) g_diagLog("DIAG_GETLASTKEYCODE isDown=%d -> %d", a_isDown ? 1 : 0, key);
+		return key;
 	}
 
 	// 最後に押した、または離したキーの操作名(例: "Jump")。

@@ -137,6 +137,16 @@ namespace skyshim::scaleform
 		// 一覧(ItemList)の全アイテムに項目を足して、SkyUI に再処理させる。
 		void ExtendItemList(RE::ItemList* a_list)
 		{
+			// 診断: 一覧の中身(最初の数回だけ)。取り出した値が 0 や空なら、1.7.104 で ItemList の配置が違う。
+			static int s_diag = 0;
+			if (g_log && s_diag < 8 && a_list) {
+				++s_diag;
+				const auto* first = a_list->items.empty() ? nullptr : a_list->items[0];
+				const auto* form = first && first->data.objDesc ? first->data.objDesc->object : nullptr;
+				g_log("DIAG_ITEMLIST list=%p view=%d items=%u first=%p objDesc=%p form=%p formId=%08X", static_cast<void*>(a_list), a_list->view ? 1 : 0,
+					static_cast<unsigned>(a_list->items.size()), static_cast<const void*>(first), first ? static_cast<const void*>(first->data.objDesc) : nullptr,
+					static_cast<const void*>(form), form ? form->GetFormID() : 0u);
+			}
 			if (!a_list || !a_list->view || a_list->items.empty()) return;
 			bool changed = false;
 			for (auto* item : a_list->items) {
@@ -179,6 +189,14 @@ namespace skyshim::scaleform
 		// お気に入りメニューの一覧(FavoritesMenu::favorites と、ActionScript の entryList は、同じ順序)。
 		void ExtendFavorites(RE::FavoritesMenu* a_menu)
 		{
+			// 診断: お気に入りの一覧の中身(最初の数回だけ)。
+			static int s_diag = 0;
+			if (g_log && s_diag < 8 && a_menu) {
+				++s_diag;
+				const auto* item = a_menu->favorites.empty() ? nullptr : a_menu->favorites[0].item;
+				g_log("DIAG_FAVORITES menu=%p native=%u uiMovie=%d firstItem=%p formId=%08X", static_cast<void*>(a_menu), static_cast<unsigned>(a_menu->favorites.size()),
+					a_menu->uiMovie ? 1 : 0, static_cast<const void*>(item), item ? item->GetFormID() : 0u);
+			}
 			if (!a_menu || a_menu->favorites.empty() || !a_menu->uiMovie) return;
 			RE::GFxValue list, entries;
 			if (!a_menu->root.GetMember("itemList", &list) || !list.GetMember("entryList", &entries) || !entries.IsArray()) return;

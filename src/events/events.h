@@ -31,4 +31,7 @@ namespace skyshim::events
 
 	// Adds the menu-open/close and input event sinks. Call once, when the main menu is open.
 	void InstallSinks();
+
+	// 診断用のログ出力先(skyshim.log)。
+	void SetLog(void (*a_log)(const char*, ...));
 }

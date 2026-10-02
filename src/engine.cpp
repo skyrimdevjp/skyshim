@@ -73,6 +73,7 @@ namespace skyshim::engine
 			if (!tr && ui) {
 				if (auto* u = RE::UI::GetSingleton(); u && u->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 					tr = ImportModTranslations(a_log);
+					skyshim::events::SetLog(a_log);
 					skyshim::events::InstallSinks();  // menu-open/close and input sinks (Phase 6)
 					skyshim::scaleform::InstallMenuWrappers(a_log);
 					skyshim::scaleform::InstallExtendData(a_log);
