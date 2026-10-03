@@ -10,7 +10,24 @@ namespace skyshim::le::game
 	class VMClassRegistry;
 	class VMIdentifier;
 	class VMClassInfo;
-	class IFunctionArguments;
+	class VMValue;
+
+	// イベント(QueueEvent)に渡す引数の詰め込み口。Copy で、ゲームが用意した配列(Output)に値を書く。
+	class IFunctionArguments
+	{
+	public:
+		struct Output
+		{
+			UInt32   unk00;  // 00
+			VMValue* data;   // 04
+			UInt32   unk08;  // 08
+			UInt32   size;   // 0C
+			bool     Resize(UInt32 a_len) { return (this->*MemberFn<bool (Output::*)(UInt32)>(0x008C2A70))(a_len); }
+			VMValue* Get(UInt32 a_idx) { return a_idx < size ? reinterpret_cast<VMValue*>(reinterpret_cast<std::uintptr_t>(data) + a_idx * 8) : nullptr; }  // VMValue は 8 バイト
+		};
+		virtual ~IFunctionArguments() {}
+		virtual bool Copy(Output* a_dst) = 0;
+	};
 
 	// ---- ハンドル(フォームなどのオブジェクトを 64 ビットの値で表す)の方針 ----
 	class IObjectHandlePolicy

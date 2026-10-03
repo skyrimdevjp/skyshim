@@ -326,3 +326,18 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - le/scaleform/inject.cpp: jmp at 0x00A60C80+0xB8 (bytes 8B 52 6C 50 8B CE verified) -> naked trampoline -> InstallHooks(GFxMovieView*) creates _global.skse with
   version{1,7,3,releaseIdx 75}, plugins{}, Log, and name-logging stubs for the other SKSE functions. Unlike the SE build this is the SKSE timing (before SetPlatform/InitExtensions).
 - Result: SCALEFORM_HOOK=PASS site=00A60D38, SKSE_JS_INJECT=PASS for the 6 main-menu movies; game keeps running.
+
+## Skyrim LE - stage L4: main-thread pump, Papyrus events, UI/Utility/Input natives, translations, real skse.* (2026-10-03)
+- le/hook.{h,cpp}: WriteCall (verifies E8 + expected target before patching rel32).
+- le/mainthread.cpp: call at 0x00A5D370+0x808 (UIManager::ProcessEventQueue 0x00A5C270) -> runs queued std::function tasks each frame (SKSE Hooks_UI.cpp site).
+- le/events/events.cpp: registrations keyed by event/menu/key (handle AddRef/Release like SKSE), IFunctionArguments + VMClassRegistry::QueueEvent delivery
+  (Output::Resize 0x008C2A70), MenuOpenCloseEvent sink on MenuManager+0x004, InputEvent sink on 0x01B2E724, SKSE keycodes (mouse 256+, gamepad 266+),
+  remap mode (PlayerControls+0x40 / MenuControls+0x42, EndRemapMode invoked on the next key), sinks installed from the PlayerControls ctor call at 0x0069C82F.
+- le/translation.cpp: GFxLoader ctor call at 0x0069D1D0+0x7D7 -> reads %LOCALAPPDATA%\Skyrim\plugins.txt, Interface\Translations\<plugin>_<sLanguage>.txt via
+  BSResourceNiBinaryStream (0x00AC6790/0x00AC6410/0x00AC69B0), adds to BSScaleformTranslator+0x14 tHashSet (GetCachedString 0x00A51800, CRC32_Calc4 0x00A4A570).
+- le/game/ui.h: MenuManager (0x012E3548; menuTable +0xA4 lookup like SKSE tHashSet::Find), UIManager::AddMessage 0x00431B00, InputManager 0x012E7458
+  (contexts +0x34, allowTextInput +0x98), INI settings (0x01B97F14 / 0x01B8FAF8, Get 0x005263E0), LookupFormByID 0x00451A30.
+- Papyrus: Utility.GetINI*, Form.RegisterForModEvent/SendModEvent/RegisterForMenu/RegisterForKey (+Unregister*), Input.GetMappedKey/GetMappedControl, UI.* (19).
+- skse.*: AllowTextInput, GetMappedKey, StartRemapMode, GetLastControl/Keycode, Log, Set/GetINISetting, Open/CloseMenu, ExtendData flags, SendModEvent, Store/LoadIndices.
+  Still stubs: RequestActivePlayerEffects, ExtendForm, RequestActorValues, clipboard, GetPlayerSex, EnableMapMenuMouseWheel, ShowOnMap, GetModList.
+- Result: all hooks PASS, EVENT_SINKS_INSTALLED=PASS, TRANSLATIONS_IMPORTED=PASS (0 files: vanilla plugins only), main menu reached. Natives not yet exercised (no SkyUI LE).

@@ -3,4 +3,8 @@
 namespace skyshim::le::scaleform
 {
 	bool Install(void (*a_log)(const char*, ...));
+
+	// SWF が skse.ExtendData(true) / ExtendAlchemyCategories(true) を呼んだか(拡張データの付与で見る)。
+	bool ExtendDataRequested();
+	bool ExtendAlchemyCategoriesRequested();
 }

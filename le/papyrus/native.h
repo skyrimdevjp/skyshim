@@ -9,6 +9,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace skyshim::le::papyrus
 {
@@ -35,6 +36,12 @@ namespace skyshim::le::papyrus
 	}
 	template <class T> UInt32 TypeID(VMClassRegistry* a_registry) { return TypeIDFromFormType(T::kTypeID, a_registry); }
 	template <> inline UInt32 TypeID<std::string>(VMClassRegistry*) { return VMValue::kType_String; }
+
+	// 配列(Papyrus の int[] など)は std::vector で受け取る。
+	template <> inline UInt32 TypeID<std::vector<SInt32>>(VMClassRegistry*) { return VMValue::kType_IntArray; }
+	template <> inline UInt32 TypeID<std::vector<float>>(VMClassRegistry*) { return VMValue::kType_FloatArray; }
+	template <> inline UInt32 TypeID<std::vector<bool>>(VMClassRegistry*) { return VMValue::kType_BoolArray; }
+	template <> inline UInt32 TypeID<std::vector<std::string>>(VMClassRegistry*) { return VMValue::kType_StringArray; }
 
 	template <class T> struct TypeIDOf { static UInt32 Get(VMClassRegistry* a_r) { return TypeID<T>(a_r); } };
 	template <class T> struct TypeIDOf<T*> { static UInt32 Get(VMClassRegistry* a_r) { return TypeIDFromFormType(T::kTypeID, a_r); } };
@@ -71,6 +78,33 @@ namespace skyshim::le::papyrus
 	inline void Unpack(BSFixedString& a_dst, VMValue* a_src)
 	{
 		a_dst.Set(a_src->type == VMValue::kType_String ? a_src->data.str : nullptr);
+	}
+	inline void Unpack(std::string& a_dst, VMValue* a_src)
+	{
+		a_dst = (a_src->type == VMValue::kType_String && a_src->data.str) ? a_src->data.str : "";
+	}
+	// 配列: 要素の VMValue の並び(ArrayData の直後)から 1 つずつ取り出す。
+	template <class T>
+	void UnpackArray(std::vector<T>& a_dst, VMValue* a_src, UInt32 a_arrayType)
+	{
+		a_dst.clear();
+		if (a_src->type != a_arrayType || !a_src->data.arr) return;
+		auto* arr = a_src->data.arr;
+		a_dst.reserve(arr->len);
+		for (UInt32 i = 0; i < arr->len; ++i) {
+			T v{};
+			Unpack(v, &arr->GetData()[i]);
+			a_dst.push_back(v);
+		}
+	}
+	inline void Unpack(std::vector<SInt32>& a_dst, VMValue* a_src) { UnpackArray(a_dst, a_src, VMValue::kType_IntArray); }
+	inline void Unpack(std::vector<float>& a_dst, VMValue* a_src) { UnpackArray(a_dst, a_src, VMValue::kType_FloatArray); }
+	inline void Unpack(std::vector<std::string>& a_dst, VMValue* a_src) { UnpackArray(a_dst, a_src, VMValue::kType_StringArray); }
+	inline void Unpack(std::vector<bool>& a_dst, VMValue* a_src)
+	{
+		a_dst.clear();
+		if (a_src->type != VMValue::kType_BoolArray || !a_src->data.arr) return;
+		for (UInt32 i = 0; i < a_src->data.arr->len; ++i) { bool v = false; Unpack(v, &a_src->data.arr->GetData()[i]); a_dst.push_back(v); }
 	}
 	// フォーム: 識別子 → ハンドル → 方針で型を確かめて解決する。
 	inline void* UnpackHandle(VMValue* a_src, UInt32 a_typeID)

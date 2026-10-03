@@ -97,6 +97,27 @@ namespace skyshim::le::game
 				type = kType_Undefined;
 			}
 		}
+		// 別の値の複製を持つ(Scaleform が管理する参照なら、参照を増やす)。
+		void CopyFrom(const GFxValue& a_src)
+		{
+			if (&a_src == this) return;
+			CleanManaged();
+			objectInterface = a_src.objectInterface;
+			type = a_src.type;
+			data = a_src.data;
+			if (IsManaged() && objectInterface) objectInterface->AddManaged(this, data.obj);
+		}
+		// 別の値を引き取る(元は Undefined になる。参照の数は変わらない)。
+		void TakeFrom(GFxValue& a_src)
+		{
+			if (&a_src == this) return;
+			CleanManaged();
+			objectInterface = a_src.objectInterface;
+			type = a_src.type;
+			data = a_src.data;
+			a_src.objectInterface = nullptr;
+			a_src.type = kType_Undefined;
+		}
 		void SetUndefined() { CleanManaged(); type = kType_Undefined; }
 		void SetBool(bool a_v) { CleanManaged(); type = kType_Bool; data.boolean = a_v; }
 		void SetNumber(double a_v) { CleanManaged(); type = kType_Number; data.number = a_v; }

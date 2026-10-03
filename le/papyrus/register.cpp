@@ -3,6 +3,8 @@
 // 割り込み、元の処理のあとに Skyshim の関数を登録する(SKSE 1.7.3 の Hooks_Papyrus.cpp と同じ場所)。
 #include "register.h"
 #include "native.h"
+#include "../events/events.h"
+#include "../game/ui.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -41,6 +43,36 @@ namespace skyshim::le::papyrus
 		SInt32 LogicalXor(StaticFunctionTag*, SInt32 a, SInt32 b) { return a ^ b; }
 		SInt32 LogicalNot(StaticFunctionTag*, SInt32 a) { return ~a; }
 
+		// ---- Utility(INI 設定)----
+		SInt32 GetINIInt(StaticFunctionTag*, std::string a_name) { auto* s = GetINISetting(a_name.c_str()); return (s && s->GetType() == Setting::kType_Integer) ? s->data.s32 : 0; }
+		float GetINIFloat(StaticFunctionTag*, std::string a_name) { auto* s = GetINISetting(a_name.c_str()); return (s && s->GetType() == Setting::kType_Float) ? s->data.f32 : 0.0f; }
+		bool GetINIBool(StaticFunctionTag*, std::string a_name) { auto* s = GetINISetting(a_name.c_str()); return s && s->GetType() == Setting::kType_Bool && s->data.u8 != 0; }
+		std::string GetINIString(StaticFunctionTag*, std::string a_name) { auto* s = GetINISetting(a_name.c_str()); return (s && s->GetType() == Setting::kType_String && s->data.s) ? s->data.s : ""; }
+
+		// ---- Form(イベントの登録。events/events.cpp)----
+		void RegisterForModEvent(TESForm* a_self, std::string a_event, std::string a_callback) { events::RegisterModEvent(a_self, a_event, a_callback); }
+		void UnregisterForModEvent(TESForm* a_self, std::string a_event) { events::UnregisterModEvent(a_self, a_event); }
+		void UnregisterForAllModEvents(TESForm* a_self) { events::UnregisterAllModEvents(a_self); }
+		void SendModEvent(TESForm* a_self, std::string a_event, std::string a_str, float a_num) { events::SendModEvent(a_self, a_event, a_str, a_num); }
+		void RegisterForMenu(TESForm* a_self, std::string a_menu) { events::RegisterMenu(a_self, a_menu); }
+		void UnregisterForMenu(TESForm* a_self, std::string a_menu) { events::UnregisterMenu(a_self, a_menu); }
+		void UnregisterForAllMenus(TESForm* a_self) { events::UnregisterAllMenus(a_self); }
+		void RegisterForKey(TESForm* a_self, SInt32 a_key) { events::RegisterKey(a_self, a_key); }
+		void UnregisterForKey(TESForm* a_self, SInt32 a_key) { events::UnregisterKey(a_self, a_key); }
+		void UnregisterForAllKeys(TESForm* a_self) { events::UnregisterAllKeys(a_self); }
+
+		// ---- Input ----
+		SInt32 InputGetMappedKey(StaticFunctionTag*, std::string a_control, SInt32 a_device)
+		{
+			// 装置の指定が 0xFF なら、ゲームパッドの使用中はゲームパッド、それ以外はキーボード、次にマウスの順に探す(SKSE と同じ)。
+			if (a_device != 0xFF) return events::MappedKey(a_control, a_device, InputManager::kContext_Gameplay);
+			auto* d = TheInputEventDispatcher();
+			if (d && d->IsGamepadEnabled()) return events::MappedKey(a_control, kDeviceType_Gamepad, InputManager::kContext_Gameplay);
+			const SInt32 key = events::MappedKey(a_control, kDeviceType_Keyboard, InputManager::kContext_Gameplay);
+			return key != -1 ? key : events::MappedKey(a_control, kDeviceType_Mouse, InputManager::kContext_Gameplay);
+		}
+		std::string InputGetMappedControl(StaticFunctionTag*, SInt32 a_keycode) { return events::MappedControl(a_keycode); }
+
 		// ---- StringUtil(バイト単位。SKSE と同じ)----
 		SInt32 StrGetLength(StaticFunctionTag*, BSFixedString a_str) { return a_str.data ? static_cast<SInt32>(std::strlen(a_str.data)) : 0; }
 		std::string StrSubstring(StaticFunctionTag*, BSFixedString a_str, SInt32 a_start, SInt32 a_len)
@@ -66,6 +98,23 @@ namespace skyshim::le::papyrus
 			Register(a_registry, "Math", "LogicalNot", LogicalNot);
 			Register(a_registry, "StringUtil", "GetLength", StrGetLength);
 			Register(a_registry, "StringUtil", "Substring", StrSubstring);
+			Register(a_registry, "Utility", "GetINIInt", GetINIInt);
+			Register(a_registry, "Utility", "GetINIFloat", GetINIFloat);
+			Register(a_registry, "Utility", "GetINIBool", GetINIBool);
+			Register(a_registry, "Utility", "GetINIString", GetINIString);
+			Register(a_registry, "Form", "RegisterForModEvent", RegisterForModEvent);
+			Register(a_registry, "Form", "UnregisterForModEvent", UnregisterForModEvent);
+			Register(a_registry, "Form", "UnregisterForAllModEvents", UnregisterForAllModEvents);
+			Register(a_registry, "Form", "SendModEvent", SendModEvent);
+			Register(a_registry, "Form", "RegisterForMenu", RegisterForMenu);
+			Register(a_registry, "Form", "UnregisterForMenu", UnregisterForMenu);
+			Register(a_registry, "Form", "UnregisterForAllMenus", UnregisterForAllMenus);
+			Register(a_registry, "Form", "RegisterForKey", RegisterForKey);
+			Register(a_registry, "Form", "UnregisterForKey", UnregisterForKey);
+			Register(a_registry, "Form", "UnregisterForAllKeys", UnregisterForAllKeys);
+			Register(a_registry, "Input", "GetMappedKey", InputGetMappedKey);
+			Register(a_registry, "Input", "GetMappedControl", InputGetMappedControl);
+			RegisterUI(a_registry);
 		}
 
 		void __cdecl Hook(VMClassRegistry** a_registryPtr)

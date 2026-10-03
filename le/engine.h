@@ -10,6 +10,9 @@ namespace skyshim::le::engine
 	void SetDiag(bool a_on);
 	bool Diag();
 
+	// skyshim.log への出力(Init のあとで使える)。
+	void Log(const char* a_fmt, ...);
+
 	// WinMain の直前に、ゲームのメインスレッドで呼ばれる(Papyrus も Scaleform もまだ無い)。
 	// 固定アドレスの検証(既知の命令の並び)と、割り込みの設置を行う。
 	bool Init(LogFn a_log);

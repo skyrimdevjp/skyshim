@@ -3,13 +3,18 @@
 // 飛び込み(そのとき esi が GFxMovieView*)、同じタイミングで _global.skse を作る(Hooks_Scaleform.cpp の InstallHooks)。ここも同じにする。
 // SE 版と違い、メニューの作成関数を包む必要がなく、SWF の最初のフレームから skse が見える(SetPlatform や InitExtensions の中の skse.* も届く)。
 #include "inject.h"
+#include "../events/events.h"
 #include "../game/scaleform.h"
+#include "../game/ui.h"
 
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <map>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace skyshim::le::scaleform
 {
@@ -27,6 +32,13 @@ namespace skyshim::le::scaleform
 
 		// 置き換える元の命令: mov edx,[edx+6Ch] / push eax / mov ecx,esi
 		constexpr unsigned char kOriginalBytes[6] = { 0x8B, 0x52, 0x6C, 0x50, 0x8B, 0xCE };
+
+		// skse.ExtendData / ExtendAlchemyCategories / ForceContainerCategorization で SWF が求めた状態(段階 L5 の拡張データで使う)。
+		bool g_extendData = false, g_extendAlchemyCategories = false, g_forceContainerCategorization = false;
+
+		// skse.StoreIndices / LoadIndices の保存先(ゲームの起動中だけ)。
+		std::mutex g_indexMutex;
+		std::map<std::string, std::vector<SInt32>> g_indices;
 
 		// ActionScript の関数の受け口(C++ のラムダを呼ぶ)。Scaleform のヒープに置き、解放しない(SKSE と同じ)。
 		class FnHandler : public GFxFunctionHandler
@@ -46,10 +58,26 @@ namespace skyshim::le::scaleform
 		}
 
 		void SetNumber(GFxValue& a_obj, const char* a_name, double a_value) { GFxValue v(a_value); a_obj.SetMember(a_name, &v); }
+		void SetString(GFxValue& a_obj, GFxMovieView* a_view, const char* a_name, const char* a_value)
+		{
+			GFxValue v;
+			a_view->CreateString(&v, a_value ? a_value : "");
+			a_obj.SetMember(a_name, &v);
+		}
 
-		const char* Str(const GFxValue& a_v) { const char* s = a_v.GetString(); return s ? s : ""; }
+		std::string Str(const GFxValue& a_v) { const char* s = a_v.GetString(); return s ? s : ""; }
+		double Num(const GFxFunctionHandler::Args& p, UInt32 a_idx, double a_default = 0) { return (a_idx < p.numArgs && p.args[a_idx].IsNumber()) ? p.args[a_idx].GetNumber() : a_default; }
 
-		// 呼ばれたことを記録するだけの仮の実装(SE 版の初期と同じ)。名前ごとに最初の 1 回だけ出す。
+		void AddMessage(const std::string& a_menu, UInt32 a_msg)
+		{
+			auto* ui = UIManager::GetSingleton();
+			if (!ui || a_menu.empty()) return;
+			BSFixedString name(a_menu.c_str());
+			ui->AddMessage(&name, a_msg, nullptr);
+			name.Release();
+		}
+
+		// 呼ばれたことを記録するだけの仮の実装。名前ごとに最初の数回だけ出す。
 		void AddStub(GFxMovieView* a_view, GFxValue& a_obj, const char* a_name)
 		{
 			std::string name = a_name;
@@ -78,20 +106,99 @@ namespace skyshim::le::scaleform
 			SetNumber(version, "releaseIdx", 75);
 			skse.SetMember("version", &version);
 
-			GFxValue plugins;
+			GFxValue plugins;  // 空(skse.plugins.<名前> は undefined になる)
 			a_view->CreateObject(&plugins);
 			skse.SetMember("plugins", &plugins);
 
 			// skse.Log(text): SWF からのログ。
 			AddFn(a_view, skse, "Log", [](GFxFunctionHandler::Args& p) {
-				if (g_log && p.numArgs >= 1) g_log("SKSE_JS %s", Str(p.args[0]));
+				if (g_log && p.numArgs >= 1) g_log("SKSE_JS %s", Str(p.args[0]).c_str());
 			});
 
-			// 残りは、段階 L4 以降で実装する。今は呼ばれたことを記録する。
-			for (const char* name : { "AllowTextInput", "GetMappedKey", "StartRemapMode", "GetLastControl", "GetLastKeycode", "SetINISetting", "GetINISetting",
-					 "OpenMenu", "CloseMenu", "ExtendData", "ExtendAlchemyCategories", "ForceContainerCategorization", "SendModEvent",
-					 "RequestActivePlayerEffects", "ExtendForm", "RequestActorValues", "GetClipboardData", "SetClipboardData", "GetPlayerSex",
-					 "EnableMapMenuMouseWheel", "ShowOnMap", "StoreIndices", "LoadIndices", "GetModList", "OpenJournalMenu" })
+			// skse.AllowTextInput(enable): 文字入力の許可の数を増減する(キー入力がゲームの操作にならないようにする)。
+			AddFn(a_view, skse, "AllowTextInput", [](GFxFunctionHandler::Args& p) {
+				auto* im = InputManager::GetSingleton();
+				if (!im || p.numArgs < 1) return;
+				if (p.args[0].GetBool()) { if (im->allowTextInput != 0xFF) ++im->allowTextInput; }
+				else { if (im->allowTextInput != 0) --im->allowTextInput; }
+			});
+
+			// skse.GetMappedKey(control, deviceType, contextIdx): 操作名に割り当てられたキーの番号(無ければ -1)。
+			AddFn(a_view, skse, "GetMappedKey", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 3 || !p.result) return;
+				p.result->SetNumber(events::MappedKey(Str(p.args[0]), static_cast<SInt32>(Num(p, 1)), static_cast<SInt32>(Num(p, 2))));
+			});
+
+			// skse.StartRemapMode(target): 次に押されたキーを target.EndRemapMode(keyCode) に渡す。
+			AddFn(a_view, skse, "StartRemapMode", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs >= 1 && p.args[0].IsObject()) events::StartRemap(p.args[0]);
+			});
+			// skse.GetLastControl(isKeyDown) / GetLastKeycode(isKeyDown): 最後に押した(真)、または離した(偽)キーの操作名と番号。
+			AddFn(a_view, skse, "GetLastControl", [](GFxFunctionHandler::Args& p) {
+				if (!p.result) return;
+				static std::string s_buf;  // GFxValue の文字列は実体を指すだけなので、呼び出しの間は保持する
+				s_buf = events::LastControl(p.numArgs >= 1 && p.args[0].GetBool());
+				p.result->SetString(s_buf.c_str());
+			});
+			AddFn(a_view, skse, "GetLastKeycode", [](GFxFunctionHandler::Args& p) {
+				if (p.result) p.result->SetNumber(events::LastKeycode(p.numArgs >= 1 && p.args[0].GetBool()));
+			});
+
+			// skse.SetINISetting(name, value) / GetINISetting(name)
+			AddFn(a_view, skse, "SetINISetting", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 2) return;
+				if (auto* s = GetINISetting(Str(p.args[0]).c_str())) s->SetDouble(Num(p, 1));
+			});
+			AddFn(a_view, skse, "GetINISetting", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 1 || !p.result) return;
+				p.result->SetUndefined();
+				double v = 0;
+				if (auto* s = GetINISetting(Str(p.args[0]).c_str()); s && s->GetDouble(&v)) p.result->SetNumber(v);
+			});
+
+			// skse.OpenMenu(name) / CloseMenu(name)
+			AddFn(a_view, skse, "OpenMenu", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) AddMessage(Str(p.args[0]), kMessage_Open); });
+			AddFn(a_view, skse, "CloseMenu", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) AddMessage(Str(p.args[0]), kMessage_Close); });
+
+			// 拡張データなどの要求(段階 L5 で使う)。
+			AddFn(a_view, skse, "ExtendData", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_extendData = p.args[0].GetBool(); });
+			AddFn(a_view, skse, "ExtendAlchemyCategories", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_extendAlchemyCategories = p.args[0].GetBool(); });
+			AddFn(a_view, skse, "ForceContainerCategorization", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_forceContainerCategorization = p.args[0].GetBool(); });
+
+			// skse.SendModEvent(eventName, strArg, numArg, formId): Papyrus の登録先へ送る。4 つ目は送り手の formId(SKSE と同じ)。
+			AddFn(a_view, skse, "SendModEvent", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 1) return;
+				TESForm* sender = nullptr;
+				const auto id = static_cast<UInt32>(Num(p, 3));
+				if (id) sender = LookupFormByID(id);
+				events::SendModEvent(sender, Str(p.args[0]), p.numArgs >= 2 ? Str(p.args[1]) : std::string(), static_cast<float>(Num(p, 2)));
+			});
+
+			// skse.StoreIndices(key, array) / LoadIndices(key, array): 配列をそのまま保存し、読み出しでは配列に足す。
+			AddFn(a_view, skse, "StoreIndices", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 2 || !p.args[1].IsArray()) return;
+				std::vector<SInt32> v;
+				for (UInt32 i = 0, n = p.args[1].GetArraySize(); i < n; ++i) {
+					GFxValue e;
+					if (p.args[1].GetElement(i, &e) && e.IsNumber()) v.push_back(static_cast<SInt32>(e.GetNumber()));
+				}
+				std::lock_guard l(g_indexMutex);
+				g_indices[Str(p.args[0])] = std::move(v);
+			});
+			AddFn(a_view, skse, "LoadIndices", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 2 || !p.args[1].IsArray()) return;
+				std::vector<SInt32> v;
+				{
+					std::lock_guard l(g_indexMutex);
+					auto it = g_indices.find(Str(p.args[0]));
+					if (it != g_indices.end()) v = it->second;
+				}
+				for (auto i : v) { GFxValue e(static_cast<double>(i)); p.args[1].PushBack(&e); }
+			});
+
+			// 残りは段階 L5 以降で実装する(有効化された効果、マップ、MOD の一覧など)。今は呼ばれたことを記録する。
+			for (const char* name : { "RequestActivePlayerEffects", "ExtendForm", "RequestActorValues", "GetClipboardData", "SetClipboardData", "GetPlayerSex",
+					 "EnableMapMenuMouseWheel", "ShowOnMap", "GetModList" })
 				AddStub(a_view, skse, name);
 
 			globals.SetMember("skse", &skse);
@@ -115,6 +222,9 @@ namespace skyshim::le::scaleform
 			}
 		}
 	}
+
+	bool ExtendDataRequested() { return g_extendData; }
+	bool ExtendAlchemyCategoriesRequested() { return g_extendAlchemyCategories; }
 
 	bool Install(void (*a_log)(const char*, ...))
 	{

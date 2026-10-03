@@ -27,6 +27,9 @@ namespace skyshim::le::game
 	template <class Fn>
 	Fn FuncAt(std::uintptr_t a_addr) { return reinterpret_cast<Fn>(a_addr); }
 
+	// 型の分からないオブジェクトの __thiscall の関数を呼ぶための、中身のないクラス(this を ecx で渡す)。
+	class Dummy {};
+
 	// ---- フォームヒープ(ゲーム本体のメモリ割り当て)----
 	// ゲームに渡して、ゲームが解放するオブジェクト(ネイティブ関数の登録など)は、ここから取る。
 	class Heap
