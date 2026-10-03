@@ -299,3 +299,11 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   RUNTIME_LOADED_BEFORE_PAPYRUS=PASS, KNOWN_ADDRESS_CHECK=PASS; the game continues to the main menu.
 - Plan: L2 Papyrus natives (hook the game's RegisterPapyrusFunctions call at 0x008D7A40+0x98B; own 32-bit VM declarations), L3 _global.skse at movie load
   (0x00A60C80 InstallHooks site, i.e. SKSE's LoadMovie-time injection), L4 translation/events/UI natives, L5 extend data (fixed-address ctor hooks), L6 .pex via LE compiler, L7 MO2 LE + SkyUI 5.1.
+- L2 design notes (from SKSE 1.7.3 source, for the next session): hook site `call RegisterPapyrusFunctions(VMClassRegistry**)` at 0x008D7A40+0x098B (target 0x008F9720);
+  VMClassRegistry vtable: RegisterFunction = slot 0x17, SetFunctionFlags = 0x19, QueueEvent = 0x22, GetHandlePolicy = 0x2B; IFunction has 22 virtuals (Run is the last);
+  NativeFunctionBase layout 0x2C (+0x08 fnName, +0x0C className, +0x14 retnType, +0x18 ParameterInfo{Entry* data,u16 numParams,u16}, +0x2C callback), engine ctor 0x00C46C00
+  (fnName, className, isStatic, numParams), dtor 0x00C46AD0, Impl_Invoke 0x00C46CB0, Impl_GetParam 0x00C46F50, Impl_Fn10 0x00C46B10, Impl_Fn12 0x00C46F60; objects must be
+  allocated on the form heap (FormHeap_Allocate, GameAPI.cpp). VMValue = {u32 type; union data} (8 bytes; String=2 Int=3 Float=4 Bool=5, Identifier=1 -> VMIdentifier* with
+  +0x10 handle); VMState +0x00 argList, +0x1C numArgs; StringCache::Ref = {const char* data} ctor 0x00A511C0 Set 0x00A51210 Release 0x00A511B0; g_skyrimVM -> GetClassRegistry.
+  Form arguments: VMValue identifier -> handle -> (*g_objectHandlePolicy)->IsType/Resolve; type id of a form class from registry->GetFormTypeClass(formType).
+- Usage limit reached (2026-10-03): stopped after L1. Not started: L2 (natives), L3 (_global.skse at 0x00A60C80 InstallHooks), L4-L7. SkyUI LE 5.1 still needed from the user.
