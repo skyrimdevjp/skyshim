@@ -123,6 +123,9 @@ namespace skyshim::events
 					std::lock_guard l(g_mutex);
 					if (auto it = g_menus.find(a_event->menuName.c_str()); it != g_menus.end()) targets = it->second;
 				}
+				// 診断: メニューの開閉の通知が、何件の登録先(Papyrus のオブジェクト)に送られたか(最初の 40 件だけ)。
+				static std::atomic<int> s_seen{ 0 };
+				if (g_diagLog && s_seen++ < 40) g_diagLog("DIAG_MENU_EVENT %s %s targets=%zu", a_event->menuName.c_str(), a_event->opening ? "open" : "close", targets.size());
 				for (auto h : targets) Send(h, a_event->opening ? "OnMenuOpen" : "OnMenuClose", std::string(a_event->menuName.c_str()));
 				return RE::BSEventNotifyControl::kContinue;
 			}

@@ -61,10 +61,22 @@ namespace skyshim::papyrus
 			return (mv && mv->GetVariable(&v, S(a_target).c_str()) && v.IsString() && v.GetString()) ? std::string(v.GetString()) : std::string();
 		}
 
+		// 診断: Papyrus から画面への呼び出し(UI.Invoke*)が、どのメニューのどの関数へ、何個の引数で届いたか(最初の 40 件だけ)。
+		void TraceInvoke(const char* a_kind, const std::string& a_menu, const std::string& a_target, std::size_t a_argc, bool a_movie, bool a_result)
+		{
+			static int s_count = 0;
+			if (s_count++ >= 40) return;
+			char line[300];
+			std::snprintf(line, sizeof(line), "UI_INVOKE %s menu=%s target=%s argc=%zu movie=%d result=%d", a_kind, a_menu.c_str(), a_target.c_str(), a_argc, a_movie ? 1 : 0, a_result ? 1 : 0);
+			engine::LogCall(line);
+		}
+
 		void InvokeArgs(std::string a_menu, std::string a_target, std::vector<RE::GFxValue> a_args)
 		{
 			mainthread::Post([m = std::move(a_menu), t = std::move(a_target), args = std::move(a_args)] {
-				if (auto mv = Movie(m)) mv->Invoke(t.c_str(), nullptr, args.empty() ? nullptr : args.data(), static_cast<std::uint32_t>(args.size()));
+				auto mv = Movie(m);
+				const bool ok = mv && mv->Invoke(t.c_str(), nullptr, args.empty() ? nullptr : args.data(), static_cast<std::uint32_t>(args.size()));
+				TraceInvoke("values", m, t, args.size(), mv != nullptr, ok);
 			});
 		}
 

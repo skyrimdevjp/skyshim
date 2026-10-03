@@ -198,6 +198,29 @@ namespace skyshim::scaleform
 					a_menu->uiMovie ? 1 : 0, static_cast<const void*>(item), item ? item->GetFormID() : 0u);
 			}
 			if (!a_menu || a_menu->favorites.empty() || !a_menu->uiMovie) return;
+
+			// 診断: SkyUI のお気に入りメニュー(Menu_mc)の内部変数。グループの操作に必要な値が、Papyrus から届いているか。
+			// _platform が 0 以外なら、ゲームパッド扱いで、Papyrus から渡したキー番号は使われない。_groupAddKey などが -1 なら、initControls が届いていない。
+			{
+				static int s_dump = 0;
+				if (g_log && s_dump++ < 6) {
+					const char* names[] = { "_platform", "_groupAddKey", "_groupUseKey", "_toggleFocusKey", "_leftKeycode", "_rightKeycode",
+						"_waitingForGroupData", "_isInitialized", "_navPanelEnabled", "_state", "_groupButtonFocused", "_groupIndex" };
+					char line[400];
+					int  n = std::snprintf(line, sizeof(line), "DIAG_FAV_AS");
+					for (const char* name : names) {
+						RE::GFxValue v;
+						const bool ok = a_menu->root.GetMember(name, &v);
+						if (!ok || v.IsUndefined()) n += std::snprintf(line + n, sizeof(line) - n, " %s=?", name);
+						else if (v.IsBool()) n += std::snprintf(line + n, sizeof(line) - n, " %s=%s", name, v.GetBool() ? "true" : "false");
+						else if (v.IsNumber()) n += std::snprintf(line + n, sizeof(line) - n, " %s=%g", name, v.GetNumber());
+						else n += std::snprintf(line + n, sizeof(line) - n, " %s=(type %d)", name, static_cast<int>(v.GetType()));
+						if (n >= static_cast<int>(sizeof(line)) - 40) break;
+					}
+					g_log("%s", line);
+				}
+			}
+
 			RE::GFxValue list, entries;
 			if (!a_menu->root.GetMember("itemList", &list) || !list.GetMember("entryList", &entries) || !entries.IsArray()) return;
 			const std::uint32_t count = std::min<std::uint32_t>(entries.GetArraySize(), a_menu->favorites.size());

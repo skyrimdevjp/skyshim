@@ -78,6 +78,22 @@ namespace skyshim::engine
 					skyshim::scaleform::InstallMenuWrappers(a_log);
 					skyshim::scaleform::InstallExtendData(a_log);
 					a_log("EVENT_SINKS_INSTALLED=PASS (menu open/close, input)");
+
+					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。
+					// SkyUI のお気に入りメニューは、"Left"/"Right"(メニュー時)のキー番号で A/D を判定する。-1 なら、ControlMap の配置が違う。
+					{
+						using CTX = RE::UserEvents::INPUT_CONTEXT_ID;
+						a_log("DIAG_MAPPEDKEY Left/menu=%d Right/menu=%d Accept/menu=%d StrafeLeft/game=%d TogglePOV/game=%d Left/gamepad/menu=%d textEntry=%d",
+							skyshim::events::MappedKey("Left", 0, static_cast<std::int32_t>(CTX::kMenuMode)), skyshim::events::MappedKey("Right", 0, static_cast<std::int32_t>(CTX::kMenuMode)),
+							skyshim::events::MappedKey("Accept", 0, static_cast<std::int32_t>(CTX::kMenuMode)), skyshim::events::MappedKey("Strafe Left", 0, 0),
+							skyshim::events::MappedKey("Toggle POV", 0, 0), skyshim::events::MappedKey("Left", 2, static_cast<std::int32_t>(CTX::kMenuMode)),
+							RE::ControlMap::GetSingleton() ? static_cast<int>(RE::ControlMap::GetSingleton()->textEntryCount) : -99);
+						// ControlMap の先頭 0x180 バイトのポインタ値(配置のずれを見つけるため。場面ごとの表へのポインタが並ぶ位置が、controlMap の先頭)。
+						if (const auto* p = reinterpret_cast<const std::uintptr_t*>(RE::ControlMap::GetSingleton())) {
+							for (int i = 0; i < 0x180 / 8; ++i)
+								if (p[i] > 0x10000) a_log("CM_DIAG +0x%03X = %016llX", i * 8, static_cast<unsigned long long>(p[i]));
+						}
+					}
 				}
 			}
 
