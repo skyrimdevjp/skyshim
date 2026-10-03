@@ -258,3 +258,10 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Local run (this PC, game folder launch, no MO2, so no SkyUI Papyrus scripts): DIAG_ITEMLIST shows the inventory ItemList layout is correct on 1.7.104 (items=15, valid form pointers/formId);
   keyboard button events reach the input sink (DIAG_INPUT_BUTTON device=0). No DIAG_FAVORITES line: the favorites menu was not opened in that run, or ExtendFavorites was never reached.
   This run cannot judge groups (they need SKI_FavoritesManager). Next diagnostics: DIAG_FAV_MSG (messages seen by the FavoritesMenu hook), keyboard button events up to 80, GetLastKeycode on change.
+- Result of the diagnostics (local PC via MO2, 1.7.104): input is fine (GetLastKeycode returns 30/32 for A/D), FavoritesMenu hook receives kShow/kUserEvent/kInventoryUpdate, but
+  ExtendFavorites is never reached: the IsMenuOpen guard (added 2026-10-02 for the crash) is false for FavoritesMenu even while it is open (no kOnStack flag), and false for every
+  menu at kShow. Replaced the guard: kShow passes unconditionally; other messages require UI::GetMenu(name) == this menu; always require uiMovie (problem 26). This regression also
+  applies to the 1.5.97 build -> re-test favorites groups on both.
+- Crash of problem 21 identified: the faulting function (1.5.97 +0x289D30) sits in slot 29 of the vtables of TESObjectREFR/Actor/PlayerCharacter/Projectile... (found with the new
+  tools\vtable_lookup.ps1) = TESObjectREFR::GetObstacle() -> data.objectReference->GetObstacle(). A stale object reference after reload, not menu code; the IsMenuOpen guard was
+  unrelated to it (its "success" was one non-reproduction). Skyshim holds no form pointers across loads as far as reviewed.

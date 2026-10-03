@@ -347,16 +347,28 @@ namespace skyshim::scaleform
 			{
 				const auto result = original(a_menu, a_message);
 
-				// 診断: お気に入りメニューへのメッセージが、このフックに届いているか(最初の 40 件だけ)。
+				auto* ui = RE::UI::GetSingleton();
+				if (!ui) return result;
+				const bool show = a_message.type.get() == RE::UI_MESSAGE_TYPE::kShow;
+
+				// 診断: お気に入りメニューへのメッセージの種類と、メニューの印(最初の 40 件だけ)。
 				if constexpr (std::is_same_v<Menu, RE::FavoritesMenu>) {
 					static int s_msg = 0;
-					if (g_log && s_msg++ < 40) g_log("DIAG_FAV_MSG type=%d", static_cast<int>(a_message.type.get()));
+					if (g_log && s_msg++ < 40)
+						g_log("DIAG_FAV_MSG type=%d flags=%08X registered=%d", static_cast<int>(a_message.type.get()),
+							static_cast<unsigned>(a_menu->menuFlags.underlying()), ui->GetMenu(Menu::MENU_NAME).get() == a_menu ? 1 : 0);
 				}
 
-				// メニューが、実際に開いている間だけ、項目を足す。閉じる最中や、セーブのロードで破棄されるときは、
-				// 一覧やサブメニューが解放ずみのことがあり、触るとゲームが落ちる。
-				auto* ui = RE::UI::GetSingleton();
-				if (!ui || !ui->IsMenuOpen(Menu::MENU_NAME)) return result;
+				// 生きているメニューにだけ、項目を足す。
+				// - kShow: メニューは作られた直後で、まだ UI に登録(スタックに追加)されていないことがある。ただし、自分の ProcessMessage の中なので、
+				//   オブジェクトも、元の処理が作ったばかりの一覧も、確実に生きている。お気に入りは、この時点で項目を足す必要がある。
+				// - それ以外: UI に登録されている現在のインスタンスであること。閉じたあとに残った古いインスタンスへのメッセージを、ここで除く。
+				// IsMenuOpen(「スタックに載っている」印)は使わない。お気に入りメニューは、開いている間もこの印が付かない(1.7.104 の実機で確認。問題 26)。
+				if (!show) {
+					const auto live = ui->GetMenu(Menu::MENU_NAME);
+					if (!live || live.get() != a_menu) return result;
+				}
+				if (!a_menu->uiMovie) return result;
 
 				switch (a_message.type.get()) {
 				case RE::UI_MESSAGE_TYPE::kShow:
