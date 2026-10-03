@@ -269,3 +269,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   but DIAG_FAV_AS shows _leftKeycode=-1/_rightKeycode=-1: SkyUI reads them in SetPlatform via GlobalFunctions.getMappedKey, which returns -1 when _global.skse is undefined, and
   the engine calls SetPlatform during menu creation, before our creator-wrapper injection. On 1.5.97 the A key arrives as the "Left" user event (navEquivalent LEFT), masking it; on
   1.7.104 it arrives as "Strafe Left". Fix: call menu->RefreshPlatform() right after injecting skse (problem 27).
+- Groups still did not take items after the A/D fix (user). Log: F -> A/D -> E runs the whole chain (SKIFM_groupAdd -> OnGroupAdd -> updateGroupData), so the data is the problem:
+  (1) our itemId was always 0 and SkyUI's GroupDataExtender treats 0 as an empty slot; (2) skse.SendModEvent ignored the 4th argument (sender formId), so OnGroupAdd stored None.
+  Implemented SKSE's scheme from skse64 source: itemId = CRC32(display name, formID & 0xFFFFFF) (src\item_id.cpp), used by ExtendData, GetEquippedItemId/GetWornItemId and
+  EquipItemById (finds the matching extra list); SendModEvent resolves the formId to a TESForm sender (problem 28).

@@ -65,7 +65,14 @@ namespace skyshim::scaleform
 
 			AddFn(a_view, skse, "SendModEvent", [](FnHandler::Params& p) {
 				if (p.argCount < 1) return;
-				events::SendModEvent(nullptr, Str(p.args[0]), p.argCount > 1 ? Str(p.args[1]) : std::string(), p.argCount > 2 && p.args[2].IsNumber() ? static_cast<float>(p.args[2].GetNumber()) : 0.0f);
+				// 4 つ目の引数は、送り手の formId(SKSE と同じ)。SkyUI は、お気に入りのグループ登録で、アイテムの formId を渡し、
+				// Papyrus 側(SKI_FavoritesManager.OnGroupAdd)が a_sender として受け取って保存する。
+				RE::TESForm* sender = nullptr;
+				if (p.argCount > 3 && p.args[3].IsNumber()) {
+					const auto id = static_cast<RE::FormID>(p.args[3].GetNumber());
+					if (id != 0) sender = RE::TESForm::LookupByID(id);
+				}
+				events::SendModEvent(sender, Str(p.args[0]), p.argCount > 1 ? Str(p.args[1]) : std::string(), p.argCount > 2 && p.args[2].IsNumber() ? static_cast<float>(p.args[2].GetNumber()) : 0.0f);
 			});
 
 			AddFn(a_view, skse, "AllowTextInput", [](FnHandler::Params& p) {

@@ -832,3 +832,33 @@ stack:
 
 **備考**
 - 作成中に `skse.*` を呼ぶ SkyUI の処理(`InitExtensions` の `ExtendData` など)が届かない問題も、根は同じ(問題 21 の前の記録「ExtendData first cut」)。根本的には SKSE と同じく SWF の読み込み時に注入するのがよいが、関数の先頭を差し替える仕組みが要るため、今は `RefreshPlatform` の呼び直しで対応している。
+---
+
+### 問題 28. お気に入りのグループにアイテムを登録しても、グループに表示されない(アイテム ID が常に 0 だった)
+
+**症状**
+- お気に入りメニューで F → グループを選ぶ → E(Accept)としても、グループにアイテムが入らない。
+- `skyshim.log` では、`UI_INVOKE ... updateGroupData argc=36 result=1` が出て、Papyrus 側の登録処理は「成功」している。
+
+**原因**(2 つ)
+1. Skyshim の拡張データは、`itemId` を常に 0 にしていた。SkyUI の SWF(`GroupDataExtender.processGroupData`)は、グループの項目が 0 なら「空き」として読み飛ばすため、itemId 0 のアイテムは、グループに表示されようがない。1.5.97 でも同じ。
+2. `skse.SendModEvent` の 4 つ目の引数(送り手の formId)を無視していた。SkyUI は `SendModEvent("SKIFM_groupAdd", itemId, groupIndex, formId)` と渡し、Papyrus の `OnGroupAdd` が `a_sender` を Form として保存する。無視すると `None` が保存され、グループの装備(`GroupUse`)もできない。
+
+**SKSE の仕組み**(`skyrimSE\src\skse64\skse64\PapyrusActor.cpp` の `CalcItemId`、`Hooks_Scaleform.cpp` の `favMenuDataHook`、`HashUtil.cpp`)
+- `itemId = CRC32(表示名, formID & 0x00FFFFFF)`。所持品はエントリの表示名(付けた名前があればそれ)、呪文は名前そのもの。保存される番号ではなく、毎回この式で求める。CRC32 は標準の表(多項式 0xEDB88320)で、開始値を反転して回し、最後にもう一度反転する。
+- `EquipItemById(item, itemId, slot)` は、同じ式で一致する山(extra list)を所持品から探し、その 1 個を装備する。`GetEquippedItemId` / `GetWornItemId` は、装備している山の表示名から求める。
+- `SendModEvent` の 4 つ目は formId で、`LookupFormByID` で Form にして送り手にする。
+
+**修正**
+- `src\item_id.{h,cpp}`: 上の式を 1 か所に実装(所持品のエントリ、山、呪文の 3 通り)。
+- `src\scaleform\extend_data.cpp`: 所持品・お気に入り・魔法メニューの項目に、この itemId を付ける。
+- `src\papyrus\equip_api.cpp`: `GetEquippedItemId` / `GetWornItemId` は装備している山から求め、`EquipItemById` は一致する山を探して装備する(装備していない山を優先。SKSE の二刀流の細かい場合分けは省いた)。
+- `src\scaleform\inject.cpp`: `SendModEvent` の 4 つ目を Form にして渡す。
+
+**確認**
+- お気に入りで F → A/D でグループを選ぶ → E で、アイテムがグループに入り、Space → A/D でそのグループを表示すると、そのアイテムだけが出ること。
+- グループの装備(既定は R)で、グループの武器や呪文が装備されること。
+- 1.5.97 でも同じ修正が入る(同じ不具合があった)。
+
+**教訓**
+- 「常に 0 でよい」とした実装は、SkyUI 側の条件(0 を空きとして扱う)を確かめないまま置いたもので、1.5.97 で「動いた」と見えたのは、登録の流れが最後まで走っただけだった。SKSE の実装を写すべき部分は、推測で代用せず、本家のソースを読んで同じ式にする。

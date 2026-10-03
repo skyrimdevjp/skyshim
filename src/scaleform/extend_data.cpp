@@ -8,6 +8,7 @@
 // 一覧の各アイテムに項目を足し、SkyUI の処理済みの印(skyui_itemDataProcessed)を戻して、一覧を再処理させる。
 // ゲーム本体の関数の先頭を書き換える方法は使わない(仮想関数の表の書き換えだけ)。
 #include "extend_data.h"
+#include "../item_id.h"
 
 #include "RE/Skyrim.h"
 
@@ -85,8 +86,8 @@ namespace skyshim::scaleform
 
 			SetNumber(a_obj, "formType", static_cast<double>(a_form->GetFormType()));
 			SetNumber(a_obj, "formId", static_cast<double>(a_form->GetFormID()));
-			// アイテムごとの固有 ID(SKSE の ExtraUniqueID)は、まだ扱わない。常に 0(同じアイテムのどれでもよい)。
-			SetNumber(a_obj, "itemId", 0);
+			// アイテム ID(SKSE と同じ計算。item_id.h)。お気に入りの呪文などはエントリが無いので、基本の名前で求める。
+			SetNumber(a_obj, "itemId", static_cast<double>(itemid::OfEntry(a_form, a_entry)));
 			SetKeywords(a_view, a_obj, a_form);
 
 			if (auto* armor = a_form->As<RE::TESObjectARMO>()) {
@@ -168,6 +169,7 @@ namespace skyshim::scaleform
 
 			SetNumber(a_obj, "formType", static_cast<double>(a_form->GetFormType()));
 			SetNumber(a_obj, "formId", static_cast<double>(a_form->GetFormID()));
+			SetNumber(a_obj, "itemId", static_cast<double>(itemid::OfForm(a_form)));
 			SetKeywords(a_view, a_obj, a_form);
 
 			AddMagicFields(a_obj, a_form);

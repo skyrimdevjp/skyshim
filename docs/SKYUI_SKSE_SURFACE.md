@@ -61,7 +61,7 @@ SkyUI の全スクリプトを、バニラ + 自作の宣言だけでコンパ�
 | `Spell.GetEquipType` | 呪文の装備スロットを返す | 実装した(ゲーム内では未確認) |
 | `Weapon.GetWeaponType`、`Armor.GetSlotMask` | 武器の種類、防具の部位マスク | 実装した(ゲーム内では未確認) |
 | `Form.GetName` | 名前を返す | 実装した(ゲーム内では未確認) |
-| `Actor` の装備まわり | `GetWornForm`、`GetEquippedObject`、`EquipItemEx`、`UnequipItemEx`、`EquipItemById`、`GetEquippedItemId`、`GetWornItemId` | 実装した(ゲーム内では未確認)。アイテム ID は常に 0 |
+| `Actor` の装備まわり | `GetWornForm`、`GetEquippedObject`、`EquipItemEx`、`UnequipItemEx`、`EquipItemById`、`GetEquippedItemId`、`GetWornItemId` | 実装した。アイテム ID は SKSE と同じ CRC32(表示名, formID) で求める(src\item_id.cpp、問題 28) |
 
 ### 漏れが見つかった理由と対策
 

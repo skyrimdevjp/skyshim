@@ -4,11 +4,11 @@
 //
 // 入力: Input.GetMappedControl は、キー番号から操作名を求める(変換表は events.cpp)。
 //
-// アイテム ID(itemId)について: SKSE では ExtendData がアイテムごとの固有 ID を割り当てる。
-// Skyshim の ExtendData は未実装なので、SkyUI は常に itemId = 0(「同じアイテムのどれでもよい」)を渡す。
-// そのため GetEquippedItemId / GetWornItemId は常に 0 を返し、EquipItemById は itemId を使わずに装備する。
+// アイテム ID(itemId)について: SKSE と同じく、CRC32(表示名, formID) で求める(item_id.h)。保存される番号ではない。
+// GetEquippedItemId / GetWornItemId は、装備している山(extra list)の表示名から求め、EquipItemById は、同じ値になる山を探して装備する。
 #include "../engine.h"
 #include "../events/events.h"
+#include "../item_id.h"
 
 #include "RE/Skyrim.h"
 
@@ -66,8 +66,33 @@ namespace skyshim::papyrus
 			}
 		}
 
-		std::int32_t ActorGetEquippedItemId(RE::Actor*, std::int32_t) { return 0; }
-		std::int32_t ActorGetWornItemId(RE::Actor*, std::int32_t) { return 0; }
+		// 装備している山(extra list)を、所持品のエントリから探す。右手は kWorn、左手は kWornLeft の印が付いている。
+		RE::ExtraDataList* FindWornList(RE::Actor* a_actor, RE::TESForm* a_form, bool a_left)
+		{
+			auto* changes = a_actor ? a_actor->GetInventoryChanges() : nullptr;
+			if (!changes || !changes->entryList || !a_form) return nullptr;
+			for (auto* entry : *changes->entryList) {
+				if (!entry || entry->object != a_form || !entry->extraLists) continue;
+				for (auto* x : *entry->extraLists)
+					if (x && x->HasType(a_left ? RE::ExtraDataType::kWornLeft : RE::ExtraDataType::kWorn)) return x;
+			}
+			return nullptr;
+		}
+
+		// 0 = 左手、1 = 右手。装備していなければ 0。
+		std::int32_t ActorGetEquippedItemId(RE::Actor* a_self, std::int32_t a_slot)
+		{
+			if (!a_self) return 0;
+			const bool left = a_slot == 0;
+			auto*      form = a_self->GetEquippedObject(left);
+			return form ? itemid::OfExtra(form, FindWornList(a_self, form, left)) : 0;
+		}
+
+		std::int32_t ActorGetWornItemId(RE::Actor* a_self, std::int32_t a_mask)
+		{
+			auto* form = a_self ? a_self->GetWornArmor(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(a_mask)) : nullptr;
+			return form ? itemid::OfExtra(form, FindWornList(a_self, form, false)) : 0;
+		}
 
 		void Equip(RE::Actor* a_actor, RE::TESForm* a_item, std::int32_t a_slot, bool a_preventUnequip, bool a_sound)
 		{
@@ -87,10 +112,36 @@ namespace skyshim::papyrus
 			Equip(a_self, a_item, a_slot, a_preventUnequip, a_sound);
 		}
 
-		// itemId は使わない(上の説明を参照)。
-		void ActorEquipItemById(RE::Actor* a_self, RE::TESForm* a_item, std::int32_t, std::int32_t a_slot, bool a_preventUnequip, bool a_sound)
+		// itemId が一致する山(extra list)を探して、その 1 個を装備する(SKSE の EquipItemById に相当)。
+		// SKSE との違い: SKSE は「同じ種類をすでに両手に持っている」「二刀流で 2 本目が無い」などの場合分けを細かく行うが、
+		// ここでは、装備していない山を優先して選び、あとはゲームの装備処理に任せる。
+		void ActorEquipItemById(RE::Actor* a_self, RE::TESForm* a_item, std::int32_t a_itemId, std::int32_t a_slot, bool a_preventUnequip, bool a_sound)
 		{
-			Equip(a_self, a_item, a_slot, a_preventUnequip, a_sound);
+			if (!a_self || !a_item) return;
+			if (a_itemId == 0) return;  // SKSE と同じ: ID が無ければ何もしない
+			if (a_item->IsAmmo()) {     // 矢弾は、強化も付呪もできないので、区別せずに装備する
+				Equip(a_self, a_item, a_slot, a_preventUnequip, a_sound);
+				return;
+			}
+			auto* mgr = RE::ActorEquipManager::GetSingleton();
+			auto* object = a_item->As<RE::TESBoundObject>();
+			auto* changes = a_self->GetInventoryChanges();
+			if (!mgr || !object || !changes || !changes->entryList) return;
+
+			RE::ExtraDataList* match = nullptr;
+			for (auto* entry : *changes->entryList) {
+				if (!entry || entry->object != object || !entry->extraLists) continue;
+				for (auto* x : *entry->extraLists) {
+					if (!x || itemid::OfExtra(a_item, x) != a_itemId) continue;
+					const bool worn = x->HasType(RE::ExtraDataType::kWorn) || x->HasType(RE::ExtraDataType::kWornLeft);
+					if (!worn) { match = x; break; }
+					if (!match) match = x;
+				}
+				break;
+			}
+			// 一致する山が無くても、基本の名前の ID なら、名前の付いていない山(extra list なし)を装備する。
+			if (!match && itemid::OfForm(a_item) != a_itemId) return;
+			mgr->EquipObject(a_self, object, match, 1, HandSlot(a_slot), false, a_preventUnequip, a_sound, true);
 		}
 
 		void ActorUnequipItemEx(RE::Actor* a_self, RE::TESForm* a_item, std::int32_t a_slot, bool a_preventEquip)
