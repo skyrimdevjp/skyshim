@@ -401,3 +401,21 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - AE (1.7.104): build passes; not run.
 - Next: user installs the nine plugins in MO2 (SE) and runs; read skyshim.log (PLUGIN lines) and the plugin logs. Likely follow-ups: SKSE-timed kDataLoaded hook,
   save/load messages, co-save, Engine Fixes preloader (d3dx9_42.dll) interplay (PROBLEMS.md problem 17).
+
+## LE - SKSE plugin host (2026-10-03)
+- User asked for the LE plugin host as well. le/plugins/plugin_host.{h,cpp}: same flow as SKSE 1.7.3's PluginManager (scan Data\SKSE\Plugins\*.dll sorted, LoadLibrary,
+  SKSEPlugin_Query + SKSEPlugin_Load with SEH guards, then kPostLoad / kPostPostLoad). Called from engine::Init after all Skyshim hooks. Reports SKSE 0x01070030,
+  runtime 0x09200000, release index 48. Interfaces as in SKSE 1.7.3 PluginAPI.h: Scaleform (Register -> skse.plugins.<name>; RegisterForInventory stored only),
+  Papyrus (callbacks run after Skyshim's own registration), Serialization (stub, no co-save), Task (main-thread pump), Messaging (RegisterListener / Dispatch /
+  GetEventDispatcher: five zeroed 0x30-byte EventDispatcher blocks, only ModCallbackEvent is sent, through SendEvent_Internal 0x006EBC10).
+- Messages are sent at SKSE's own sites (installed before the plugins load, only when at least one DLL exists): kDataLoaded after DataHandler::LoadScripts
+  (0x00699100+0x280 -> 0x0043D100), kSaveGame before 0x00679200 (0x006814D0+0x1E2), kPreLoadGame / kPostLoadGame around 0x0067B720 (0x006821C0+0xB5),
+  kNewGame after 0x00575A20 (0x00876710+0x57), kDeleteGame before 0x00680350 (0x00677600+0x10 and 0x00677890+0x73), kInputLoaded from the existing PlayerControls
+  ctor hook (0x0069C82F). All six new sites verify (E8 + expected target) and log PASS.
+- tests/le_plugin/test_plugin.cpp -> build-le\test_plugins\skyshim_le_test_plugin.dll (minimal SKSE plugin, PluginAPI structs only, logs every callback).
+  Local run with SKYSHIM_PLUGIN_DIR=build-le\test_plugins: PLUGINS_LOADED=1 of 1; plugin log shows QUERY (skse=01070030 runtime=09200000 release=48), LOAD with all five
+  interfaces, MESSAGE type 0, 1, 6 (main thread), 8 (data-loading thread), PAPYRUS registry, SCALEFORM view x3, TASK Run on the main thread + Dispose.
+  Save / load / new game / delete messages: hooks installed, not exercised in game yet.
+- The LE preloader in the game folder (d3dx9_42.dll, 240,128 bytes) looks for "<name>_preload" markers in Data\SKSE\Plugins and LoadLibrary's those DLLs early
+  (strings in the DLL); it does not need SKSE. The six LE target plugins (Crash Fixes v12, Bug Fixes, Load Game CTD Fix, Animation Limit Crash Fix LE, Hyperion Suite V5)
+  are not on this PC -> NOT verified. Exit-time exception (problem 38) is unchanged.

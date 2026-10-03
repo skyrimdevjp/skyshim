@@ -239,12 +239,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_pex.ps1 `
 - `skse.ExtendForm`、`RequestActorValues`、クリップボード、`GetPlayerSex` は、呼ばれたことを記録するだけ(現行の SkyUI は使わない)。
 - `EquipItemById` は SE 版と同じ簡略版(SKSE の二刀流の場合分けは省いている)。
 
-## 10. SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込み(SE/AE)
+## 10. SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込み(SE/AE/LE)
 
-Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む(`src\plugins\`)。対象は SE(1.5.97)と AE(1.7.104)。LE は未対応。
+Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1.5.97)と AE(1.7.104)は `src\plugins\`、LE(1.9.32)は `le\plugins\`。10.1〜10.3 は SE/AE、LE の違いは 10.4。
 
-目標は、次のプラグインが動くこと: Address Library、SSE Engine Fixes、Bug Fixes SSE、powerofthree's Tweaks、Scrambled Bugs、SSE Display Tweaks、Animation Queue Fix、Actor Limit Fix、Crash Logger。
-**これらでの確認は、まだしていない**(2026-10-03 の時点で、この PC に DLL が無い)。確認したのは、手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、1.5.97 でメインメニューまで読み込めたことだけ。
+目標は、次のプラグインが動くこと。
+
+- SE: Address Library、SSE Engine Fixes、Bug Fixes SSE、powerofthree's Tweaks、Scrambled Bugs、SSE Display Tweaks、Animation Queue Fix、Actor Limit Fix、Crash Logger
+- LE: SKSE Plugin Preloader、Crash Fixes v12、Bug Fixes、Load Game CTD Fix、Animation Limit Crash Fix LE、Hyperion Suite V5
+
+**これらでの確認は、まだしていない**(2026-10-03 の時点で、この PC に DLL が無い。LE は、ゲームのフォルダにプリローダーの `d3dx9_42.dll` があるだけ)。確認したのは、次のことだけ。
+
+- SE(1.5.97): 手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、メインメニューまで読み込めた。
+- LE(1.9.32): 確認用に作ったプラグイン(`tests\le_plugin`)で、読み込み、メッセージ、Papyrus、Scaleform、タスクが動いた(10.4)。
 
 ### 10.1 使い方
 
@@ -293,3 +300,45 @@ SKSE との違い:
 - `DataLoaded` は、SKSE ではデータの読み込みの直後(メインメニューの前、読み込み用のスレッド)に送る。Skyshim は、メインメニューが開いた時点で、メインスレッドから送る(SKSE と同じ場所への割り込みを、まだ持っていない)。
 - `InputLoaded` も、同じ頃(`DataLoaded` の直前)になる。メインスレッドの毎フレームの処理が動き始めてから送るため。
 - `PostLoadGame` は、ゲームのイベント(`TESLoadGameEvent`)で代用している。
+
+### 10.4 LE 版(1.9.32)
+
+LE 版は、SKSE 1.7.3 の `PluginAPI.h` と同じ配置で、SKSE 1.7.3 と同じ場所に割り込んでメッセージを送る。使い方と切り替え(`noplugins.txt`、`SKYSHIM_NO_PLUGINS`、`SKYSHIM_PLUGIN_DIR`)は SE と同じ。フォルダは `<Documents>\My Games\Skyrim\Skyshim\`(Skyshim のログと `noplugins.txt`)と、`<Documents>\My Games\Skyrim\SKSE\`(プラグインのログ)。
+
+SE/AE との違い:
+
+- `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。プラグインには、SKSE 1.7.3(`0x01070030`、リリース番号 48)、ゲーム 1.9.32.0(`0x09200000`)と知らせる。
+- 渡す機能は、SKSE 1.7.3 と同じ 5 種類(Scaleform、Papyrus、Serialization、Task、Messaging)。トランポリンと Object は、SKSE 1.7.3 に無い。実装の状態は 10.3 の表と同じ(Serialization は未実装、`RegisterForInventory` は呼ばない、イベントの送り元は MOD イベントだけ)。
+- メッセージは、SKSE と同じ時点で、すべて送る。`Data\SKSE\Plugins` に DLL が 1 つでもあると、プラグインを読み込む前に、次の割り込みを設置する(プラグインが同じ場所に割り込んでも、つながるようにするため)。
+
+| `skyshim.log` の行 | 割り込み先(SKSE 1.7.3 の参照元) | 送るメッセージ |
+|---|---|---|
+| `PLUGIN_DATA_LOADED_HOOK=PASS` | 0x00699100 + 0x280 の `call DataHandler::LoadScripts`(0x0043D100)(`Hooks_Data.cpp`) | 後に `DataLoaded`(データの読み込み用のスレッド) |
+| `PLUGIN_SAVE_GAME_HOOK=PASS` | 0x006814D0 + 0x1E2 の call(0x00679200)(`Hooks_SaveLoad.cpp`) | 前に `SaveGame`(データはセーブの名前) |
+| `PLUGIN_LOAD_GAME_HOOK=PASS` | 0x006821C0 + 0xB5 の call(0x0067B720) | 前に `PreLoadGame`、後に `PostLoadGame`(データは成否) |
+| `PLUGIN_NEW_GAME_HOOK=PASS` | 0x00876710 + 0x57 の call(0x00575A20) | 後に `NewGame`(データはクエスト) |
+| `PLUGIN_DELETE_GAME_HOOK=PASS`、`PLUGIN_DELETE_GAME_HOOK2=PASS` | 0x00677600 + 0x10 と 0x00677890 + 0x73 の call(0x00680350) | 前に `DeleteGame` |
+| `EVENT_HOOK=PASS`(既存) | 0x0069C82F(`PlayerControls` の構築)(`Hooks_Event.cpp`) | 後に `InputLoaded` |
+
+- プリローダー(`d3dx9_42.dll`、SKSE Plugin Preloader)は、Skyshim とは無関係に動く。ゲームのフォルダに置くと、`Data\SKSE\Plugins` の中の「`<名前>_preload`」の目印があるプラグインを、起動の最初に `LoadLibrary` する(DLL の中の文字列から確認)。Skyshim は、そのあとで同じ DLL に `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。
+
+確認用のプラグイン(`tests\le_plugin\test_plugin.cpp` → `build-le\test_plugins\skyshim_le_test_plugin.dll`):
+
+```
+set SKYSHIM_PLUGIN_DIR=E:\work\work_skyrim\独自SKSE\skyshim\build-le\test_plugins
+cd /d E:\work\work_skyrim\skyrimLE
+E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
+```
+
+メインメニューまで起動すると、`<Documents>\My Games\Skyrim\SKSE\skyshim_test_plugin.log` に、次の行が出る(2026-10-03 に確認)。
+
+| 行 | 意味 |
+|---|---|
+| `QUERY skse=01070030 runtime=09200000 editor=0 release=48` | `SKSEPlugin_Query` が呼ばれた |
+| `LOAD handle=1 scaleform=2 papyrus=1 serialization=4 task=2 messaging=2` | 5 種類の機能を取得できた(数字は機能の版) |
+| `MESSAGE type=0`、`type=1`、`type=6`、`type=8` | `PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded` が届いた |
+| `PAPYRUS registry=...` | Papyrus の関数の登録の機会が来た |
+| `SCALEFORM view=... root=...` | SWF ごとに `skse.plugins.skyshim_test_plugin` を作る機会が来た |
+| `TASK Run thread=...`、`TASK Dispose` | `AddTask` で頼んだ処理が、メインスレッドで実行された |
+
+セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、割り込みの設置(`PASS`)までを確認した。ゲームの中での確認は、まだしていない。

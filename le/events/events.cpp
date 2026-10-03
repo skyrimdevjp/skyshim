@@ -5,6 +5,7 @@
 #include "../game/ui.h"
 #include "../game/vm.h"
 #include "../hook.h"
+#include "../plugins/plugin_host.h"
 
 #include <map>
 #include <mutex>
@@ -266,6 +267,7 @@ namespace skyshim::le::events
 			if (auto* mm = MenuManager::GetSingleton()) { mm->menuOpenCloseEventDispatcher.AddEventSink(&g_menuSink); menu = true; }
 			if (auto* d = TheInputEventDispatcher()) { d->AddEventSink(&g_inputSink); input = true; }
 			if (g_log) g_log("EVENT_SINKS_INSTALLED=%s (menu=%d input=%d)", (menu && input) ? "PASS" : "FAIL", menu ? 1 : 0, input ? 1 : 0);
+			plugins::NotifyInputLoaded();  // SKSE プラグインへの kInputLoaded(SKSE も同じ場所で送る)
 			return result;
 		}
 	}
@@ -278,6 +280,7 @@ namespace skyshim::le::events
 		if (a_event.empty()) return;
 		for (auto& [h, callback] : g_modEvents.Snapshot(a_event))
 			Queue(h, callback, { Arg{ Arg::kString, a_event }, Arg{ Arg::kString, a_str }, Arg{ Arg::kFloat, {}, 0, a_num }, Arg{ Arg::kForm, {}, 0, 0, a_sender } });
+		plugins::NotifyModEvent(a_event, a_str, a_num, a_sender);  // SKSE プラグインの受け口へ
 	}
 
 	void RegisterMenu(TESForm* a_form, const std::string& a_menu) { if (!a_menu.empty()) g_menus.Register(a_menu, a_form); }

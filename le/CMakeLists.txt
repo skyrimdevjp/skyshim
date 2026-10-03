@@ -17,6 +17,7 @@ add_library(skyshim_le SHARED
 	game/vm.cpp
 	papyrus/register.cpp papyrus/ui_api.cpp papyrus/equip_api.cpp
 	events/events.cpp
+	plugins/plugin_host.cpp
 	scaleform/inject.cpp scaleform/extend_data.cpp)
 target_include_directories(skyshim_le PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(skyshim_le PRIVATE SKYSHIM_LE=1 _CRT_SECURE_NO_WARNINGS)
@@ -24,3 +25,11 @@ target_compile_definitions(skyshim_le PRIVATE SKYSHIM_LE=1 _CRT_SECURE_NO_WARNIN
 set_target_properties(skyshim_le skyshim_loader_le PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
 	LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# プラグインの読み込みを確かめるための、最小の SKSE プラグイン。ゲームには入れない。
+# 環境変数 SKYSHIM_PLUGIN_DIR に build-le\test_plugins を指定して起動すると、読み込まれる(docs/BUILD.md の 10 章)。
+add_library(skyshim_le_test_plugin SHARED ../tests/le_plugin/test_plugin.cpp)
+target_compile_definitions(skyshim_le_test_plugin PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(skyshim_le_test_plugin PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins
+	LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)

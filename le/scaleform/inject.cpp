@@ -8,6 +8,7 @@
 #include "../game/forms.h"
 #include "../game/scaleform.h"
 #include "../game/ui.h"
+#include "../plugins/plugin_host.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -108,8 +109,9 @@ namespace skyshim::le::scaleform
 			SetNumber(version, "releaseIdx", 75);
 			skse.SetMember("version", &version);
 
-			GFxValue plugins;  // 空(skse.plugins.<名前> は undefined になる)
+			GFxValue plugins;  // skse.plugins.<名前>: SKSE プラグインが登録したものだけを持つ(無い名前は undefined)
 			a_view->CreateObject(&plugins);
+			skyshim::le::plugins::OnScaleformInject(a_view, plugins);
 			skse.SetMember("plugins", &plugins);
 
 			// skse.Log(text): SWF からのログ。

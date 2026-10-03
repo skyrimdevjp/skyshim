@@ -5,6 +5,7 @@
 #include "native.h"
 #include "../events/events.h"
 #include "../game/ui.h"
+#include "../plugins/plugin_host.h"
 
 #include <windows.h>
 #include <cstdio>
@@ -125,6 +126,7 @@ namespace skyshim::le::papyrus
 			if (!registry) { if (g_log) g_log("PAPYRUS_NATIVES_REGISTERED=FAIL (no registry)"); return; }
 			RegisterAll(registry);
 			if (g_log) g_log("PAPYRUS_NATIVES_REGISTERED=PASS registry=%p", static_cast<void*>(registry));
+			plugins::OnPapyrusRegister(registry);  // SKSE プラグインの Papyrus 関数
 		}
 	}
 

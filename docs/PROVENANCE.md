@@ -54,6 +54,8 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | SKSE 1.7.3 のソース | `E:\work\work_skyrim_backup\skse_1_07_03\src\skse`(`skse`、`skse_loader`、`steam_loader`、`loader_common`) | 1.9.32.0.8 の固定アドレス(例: `call WinMain` = 0x00F56831)、クラスの配置、ローダーの仕組みの参照。ファイルは写さない |
 | SKSE のライセンス文(`skse_license.txt`) | 同上 | 「Skyrim Online チームは使用禁止」の 1 文のみ。それ以外の条件は書かれていない |
 | `TESV.exe` 1.9.32.0.8 | `E:\work\work_skyrim\skyrimLE\TESV.exe`(17,455,616 バイト、Steam の DRM 無し)、`H:\game\steam\steamapps\common\Skyrim\TESV.exe`(18,024,240 バイト、`.bind` あり) | 検証に使う実行ファイル。アドレスはどちらも同じ |
-| SkyUI の LE 版(5.1) | 未入手 | 画面上の動作確認(段階 L7)に必要 |
+| SkyUI の LE 版 | ユーザーが MO2「Skyrim LE」に入れたもの(`mod_le\mods\(system)SkyUI`。リポジトリに含めない) | 画面上の動作確認(段階 L7) |
+| SKSE 1.7.3 の `PluginAPI.h`、`PluginManager.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`Hooks_Event.cpp`、`GameData.h`、`GameForms.h`、`GameEvents.h` | SKSE 1.7.3 のソース(上の行) | SKSE プラグインの読み込み(`le\plugins\`)の、構造体の配置、手順、メッセージを送る場所(固定アドレス)の参照。コードは写さず、同じ配置と手順で書いた。SE/AE 版(`src\plugins\`)の配置は、`third_party\CommonLibSSE-NG-MIT\include\SKSE\Impl\Stubs.h`(MIT) |
+| LE のプリローダー `d3dx9_42.dll`(240,128 バイト) | `E:\work\work_skyrim\skyrimLE\d3dx9_42.dll`(ユーザーが置いたもの。リポジトリに含めない) | 動作の確認だけ(中の文字列 `Searching for SKSE plugins that wish to preload.`、`_preload`、`\Data\SKSE\Plugins\`) |
 | SKSE 1.7.3 の `Data\scripts\Source\*.psc` と `Data\scripts\*.pex` | `E:\work\work_skyrim_backup\skse_1_07_03\Data\scripts` | 関数名と引数の確認だけに使う。Skyshim の .pex は、SE 版と同じ `scripts\` の自作の宣言から、LE の Papyrus コンパイラで作る(`docs\BUILD.md` 9 章) |
 | `TESV.exe` の逆アセンブル(`dumpbin /disasm`) | 作業用の一時ファイル(リポジトリに含めない) | 割り込み先の命令列の確認(SKSE の固定アドレスの前後のバイト列が、想定どおりかを見る)。`le\scaleform\extend_data.cpp` の期待バイト列は、ここから写した |

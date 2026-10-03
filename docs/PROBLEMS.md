@@ -1186,3 +1186,5 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
 - 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無く、未確認。1.7.104 は、ビルドが通ることだけ確認した。
+- LE(1.9.32、`le\plugins\`): 確認用に作ったプラグイン(`tests\le_plugin`)が `status=loaded` になり、`PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded` のメッセージ、Papyrus と Scaleform の登録の機会、`AddTask` のメインスレッドでの実行が、プラグインのログに出た。メッセージ用の割り込み 6 か所は、すべて `PASS`。セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、ゲームの中では未確認。
+- LE の目標の 6 個(Crash Fixes v12 など)は、この PC に DLL が無く、未確認。終了時の例外(問題 38)は、プラグインの読み込みの有無に関係なく出る。

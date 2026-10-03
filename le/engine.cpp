@@ -3,6 +3,7 @@
 #include "events/events.h"
 #include "mainthread.h"
 #include "papyrus/register.h"
+#include "plugins/plugin_host.h"
 #include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
 #include "translation.h"
@@ -68,6 +69,8 @@ namespace skyshim::le::engine
 		translation::Install(a_log);
 		// 段階 L5: 一覧の項目への拡張データの付与、コンテナの分類、マップのホイール。
 		scaleform::InstallExtendData(a_log);
+		// SKSE プラグイン(Data\SKSE\Plugins の DLL)。SKSE と同じく、割り込みの設置のあとで読み込む。
+		plugins::LoadAll(a_log);
 		return true;
 	}
 }
