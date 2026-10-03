@@ -248,7 +248,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 - SE: Address Library、SSE Engine Fixes、Bug Fixes SSE、powerofthree's Tweaks、Scrambled Bugs、SSE Display Tweaks、Animation Queue Fix、Actor Limit Fix、Crash Logger
 - LE: SKSE Plugin Preloader、Crash Fixes v12、Bug Fixes、Load Game CTD Fix、Animation Limit Crash Fix LE、Hyperion Suite V5
 
-**これらでの確認は、まだしていない**(2026-10-03 の時点で、この PC に DLL が無い。LE は、ゲームのフォルダにプリローダーの `d3dx9_42.dll` があるだけ)。確認したのは、次のことだけ。
+SE の 9 個のうち 6 個(SSE Engine Fixes、powerofthree's Tweaks、Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs、Crash Logger)は、1.5.97 で、読み込みと、ゲームの中でのセーブとロードまでを確認した(2026-10-04、10.8)。SSE Display Tweaks と Animation Queue Fix は、DLL が無く未確認(10.5)。Address Library はデータだけ。LE の 6 個は、DLL が無く未確認(ゲームのフォルダに、プリローダーの `d3dx9_42.dll` があるだけ)。確認の経過:
 
 - SE(1.5.97): 手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、メインメニューまで読み込めた。
 - SE(1.5.97): 目標のうち powerofthree's Tweaks 1.15.1 を、ソースからビルドして読み込めた(10.5)。プラグインのログに、修正の設置、Papyrus の関数の登録、データの読み込み後の処理が出て、メインメニューまで起動し、正常に終了した。ゲームの中での動作は未確認。
@@ -296,16 +296,16 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 | Papyrus(`Register`) | 実装(Skyshim の関数の登録の直後に呼ぶ) |
 | Scaleform(`Register`) | 実装(`skse.plugins.<名前>`)。`RegisterForInventory` は、登録を受けるだけで呼ばない |
 | イベントの送り元(`GetEventDispatcher`) | MOD イベントだけ送る。カメラ、照準の対象、アクターの動作、NiNode の更新は、受け口の登録を受けるだけ |
-| セーブへの保存(Serialization) | 未実装(登録を受けるだけで、`.skse` ファイルを読み書きしない) |
+| セーブへの保存(Serialization) | 実装(10.8)。SKSE64 と同じ形式の `.skse` を読み書きする。フォームが消えたときの通知(`SetFormDeleteCallback`)は、登録を受けるだけで送らない |
 | Object(SKSE 内部のオブジェクト) | 未実装(0 で埋めた領域を返す。使うと落ちる) |
 | プリロード(目印 `<名前>_preload.txt` と、公開関数 `Initialize`) | 実装(10.7)。SKSE には無く、SSE Engine Fixes の Part 2(`d3dx9_42.dll`)が行っている処理 |
 | `SKSEPlugin_Preload` | 呼ばない(公開しているプラグインがあれば、ログに出す) |
 
 SKSE との違い:
 
-- 1.5.97 では、`SaveGame`、`PreLoadGame`、`DeleteGame` を送らない(割り込み先を、まだ特定していない)。`PostLoadGame` は、ゲームのイベント(`TESLoadGameEvent`)で代用している。
-- 1.7.104 では、`SaveGame` と `PreLoadGame` のデータ(セーブの名前)が空になる(名前の位置を、1.7.104 で確かめていない)。
-- それ以外のメッセージは、SKSE64 と同じ場所で送る(10.6)。割り込みの設置に失敗したときだけ、`InputLoaded` と `DataLoaded` を、メインメニューが開いた時点でメインスレッドから送る。
+- メッセージは、すべて SKSE64 と同じ場所で送る(10.6)。割り込みの設置に失敗したときだけ、`InputLoaded` と `DataLoaded` を、メインメニューが開いた時点でメインスレッドから送り、`PostLoadGame` をゲームのイベント(`TESLoadGameEvent`)で代用する。
+- co-save を書く時点が少し違う。SKSE64 は、ゲームのセーブの途中(Papyrus の保存のとき)に書く。Skyshim は、ゲームのセーブの処理が戻った直後に書く。読み込みも同じで、SKSE64 はロードの途中、Skyshim はロードの処理が成功して戻った直後(`PostLoadGame` の前)。プラグインから見た順番(`PreLoadGame` → 初期化 → 読み込み → `PostLoadGame`)は同じ。
+- 1.7.104 は、ビルドと、逆アセンブルでの照合までで、起動して確かめていない。
 
 ### 10.4 LE 版(1.9.32)
 
@@ -358,9 +358,9 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 | SSE Engine Fixes 7.0.20 | `EngineFixesSkyrim64` | `Initialize`、`SKSEPlugin_Query`(1.5.97 用のビルド)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | メッセージ(`DataLoaded`、`PostLoadGame`)、タスク | なし。`Initialize` が先に呼ばれていること(プリロード)が必須で、呼ばれていないと、プラグイン自身がメッセージを出してゲームを終了するが、Skyshim が `EngineFixes_preload.txt` の目印を見て呼ぶ(10.7)。別配布の Part 2(`d3dx9_42.dll`)は要らない。配布物(7.0.20 の 1.5.97 用の DLL)で、1.5.97 の起動を確認した |
 | powerofthree's Tweaks 1.15.1 | `skse\po3-Tweaks` | `SKSEPlugin_Query`(1.5.97 用)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | トランポリン(450 バイト)、Papyrus、メッセージ(`PostLoad`、`PostPostLoad`、`DataLoaded`) | なし(1.5.97 で読み込みを確認) |
 | Bug Fixes SSE 10、Actor Limit Fix、Scrambled Bugs 22(AE 用) | `SKSE64Plugins` の `main`(2024-09-22) | `SKSEPlugin_Version`(AE 用の構成だけ)と `SKSEPlugin_Load`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | `main` は、この 3 個については AE 用(下の注)。セーブへの保存は未実装 |
-| Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17(1.5.97 用) | `SKSE64Plugins` のコミット `1183d0b`(2022-03-10) | `SKSEPlugin_Query`(ゲーム 1.5.39 以上を確認)と `SKSEPlugin_Load` | メッセージ、タスク、セーブへの保存(Scrambled Bugs)。トランポリンの機能は使わない | セーブへの保存は未実装。ビルドと起動は未確認(依存は fmt 8.1.1 と JSON for Modern C++ 3.10.5、ツールセット v142) |
-| SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 1.5.97 では `PreLoadGame` を送らない(ロード中かどうかの切り替えに使っている) |
-| Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし(未確認) |
+| Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17(1.5.97 用) | `SKSE64Plugins` のコミット `1183d0b`(2022-03-10) | `SKSEPlugin_Query`(ゲーム 1.5.39 以上を確認)と `SKSEPlugin_Load` | メッセージ、タスク、セーブへの保存(Scrambled Bugs)。トランポリンの機能は使わない | なし。ビルドして、1.5.97 で読み込みと、ゲームの中でのセーブとロードを確認した(10.8) |
+| SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 機能はそろっているが、未確認。ビルドに要る `sse-build-resources`(説明書にある GitHub のリポジトリ)が「Repository not found」で取得できず、ビルドできない。DLL が要る |
+| Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし。ビルドして、1.5.97 で読み込みを確認した(`CrashLogger.log` に `installed crash handlers`) |
 | Animation Queue Fix | (ソースなし) | 未確認 | 未確認 | 未確認 |
 | Address Library | (データだけ) | — | — | `mod_se\mods\0000(system)Address Library All in One` に、1.5.x、1.6.x、1.7.104 用がある |
 
@@ -398,16 +398,20 @@ SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その�
 | `InputLoaded`(後) | 35546 / 36545 | `PlayerControls` の構築 41257 / 42336 | +0xD4B / +0xD7A | SE、AE |
 | `DataLoaded`(後) | 35554 / 36553 | `TESDataHandler` のスクリプトの読み込み 13657 / 13766 | +0x3E8 / +0x3F7 | SE、AE |
 | `NewGame`(後) | 51246 / 52118 | `TESQuest` のニューゲームの処理 24481 / 25003 | +0x59 / +0x59 | SE、AE |
-| `SaveGame`(前) | 34818 / 35727 | 未特定 / 35599 | 未特定 / +0x2B3 | AE だけ |
-| `PreLoadGame`(前)、`PostLoadGame`(後) | 未特定 / 442580 | 未特定 / 35600 | 未特定 / +0x34F | AE だけ |
-| `DeleteGame`(前) | 未特定 / 35533 と 35535 | 未特定 / 35726 | 未特定 / +0x77 と +0x17 | AE だけ |
+| `SaveGame`(前)、co-save の書き込み(後) | 34818 と 34823 / 35727 | セーブの本体 34676 / 35599 | +0x18B と +0x138 / +0x2B3 | SE、AE |
+| `PreLoadGame`(前)、co-save の読み込みと `PostLoadGame`(後) | 34872 / 442580 | ロードの本体 34677 / 35600 | +0x26C / +0x34F | SE、AE |
+| `DeleteGame`(前)、co-save の削除(後) | 34613 と 34615 / 35533 と 35535 | セーブの削除 34817 / 35726 | +0x77 と +0x17 / +0x77 と +0x17 | SE、AE |
+
+セーブの本体とロードの本体には、セーブの設定を持つ構造体が渡される。セーブの名前は、その `+0xBB0` のポインタの先にある(SKSE64 2.2.6 が 1.6.1170 で使っている位置。1.5.97 と 1.7.104 でも、呼び出しの前後で同じ構造体の `+0xBC4` と `+0xBC8` を同じ形で使っている)。1.5.97 では、セーブで `SkyshimSelfTest`、ロードで `SkyshimSelfTest.ess` が読めることを確認した。
+ロードの本体の引数は、1.5.97 と 1.6.1170 では 5 個、1.7.104 では 6 個(呼び出しの前の命令で確認)。割り込みの関数は、6 個ぶんをそのまま渡す。
 
 調べ方:
 
 - AE の ID: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。1.6.1170 用)の `Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h` にあるアドレスを、`versionlib-1-6-1170-0.bin` で ID に直した(`tools\addrlib_lookup.ps1` は、形式 2 もそのまま読める)。
 - 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しての確認は、まだしていない。
 - SE の ID: CommonLib で SE と AE の ID が対になっている関数(`PlayerControls` の構築、スクリプトの読み込み、ニューゲームの処理、セーブ)を手がかりに、1.5.97 の逆アセンブルから、その関数を呼ぶ call を探して、呼び出し元の ID を求めた。1.5.97 では、`PLUGIN_INPUT_LOADED_HOOK`、`PLUGIN_DATA_LOADED_HOOK`、`PLUGIN_NEW_GAME_HOOK` が `PASS` になり、`InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した。
-- 1.5.97 の「未特定」は、同じ方法(1.7.104 の呼び出し元の関数と、命令の並びを比べる)で求める。
+- 1.5.97 のセーブ、ロード、セーブの削除: 1.7.104 のセーブの関数(35727)と 1.5.97 のセーブの関数(34818)の中の call の並びを比べると、同じ順で対応する(1.7.104 の 0x622390 → 0x61E9E0 → 0x618260 が、1.5.97 の 0x5869E0 → 0x583800 → 0x57CCC0)。これで、セーブの本体が 34676 と分かる。その次の関数 34677 がロードの本体で、呼ぶのは 34872 の 1 か所だけ。セーブの削除は、1.7.104 の 35533・35535 と同じ形の関数 34613・34615 が、セーブの関数の直前の関数 34817 を呼ぶ。1.5.97 には、セーブの本体を呼ぶ場所がもう 1 つある(34823)。
+- 1.5.97 で、8 か所すべてが `PASS` になり、ゲームの中でのセーブとロードで、メッセージと co-save が動くことを確認した(10.8)。
 
 ### 10.7 プリロード(SE/AE。`<名前>_preload.txt` と `Initialize`)
 
@@ -435,3 +439,52 @@ Skyshim は、この役目を自分で行う(`src\runtime.cpp` の `PreloadPlugi
   データの読み込み後の 3 個の修正、`time to main menu 7165`。メインメニューで 12 秒おいてウィンドウを閉じ、終了コード 0。
   (`unable to load SNCT volume ini` は、試験で `EngineFixes_SNCT.ini` をゲームの `Data\SKSE\Plugins` に置かなかったため。)
 - 1.7.104 は、ビルドが通ることだけ確認した。
+
+### 10.8 セーブへの保存(co-save)と、自動の確認(SE/AE)
+
+**co-save**(`src\plugins\serialization.cpp`)
+
+- セーブごとに、同じフォルダ(`<Documents>\My Games\Skyrim Special Edition\` + INI の `sLocalSavePath`)に、同じ名前で拡張子が `.skse` のファイルを作る。形式は SKSE64 と同じ(先頭が `SKSE`、形式の版 1。SKSE64 が作った `.skse` を読め、Skyshim が作った `.skse` を SKSE64 が読める)。
+- 保存の関数を登録したプラグインが 1 つも無いときは、`.skse` を作らない(SkyUI だけの環境では、ファイルは増えない)。
+- SKSE 本体の領域(識別番号 0)には、有効なプラグイン(esp/esm/esl)の一覧(`PLGN`)だけを書く。ロード順が変わったときに、プラグインが保存したフォーム ID を今の番号に直す(`ResolveFormId`、`ResolveHandle`)ために使う。古い形式の一覧(`MODS`、`LMOD`、`LIMD`)も読める。SKSE64 が書く、イベントの登録などのほかのデータは、読み飛ばす。
+- ニューゲームとロードの前に、各プラグインの初期化の関数を呼ぶ。セーブ(`.ess`)を消すと、同じ名前の `.skse` も消す。
+
+`skyshim.log` の行:
+
+| 行 | 意味 |
+|---|---|
+| `PLUGIN_SAVE name=<名前>` / `PLUGIN_LOAD name=<名前>` | セーブ・ロードの処理に入った。名前が読めなかったときは `(unknown)`(そのときは co-save を読み書きしない) |
+| `PLUGIN_COSAVE_SAVE=PASS <名前>.skse (sections=<数>)` | `.skse` を書いた。数は、データを書いたプラグインの数 + 1(SKSE 本体の領域) |
+| `PLUGIN_COSAVE_LOAD=PASS <名前>.skse (sections=<数>)` | `.skse` を読んだ。`=none` は、そのセーブに `.skse` が無い |
+| `PLUGIN_COSAVE_DELETE <名前>.skse` | セーブと一緒に `.skse` を消した |
+
+**自動の確認**(`src\engine.cpp` の `SelfTest`)
+
+環境変数 `SKYSHIM_SELFTEST` を設定して起動すると、人が操作しなくても、ゲームの中のセーブとロードを通す。普段は動かない。
+
+1. メインメニューが開いて 15 秒後に、コンソールの命令 `coc Riverwood` でゲームを始める。
+2. 45 秒後に、`SkyshimSelfTest` という名前でセーブする。
+3. 15 秒後に、そのセーブをロードする。
+4. 40 秒後に、`skyshim.log` に `SELFTEST done` を出す。
+
+```
+set SKYSHIM_SELFTEST=1
+set SKYSHIM_PLUGIN_DIR=<プラグインを置いたフォルダ>
+build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
+```
+
+確認のあと、`Saves` の `SkyshimSelfTest.ess` と `SkyshimSelfTest.skse` を消す(ほかのセーブには触れない)。プラグインがゲームの `Data\SKSE\Plugins` に作った設定ファイル(`po3_Tweaks.ini`、`CrashLogger.ini` など)も、試験のあとで消す。
+
+確認した結果(2026-10-04、1.5.97、ゲームのフォルダからの直接の起動):
+
+- 確認用のプラグインだけ: メッセージ `SaveGame`(名前 `SkyshimSelfTest`)→ 保存の関数 → `.skse`(184 バイト、領域 2 つ)。ロードで `PreLoadGame`(名前 `SkyshimSelfTest.ess`)→ 初期化の関数 → 読み込みの関数(書いた文字列と数が読め、`ResolveFormId(00000007)` が成功)→ `PostLoadGame`。
+- 目標のプラグイン 6 個(SSE Engine Fixes 7.0.20、powerofthree's Tweaks 1.15.1、Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17、Crash Logger SSE 1.25.0)を同時に: `PLUGINS_LOADED=6 of 6`。ゲームの開始、セーブ、ロードまで進み、`EXCEPTION` なし、終了コード 0。`ScrambledBugs.log` に `Saving... Saved.` と `Loading... Loaded.`(co-save の関数が呼ばれた)。各プラグインのログに、エラーは 1 行だけ(`EngineFixes.log` の `unable to load SNCT volume ini`。試験で `EngineFixes_SNCT.ini` をゲームのフォルダに置かなかったため)。
+- 確認していないこと: MO2 からの起動、長く遊んだときの動作、各修正が実際に効いているか、1.7.104。
+
+確認用にソースからビルドした手順(作業用のフォルダに出力し、ソースのフォルダは変えない。バッチファイルに日本語のコメントを書くと、`cmd.exe` が行を取り違えて、次の行の命令が消えるので、英数字だけで書く):
+
+- Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs(1.5.97 用): `git archive 1183d0b` で取り出す。依存は、vcpkg のマニフェスト(`fmt` 8.1.1 と `nlohmann-json` 3.10.5 を `overrides` で指定、トリプレット `x64-windows-static-md`)で、別のフォルダに入れる。`vcvars64.bat -vcvars_ver=14.44` の環境で、
+  `set _CL_=/WX- /DFMT_CONSTEVAL= /I<vcpkg の include>`、`set _LINK_=/WX:NO /LIBPATH:<vcpkg の lib> fmt.lib` を設定して、
+  `msbuild <名前>.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:PostBuildEventUseInBuild=false /p:VcpkgEnabled=false`。
+  `/DFMT_CONSTEVAL=` が無いと、新しいコンパイラでは `error C7595`(書式文字列の検査)で止まる。設定(`<名前>.json`)は DLL と同じフォルダに置く。ログ(`<名前>.log`)も、そこにできる。
+- Crash Logger SSE: `git submodule update --init --recursive` のあと、`set VCPKG_ROOT=E:\work\work_skyrim\src\skse\vcpkg`、`cmake --preset Release-MSVC`、`cmake --build build\release-msvc`。ビルドのフォルダは、ソースのフォルダの中でないと設定でエラーになる(`build*/` は git の対象外)。

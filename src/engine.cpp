@@ -45,6 +45,43 @@ namespace skyshim::engine
 		return true;
 	}
 
+	namespace
+	{
+		// コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)。
+		void RunConsole(const char* a_command)
+		{
+			auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
+			auto* script = factory ? factory->Create() : nullptr;
+			if (!script) return;
+			script->SetCommand(a_command);
+			script->CompileAndRun(nullptr);
+			delete script;
+		}
+
+		// 自動の確認(環境変数 SKYSHIM_SELFTEST を設定して起動したときだけ動く)。人が操作しなくても、セーブとロードの処理を通す。
+		// メインメニューから、コンソールの命令でゲームを始め(coc)、「SkyshimSelfTest」という名前でセーブし、そのセーブをロードする。
+		// プラグインへのメッセージと co-save(.skse)の確認に使う(docs\BUILD.md の 10.8)。できたセーブは、確認のあとで消す。
+		void SelfTest(LogFn a_log)
+		{
+			using namespace std::chrono_literals;
+			std::this_thread::sleep_for(15s);
+			a_log("SELFTEST step=coc");
+			skyshim::mainthread::Post([] { RunConsole("coc Riverwood"); });
+			std::this_thread::sleep_for(45s);
+			a_log("SELFTEST step=save");
+			skyshim::mainthread::Post([] {
+				if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");
+			});
+			std::this_thread::sleep_for(15s);
+			a_log("SELFTEST step=load");
+			skyshim::mainthread::Post([] {
+				if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Load("SkyshimSelfTest", false);
+			});
+			std::this_thread::sleep_for(40s);
+			a_log("SELFTEST done");
+		}
+	}
+
 	void WaitForSingletons(LogFn a_log)
 	{
 		bool vm = false, ui = false, input = false, natives = false, tr = false, dumped = false, vmDumped = false, inputMsg = false;
@@ -89,6 +126,7 @@ namespace skyshim::engine
 					// SKSE プラグインへの kDataLoaded。SKSE はデータの読み込みの直後に送るが、その場所への割り込みは無いので、
 					// メインメニューが開いた時点(データの読み込みは済んでいる)で、メインスレッドから送る。
 					skyshim::plugins::NotifyDataLoaded();
+					if (std::getenv("SKYSHIM_SELFTEST")) std::thread([a_log] { SelfTest(a_log); }).detach();
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。
 					// SkyUI のお気に入りメニューは、"Left"/"Right"(メニュー時)のキー番号で A/D を判定する。-1 なら、ControlMap の配置が違う。

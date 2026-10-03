@@ -139,6 +139,19 @@ namespace skyshim::plugins::win
 		return nullptr;
 	}
 
+	bool IsReadable(const void* a_ptr, std::size_t a_size)
+	{
+		auto       p = reinterpret_cast<std::uintptr_t>(a_ptr);
+		const auto end = p + a_size;
+		while (p < end) {
+			MEMORY_BASIC_INFORMATION mbi{};
+			if (!VirtualQuery(reinterpret_cast<const void*>(p), &mbi, sizeof(mbi))) return false;
+			if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+			p = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+		}
+		return true;
+	}
+
 	void* GameModule()
 	{
 		return GetModuleHandleW(nullptr);

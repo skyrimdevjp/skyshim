@@ -90,6 +90,63 @@ namespace
 		void*         (*AllocateFromLocalPool)(PluginHandle, std::size_t);
 	};
 
+	struct SerializationInterface
+	{
+		std::uint32_t version;
+		void          (*SetUniqueID)(PluginHandle, std::uint32_t);
+		void          (*SetRevertCallback)(PluginHandle, void (*)(SerializationInterface*));
+		void          (*SetSaveCallback)(PluginHandle, void (*)(SerializationInterface*));
+		void          (*SetLoadCallback)(PluginHandle, void (*)(SerializationInterface*));
+		void          (*SetFormDeleteCallback)(PluginHandle, void (*)(std::uint64_t));
+		bool          (*WriteRecord)(std::uint32_t, std::uint32_t, const void*, std::uint32_t);
+		bool          (*OpenRecord)(std::uint32_t, std::uint32_t);
+		bool          (*WriteRecordData)(const void*, std::uint32_t);
+		bool          (*GetNextRecordInfo)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
+		std::uint32_t (*ReadRecordData)(void*, std::uint32_t);
+		bool          (*ResolveHandle)(std::uint64_t, std::uint64_t*);
+		bool          (*ResolveFormId)(std::uint32_t, std::uint32_t*);
+	};
+
+	// セーブへの保存(co-save)の確認: 保存のたびに増える数と、文字列を書き、読み込みで確かめる。
+	constexpr std::uint32_t kUniqueID = 0x534B5450;     // 'SKTP'
+	constexpr std::uint32_t kRecordText = 0x54455854;   // 'TEXT'
+	constexpr std::uint32_t kRecordCount = 0x434E5452;  // 'CNTR'
+	int                     g_saveCount = 0;
+
+	void OnCosaveSave(SerializationInterface* a_intfc)
+	{
+		++g_saveCount;
+		const char text[] = "skyshim co-save test";
+		const bool a = a_intfc->WriteRecord(kRecordText, 1, text, sizeof(text));
+		const bool b = a_intfc->OpenRecord(kRecordCount, 2) && a_intfc->WriteRecordData(&g_saveCount, sizeof(g_saveCount));
+		Log("COSAVE save count=%d text=%d counter=%d", g_saveCount, a ? 1 : 0, b ? 1 : 0);
+	}
+
+	void OnCosaveLoad(SerializationInterface* a_intfc)
+	{
+		std::uint32_t type = 0, version = 0, length = 0;
+		int           records = 0;
+		while (a_intfc->GetNextRecordInfo(&type, &version, &length)) {
+			++records;
+			if (type == kRecordText) {
+				char       text[64]{};
+				const auto n = a_intfc->ReadRecordData(text, sizeof(text) - 1);
+				Log("COSAVE load record=TEXT version=%u length=%u read=%u text=\"%s\"", version, length, n, text);
+			} else if (type == kRecordCount) {
+				int        count = -1;
+				const auto n = a_intfc->ReadRecordData(&count, sizeof(count));
+				Log("COSAVE load record=CNTR version=%u length=%u read=%u count=%d", version, length, n, count);
+			} else {
+				Log("COSAVE load record=%08X version=%u length=%u (unknown)", type, version, length);
+			}
+		}
+		std::uint32_t resolved = 0;
+		const bool    ok = a_intfc->ResolveFormId(0x00000007, &resolved);  // Skyrim.esm のフォーム(プレイヤーの元データ)
+		Log("COSAVE load records=%d ResolveFormId(00000007)=%d -> %08X", records, ok ? 1 : 0, resolved);
+	}
+
+	void OnCosaveRevert(SerializationInterface*) { Log("COSAVE revert"); }
+
 	// 最初の 4 バイト(機能の版)だけを読む。
 	std::uint32_t VersionOf(void* a_interface) { return a_interface ? *static_cast<std::uint32_t*>(a_interface) : 0; }
 
@@ -106,6 +163,8 @@ namespace
 	void OnMessage(Message* a_msg)
 	{
 		Log("MESSAGE type=%u sender=%s dataLen=%u thread=%lu", a_msg->type, a_msg->sender ? a_msg->sender : "(null)", a_msg->dataLen, GetCurrentThreadId());
+		// kPreLoadGame(2)、kSaveGame(4)、kDeleteGame(5)のデータは、セーブの名前。
+		if ((a_msg->type == 2 || a_msg->type == 4 || a_msg->type == 5) && a_msg->data) Log("  save name = \"%.*s\"", static_cast<int>(a_msg->dataLen), static_cast<const char*>(a_msg->data));
 		// kDataLoaded(8)で、メインスレッドの処理を 1 つ頼む。
 		if (a_msg->type == 8 && g_task) g_task->AddTask(new TestTask);
 	}
@@ -157,5 +216,12 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSEInterface* a_sks
 
 	Log("REGISTER listener=%d", messaging->RegisterListener(g_handle, "SKSE", &OnMessage) ? 1 : 0);
 	Log("TRAMPOLINE branch=%p local=%p", trampoline->AllocateFromBranchPool(g_handle, 14), trampoline->AllocateFromLocalPool(g_handle, 14));
+	if (auto* const s = static_cast<SerializationInterface*>(serialization)) {
+		s->SetUniqueID(g_handle, kUniqueID);
+		s->SetRevertCallback(g_handle, &OnCosaveRevert);
+		s->SetSaveCallback(g_handle, &OnCosaveSave);
+		s->SetLoadCallback(g_handle, &OnCosaveLoad);
+		Log("COSAVE callbacks registered (uid=%08X)", kUniqueID);
+	}
 	return true;
 }

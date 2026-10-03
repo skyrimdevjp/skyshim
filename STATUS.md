@@ -460,3 +460,23 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   Task and, for Scrambled Bugs, Serialization; v142, vcpkg x64-windows-static-md, fmt 8.1.1 + nlohmann-json 3.10.5). Ten other plugins on `main` still have a
   Query for the non-AE configuration, so my earlier wording "this source is AE-only" was right only for these three on `main`.
 - Exported 1183d0b with `git archive` into a scratch folder (the user's checkout is untouched). Not built yet.
+
+## SE/AE - co-save, all SKSE messages on 1.5.97, six target plugins run in game (2026-10-04)
+- User: "go ahead" (dependency downloads allowed). Built outside the user's checkouts unless the project forbids it:
+  SKSE64Plugins 1183d0b (git archive) -> ActorLimitFix.dll (v5), BugFixesSSE.dll (v6), ScrambledBugs.dll (v17) with msbuild + vcpkg manifest (fmt 8.1.1, nlohmann-json
+  3.10.5), needs _CL_=/WX- /DFMT_CONSTEVAL= on 14.44; CrashLoggerSSE 1.25.0 -> build\release-msvc\CrashLogger.dll inside the user's repo (the project requires an
+  in-tree build folder; submodule extern/CommonLibSSE-NG was fetched). SSE Display Tweaks cannot be built: its helper repository
+  github.com/SlavicPotato/sse-build-resources answers "Repository not found". Batch files with UTF-8 Japanese comments broke cmd.exe parsing (ASCII only now).
+- 1.5.97 hook sites for save / load / delete found by aligning call sequences of Save_Impl in 1.7.104 and 1.5.97 (BUILD.md 10.6): save body 34676 called from
+  34818+0x18B and 34823+0x138, load body 34677 called from 34872+0x26C, delete 34817 called from 34613+0x77 and 34615+0x17. The save name is at params+0xBB0 on all
+  three versions (verified at run time on 1.5.97). The load body takes 5 args on 1.5.97/1.6.1170 and 6 on 1.7.104, so the hook forwards 6
+  (the earlier AE hook forwarded 5: fixed before any AE run).
+- src/plugins/serialization.{h,cpp}: SKSE64-compatible co-save (.skse next to the .ess; header 'SKSE' v1; core section uid 0 with 'PLGN'; reads 'MODS'/'LMOD'/'LIMD';
+  ResolveFormId/ResolveHandle; revert before load and new game; delete with the save). Written right after the game's save body returns, read right after a successful
+  load body, before kPostLoadGame. No .skse is created when no plugin registered save/load callbacks. SetFormDeleteCallback is accepted but never called.
+- src/engine.cpp SelfTest (only with env SKYSHIM_SELFTEST): main menu -> `coc Riverwood` -> Save("SkyshimSelfTest") -> Load -> "SELFTEST done".
+- 1.5.97 results: all 8 message hooks PASS. Test plugin: SaveGame name "SkyshimSelfTest", .skse 184 bytes (2 sections), on load PreLoadGame name
+  "SkyshimSelfTest.ess", revert, both records read back, ResolveFormId ok, PostLoadGame. Six target plugins together (Engine Fixes 7.0.20, po3 Tweaks 1.15.1,
+  Bug Fixes SSE 6, Actor Limit Fix 5, Scrambled Bugs 17, Crash Logger 1.25.0): PLUGINS_LOADED=6 of 6, game start + save + load, no EXCEPTION, exit code 0,
+  ScrambledBugs.log shows Saving/Saved and Loading/Loaded. Test saves and the ini files the plugins created in the game folder were removed afterwards.
+- Not verified: MO2 launch, longer play, whether each fix takes effect, 1.7.104 (build only), SSE Display Tweaks, Animation Queue Fix, LE targets.

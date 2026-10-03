@@ -8,6 +8,7 @@
 #include "plugin_host.h"
 
 #include "plugin_win.h"
+#include "serialization.h"
 #include "../mainthread.h"
 
 #include "RE/Skyrim.h"
@@ -145,17 +146,6 @@ namespace skyshim::plugins
 			return true;
 		}
 
-		// ---- Serialization(セーブへの保存。未実装: 登録は受けるが、保存も読み込みも行わない)----
-		void Ser_SetUniqueID(PluginHandle a_handle, std::uint32_t) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
-		void Ser_SetCallback(PluginHandle a_handle, void*) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
-		bool Ser_WriteRecord(std::uint32_t, std::uint32_t, const void*, std::uint32_t) { return false; }
-		bool Ser_OpenRecord(std::uint32_t, std::uint32_t) { return false; }
-		bool Ser_WriteRecordData(const void*, std::uint32_t) { return false; }
-		bool Ser_GetNextRecordInfo(std::uint32_t*, std::uint32_t*, std::uint32_t*) { return false; }
-		std::uint32_t Ser_ReadRecordData(void*, std::uint32_t) { return 0; }
-		bool Ser_ResolveHandle(std::uint64_t, std::uint64_t*) { return false; }
-		bool Ser_ResolveFormId(std::uint32_t, std::uint32_t*) { return false; }
-
 		// ---- Task(メインスレッドで実行する処理)----
 		void Task_AddTask(void* a_task)
 		{
@@ -278,8 +268,6 @@ namespace skyshim::plugins
 		// ---- SKSEInterface ----
 		const SKSEScaleformInterface     g_scaleformInterface{ 2, &Scaleform_Register, &Scaleform_RegisterForInventory };
 		const SKSEPapyrusInterface       g_papyrusInterface{ 1, &Papyrus_Register };
-		const SKSESerializationInterface g_serializationInterface{ 4, &Ser_SetUniqueID, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback,
-			&Ser_WriteRecord, &Ser_OpenRecord, &Ser_WriteRecordData, &Ser_GetNextRecordInfo, &Ser_ReadRecordData, &Ser_ResolveHandle, &Ser_ResolveFormId };
 		const SKSETaskInterface          g_taskInterface{ 2, &Task_AddTask, &Task_AddUITask };
 		const SKSEMessagingInterface     g_messagingInterface{ 2, &Msg_RegisterListener, &Msg_Dispatch, &Msg_GetEventDispatcher };
 		const SKSEObjectInterface        g_objectInterface{ 1, &Obj_GetDelayFunctorManager, &Obj_GetObjectRegistry, &Obj_GetPersistentObjectStorage };
@@ -290,7 +278,7 @@ namespace skyshim::plugins
 			switch (a_id) {
 			case kScaleform: return const_cast<SKSEScaleformInterface*>(&g_scaleformInterface);
 			case kPapyrus: return const_cast<SKSEPapyrusInterface*>(&g_papyrusInterface);
-			case kSerialization: return const_cast<SKSESerializationInterface*>(&g_serializationInterface);
+			case kSerialization: return serialization::Interface();
 			case kTask: return const_cast<SKSETaskInterface*>(&g_taskInterface);
 			case kMessaging: return const_cast<SKSEMessagingInterface*>(&g_messagingInterface);
 			case kObject: return const_cast<SKSEObjectInterface*>(&g_objectInterface);
@@ -442,44 +430,75 @@ namespace skyshim::plugins
 			return result;
 		}
 
-		// ニューゲームの処理(TESQuest)の直後に kNewGame(データはそのクエスト)。
+		// ニューゲームの処理(TESQuest)の直後に kNewGame(データはそのクエスト)。その前に、プラグインの保存データを初期化させる。
 		std::uint8_t NewGame_Hook(void* a_this, std::uint8_t* a_unk1, std::uint8_t a_unk2)
 		{
+			serialization::Revert();
 			const std::uint8_t result = reinterpret_cast<std::uint8_t (*)(void*, std::uint8_t*, std::uint8_t)>(g_origNewGame)(a_this, a_unk1, a_unk2);
 			Dispatch(kNewGame, a_this, sizeof(void*));
 			return result;
 		}
 
-#if defined(SKYRIM_SUPPORT_AE)
 		std::uintptr_t g_origSave = 0, g_origLoad = 0, g_origDelete = 0;
 
-		// セーブの直前に kSaveGame。SKSE はセーブの名前をデータに入れるが、名前の位置(1.6.1170 では引数の +0xBB0)を 1.7.104 で
-		// 確かめていないので、空の文字列を渡す。
-		void SaveGame_Hook(void* a_this, std::uint64_t* a_unk0)
+		// セーブとロードの処理に渡される構造体から、セーブの名前を読む。名前へのポインタは +0xBB0 にある
+		// (SKSE64 2.2.6 が 1.6.1170 で使っている位置。1.5.97 と 1.7.104 でも、同じ構造体の +0xBC4 と +0xBC8 を同じ形で使っているので、同じ配置)。
+		// 念のため、読める場所を指していて、表示できる文字だけの、長すぎない文字列であることを確かめる。違えば、空の名前にする。
+		std::string SaveNameOf(const std::uint64_t* a_params)
 		{
-			static char empty[1]{};
-			Dispatch(kSaveGame, empty, 0);
-			reinterpret_cast<void (*)(void*, std::uint64_t*)>(g_origSave)(a_this, a_unk0);
+			constexpr std::size_t kNameOffset = 0xBB0;
+			if (!a_params || !win::IsReadable(a_params, kNameOffset + sizeof(void*))) return {};
+			const char* name = nullptr;
+			std::memcpy(&name, reinterpret_cast<const std::uint8_t*>(a_params) + kNameOffset, sizeof(name));
+			if (!name || !win::IsReadable(name, 1)) return {};
+			std::string out;
+			for (std::size_t i = 0; i < 260; ++i) {
+				if (!win::IsReadable(name + i, 1)) return {};
+				const auto c = static_cast<unsigned char>(name[i]);
+				if (c == 0) return out;
+				if (c < 0x20) return {};
+				out.push_back(static_cast<char>(c));
+			}
+			return {};
 		}
 
-		// ロードの直前に kPreLoadGame(名前は kSaveGame と同じ理由で空)、直後に kPostLoadGame(データは成否)。
-		bool LoadGame_Hook(void* a_this, std::uint64_t* a_unk0, std::uint32_t a_unk1, std::uint32_t a_unk2, void* a_unk3)
+		// セーブ: 前に kSaveGame(データはセーブの名前)。ゲームのセーブが終わったら、.skse(co-save)を書く。
+		// (SKSE は、ゲームのセーブの途中、Papyrus の保存のときに書く。できるファイルは同じ。)
+		void SaveGame_Hook(void* a_this, std::uint64_t* a_params)
 		{
-			static char empty[1]{};
-			Dispatch(kPreLoadGame, empty, 0);
-			const bool result = reinterpret_cast<bool (*)(void*, std::uint64_t*, std::uint32_t, std::uint32_t, void*)>(g_origLoad)(a_this, a_unk0, a_unk1, a_unk2, a_unk3);
+			std::string name = SaveNameOf(a_params);
+			Log("PLUGIN_SAVE name=%s", name.empty() ? "(unknown)" : name.c_str());
+			serialization::SetSaveName(name);
+			Dispatch(kSaveGame, name.data(), static_cast<std::uint32_t>(name.size()));
+			reinterpret_cast<void (*)(void*, std::uint64_t*)>(g_origSave)(a_this, a_params);
+			serialization::Save();
+			serialization::SetSaveName({});
+		}
+
+		// ロード: 前に kPreLoadGame(データはセーブの名前)と、プラグインの保存データの初期化。ロードが成功したら .skse を読ませ、最後に kPostLoadGame(データは成否)。
+		// 引数は、1.5.97 と 1.6.1170 では 5 個、1.7.104 では 6 個(呼び出しの前の命令で確認)。6 個ぶんをそのまま渡す(少ない版では、余分な 1 個は使われない)。
+		bool LoadGame_Hook(void* a_this, std::uint64_t* a_params, std::uint32_t a_unk1, std::uint32_t a_unk2, void* a_unk3, std::uint64_t a_unk4)
+		{
+			std::string name = SaveNameOf(a_params);
+			Log("PLUGIN_LOAD name=%s", name.empty() ? "(unknown)" : name.c_str());
+			serialization::SetSaveName(name);
+			Dispatch(kPreLoadGame, name.data(), static_cast<std::uint32_t>(name.size()));
+			serialization::Revert();
+			const bool result = reinterpret_cast<bool (*)(void*, std::uint64_t*, std::uint32_t, std::uint32_t, void*, std::uint64_t)>(g_origLoad)(a_this, a_params, a_unk1, a_unk2, a_unk3, a_unk4);
+			if (result) serialization::Load();
 			Dispatch(kPostLoadGame, reinterpret_cast<void*>(static_cast<std::uintptr_t>(result ? 1 : 0)), 1);
+			serialization::SetSaveName({});
 			return result;
 		}
 
-		// セーブの削除の直前に kDeleteGame(データはセーブの名前)。
+		// セーブの削除: 前に kDeleteGame(データはセーブの名前)。セーブが消えたら、同じ名前の .skse も消す。
 		void DeleteSavegame_Hook(void* a_this, const char* a_name, std::uint32_t a_unk1)
 		{
 			std::string name = a_name ? a_name : "";
 			Dispatch(kDeleteGame, name.data(), static_cast<std::uint32_t>(name.size()));
 			reinterpret_cast<void (*)(void*, const char*, std::uint32_t)>(g_origDelete)(a_this, a_name, a_unk1);
+			serialization::DeleteSave(name);
 		}
-#endif
 
 		// a_func の関数の先頭から 0x1000 バイトの中で、a_target を呼ぶ最初の call(E8 rel32)の場所を返す(無ければ 0)。
 		std::uintptr_t FindCall(std::uintptr_t a_func, std::uintptr_t a_target)
@@ -510,7 +529,7 @@ namespace skyshim::plugins
 		void InstallMessageHooks()
 		{
 			static SKSE::Trampoline trampoline;
-			trampoline.create(128);
+			trampoline.create(256);
 			g_inputHooked = HookCall(trampoline, "INPUT_LOADED", RELOCATION_ID(35546, 36545), RELOCATION_ID(41257, 42336), reinterpret_cast<std::uintptr_t>(&PlayerControlsCtor_Hook), g_origCtor);
 			g_dataHooked = HookCall(trampoline, "DATA_LOADED", RELOCATION_ID(35554, 36553), RELOCATION_ID(13657, 13766), reinterpret_cast<std::uintptr_t>(&LoadScripts_Hook), g_origLoadScripts);
 			HookCall(trampoline, "NEW_GAME", RELOCATION_ID(51246, 52118), RELOCATION_ID(24481, 25003), reinterpret_cast<std::uintptr_t>(&NewGame_Hook), g_origNewGame);
@@ -519,6 +538,13 @@ namespace skyshim::plugins
 			g_loadHooked = HookCall(trampoline, "LOAD_GAME", REL::ID(442580), REL::ID(35600), reinterpret_cast<std::uintptr_t>(&LoadGame_Hook), g_origLoad);
 			HookCall(trampoline, "DELETE_GAME", REL::ID(35533), REL::ID(35726), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
 			HookCall(trampoline, "DELETE_GAME2", REL::ID(35535), REL::ID(35726), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
+#else
+			// 1.5.97 では、セーブの処理を呼ぶ場所が 2 つある(同じ形の関数が 2 つ)。
+			HookCall(trampoline, "SAVE_GAME", REL::ID(34818), REL::ID(34676), reinterpret_cast<std::uintptr_t>(&SaveGame_Hook), g_origSave);
+			HookCall(trampoline, "SAVE_GAME2", REL::ID(34823), REL::ID(34676), reinterpret_cast<std::uintptr_t>(&SaveGame_Hook), g_origSave);
+			g_loadHooked = HookCall(trampoline, "LOAD_GAME", REL::ID(34872), REL::ID(34677), reinterpret_cast<std::uintptr_t>(&LoadGame_Hook), g_origLoad);
+			HookCall(trampoline, "DELETE_GAME", REL::ID(34613), REL::ID(34817), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
+			HookCall(trampoline, "DELETE_GAME2", REL::ID(34615), REL::ID(34817), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
 #endif
 		}
 	}
@@ -528,6 +554,7 @@ namespace skyshim::plugins
 		g_log = a_log;
 		g_skse = { kSkseVersion, a_runtime, 0, 0, &QueryInterface, &GetPluginHandle, &GetReleaseIndex, &GetPluginInfo };
 		g_listeners.resize(1);
+		serialization::Init(a_log, kSkseVersion, a_runtime);
 
 		std::vector<std::wstring> files;
 		std::vector<std::filesystem::path> dirs{ a_gameDir / L"Data" / L"SKSE" / L"Plugins" };

@@ -33,5 +33,8 @@ namespace skyshim::plugins::win
 	void* GameModule();  // 実行ファイル
 	void* SelfModule();  // skyshim.dll
 
+	// a_ptr から a_size バイトが、読めるメモリか(確保ずみで、アクセス禁止でもガードページでもない)。
+	bool IsReadable(const void* a_ptr, std::size_t a_size);
+
 	std::string Utf8(const std::wstring& a_text);
 }
