@@ -54,4 +54,6 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | SKSE 1.7.3 のソース | `E:\work\work_skyrim_backup\skse_1_07_03\src\skse`(`skse`、`skse_loader`、`steam_loader`、`loader_common`) | 1.9.32.0.8 の固定アドレス(例: `call WinMain` = 0x00F56831)、クラスの配置、ローダーの仕組みの参照。ファイルは写さない |
 | SKSE のライセンス文(`skse_license.txt`) | 同上 | 「Skyrim Online チームは使用禁止」の 1 文のみ。それ以外の条件は書かれていない |
 | `TESV.exe` 1.9.32.0.8 | `E:\work\work_skyrim\skyrimLE\TESV.exe`(17,455,616 バイト、Steam の DRM 無し)、`H:\game\steam\steamapps\common\Skyrim\TESV.exe`(18,024,240 バイト、`.bind` あり) | 検証に使う実行ファイル。アドレスはどちらも同じ |
-| SkyUI の LE 版(5.1) | 未入手 | L3 以降の確認に必要 |
+| SkyUI の LE 版(5.1) | 未入手 | 画面上の動作確認(段階 L7)に必要 |
+| SKSE 1.7.3 の `Data\scripts\Source\*.psc` と `Data\scripts\*.pex` | `E:\work\work_skyrim_backup\skse_1_07_03\Data\scripts` | 関数名と引数の確認だけに使う。Skyshim の .pex は、SE 版と同じ `scripts\` の自作の宣言から、LE の Papyrus コンパイラで作る(`docs\BUILD.md` 9 章) |
+| `TESV.exe` の逆アセンブル(`dumpbin /disasm`) | 作業用の一時ファイル(リポジトリに含めない) | 割り込み先の命令列の確認(SKSE の固定アドレスの前後のバイト列が、想定どおりかを見る)。`le\scaleform\extend_data.cpp` の期待バイト列は、ここから写した |

@@ -201,3 +201,39 @@ cmake --build build-le
 - MO2(インスタンス「Skyrim LE」)の登録: Binary = `build-le\skyshim_loader_le.exe`、Start in = `E:\work\work_skyrim\skyrimLE`、引数なし
 - ログ: `<Documents>\My Games\Skyrim\Skyshim\skyshim.log`(SE 版と別のフォルダ)、`build-le\loader_le.log`
 - 64 ビットの環境(`vcvars64.bat`)で設定するとエラーで止まる(`le\CMakeLists.txt` の検査)
+### 9.1 LE 版の構成と、起動時に確認するログ
+
+LE 版は、SKSE 1.7.3 と同じ場所(固定アドレス)に割り込む。各割り込みは、設置の前に、その場所の命令列(`call` の飛び先や、置き換えるバイト列)が想定どおりかを確かめ、違えば `FAIL` を出して何もしない。起動後の `skyshim.log` で、次の行がすべて `PASS` であることを確認する。
+
+| 行 | 内容(割り込み先) |
+|---|---|
+| `WINMAIN_HOOK=PASS` / `RUNTIME_VERSION=1.9.32.0` / `KNOWN_ADDRESS_CHECK=PASS` | 読み込みと版の確認(L1) |
+| `PAPYRUS_HOOK=PASS` / `PAPYRUS_NATIVES_REGISTERED=PASS` / `EQUIPSLOT_TYPE ... resolved=1` | ネイティブ関数の登録(`RegisterPapyrusFunctions` の呼び出し 0x008D83CB)(L2、L5) |
+| `SCALEFORM_HOOK=PASS` / `SKSE_JS_INJECT=PASS view=...` | SWF ごとの `_global.skse` の注入(0x00A60C80+0xB8)(L3) |
+| `MAIN_THREAD_HOOK=PASS` | メインスレッドでの処理(`UIManager::ProcessEventQueue` の呼び出し 0x00A5DB78)(L4) |
+| `EVENT_HOOK=PASS` / `EVENT_SINKS_INSTALLED=PASS (menu=1 input=1)` | メニュー開閉と入力の受け口(`PlayerControls` の構築 0x0069C82F の直後)(L4) |
+| `TRANSLATION_HOOK=PASS` / `TRANSLATIONS_IMPORTED=PASS files=... entries=...` | 翻訳ファイルの読み込み(`GFxLoader` の構築 0x0069D9A7 の直後)。SkyUI を入れると `files` が 1 以上になる(L4) |
+| `EXTEND_*_HOOK=PASS` ×9、`CONTAINER_CATEGORY_HOOK=PASS`、`MAP_WHEEL_HOOK=PASS`、`EXTEND_DATA_HOOKS=PASS` | 一覧の項目への拡張データの付与など(L5)。1 つでも `FAIL` なら、拡張データ全体を `FAIL` と表示する(他の割り込みは有効のまま) |
+
+- SE 版と違い、`skse` の注入は SWF の読み込み時(SKSE と同じタイミング)なので、`RefreshPlatform` の呼び直しや、メニューの `ProcessMessage` への割り込みは要らない。
+- 診断行(`DIAG_*`)は SE 版と同じく、`<Documents>\My Games\Skyrim\Skyshim\diag.txt` を置いたときだけ出す。
+
+### 9.2 LE 用のスクリプト(.pex)
+
+SE 版と同じ `scripts\` の宣言(自作)を、LE の Papyrus コンパイラでコンパイルする(SKSE の .pex は使わない)。
+
+```
+powershell -ExecutionPolicy Bypass -File .\scripts\build_pex.ps1 `
+  -Compiler "E:\work\work_skyrim\skyrimLE\Papyrus Compiler\PapyrusCompiler.exe" `
+  -VanillaSource "E:\work\work_skyrim\skyrimLE\Data\Scripts\Source" `
+  -Out ".\build-le\Scripts"
+```
+
+- できた `build-le\Scripts\*.pex`(13 個)を、MO2「Skyrim LE」の MOD(例: `Skyshim LE Scripts`)の `Scripts\` に置き、SkyUI 5.1(LE 版)より下(優先)にして有効化する。
+- `-SkyUISource` に SkyUI LE 版の `.psc` のフォルダを渡すと、SkyUI のスクリプトが足りない関数なしでコンパイルできるかも確かめられる。
+
+### 9.3 LE 版の未確認・未実装(2026-10-03)
+
+- 画面上の確認は、SkyUI 5.1(LE 版)が無いため未実施。メインメニューまで起動し、すべての割り込みが `PASS` になることだけ確認した。
+- `skse.ExtendForm`、`RequestActorValues`、クリップボード、`GetPlayerSex` は、呼ばれたことを記録するだけ(現行の SkyUI は使わない)。
+- `EquipItemById` は SE 版と同じ簡略版(SKSE の二刀流の場合分けは省いている)。

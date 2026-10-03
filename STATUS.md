@@ -359,3 +359,10 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Result: EXTEND_DATA_HOOKS=PASS (all 12 sites), EQUIPSLOT_TYPE resolved=1, main menu reached. In-game behaviour untested (no SkyUI LE / save yet).
 - Pitfalls: a member-function pointer to an incomplete class is not 4 bytes on MSVC (use the empty `Dummy` class); when verifying a hook site,
   compare only the known prefix, not the whole patched length.
+
+## Skyrim LE - stage L6: scripts (.pex) built with the LE Papyrus compiler (2026-10-03)
+- scripts/build_pex.ps1 run with `E:\work\work_skyrim\skyrimLE\Papyrus Compiler` and the LE `Data\Scripts\Source`: 13 .pex into build-le\Scripts
+  (SKSE, UI, Input, StringUtil, EquipSlot, Form, Game, Utility, Math, Actor, Armor, Weapon, Spell), all added declarations verified present.
+- Copied to the MO2 "Skyrim LE" instance as mod `Skyshim LE Scripts` (E:\work\work_skyrim\mod_le\mods\Skyshim LE Scripts\Scripts). Not yet enabled/tested.
+- Docs: BUILD.md 9.1-9.3 (LE hook/log table, .pex build, open items), PROBLEMS.md/問題.md section 7 (problems 35-37), PROVENANCE.md LE rows.
+- Remaining: L7 = SkyUI 5.1 (LE) in MO2 (user must supply), in-game verification of MCM/inventory/favorites/crafting/map/widgets on 1.9.32.
