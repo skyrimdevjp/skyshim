@@ -452,3 +452,11 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   TBB allocator, memory manager / scrapheap / scaleform allocator / havok memory patches, about 50 patches and fixes, "EngineFixes SKSE Load", the three DataLoaded fixes,
   "time to main menu 7165"; main menu for 12 s, window closed, exit code 0, no EXCEPTION. In-game behaviour not checked. This also covers PROBLEMS.md problem 17.
 - AE (1.7.104): builds; not run.
+
+## SKSE64Plugins: which revision is the SE one (2026-10-04)
+- User asked whether the checked-out branch/tag of Bug Fixes SSE / Actor Limit Fix / Scrambled Bugs is simply not the SE one. Checked: the repository has only `main`
+  (9060187, 2024-09-22) and no tags. For these three plugins SKSEPlugin_Query was dropped in b559a6c (2022-03-27 "SKSE64Plugins Anniversary Edition"); the last
+  revision with the SE entry point is 1183d0b (2022-03-10): Scrambled Bugs 17, Bug Fixes SSE 6, Actor Limit Fix 5 (Query checks runtime >= 1.5.39; uses Messaging,
+  Task and, for Scrambled Bugs, Serialization; v142, vcpkg x64-windows-static-md, fmt 8.1.1 + nlohmann-json 3.10.5). Ten other plugins on `main` still have a
+  Query for the non-AE configuration, so my earlier wording "this source is AE-only" was right only for these three on `main`.
+- Exported 1183d0b with `git archive` into a scratch folder (the user's checkout is untouched). Not built yet.

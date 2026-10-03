@@ -357,11 +357,19 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 |---|---|---|---|---|
 | SSE Engine Fixes 7.0.20 | `EngineFixesSkyrim64` | `Initialize`、`SKSEPlugin_Query`(1.5.97 用のビルド)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | メッセージ(`DataLoaded`、`PostLoadGame`)、タスク | なし。`Initialize` が先に呼ばれていること(プリロード)が必須で、呼ばれていないと、プラグイン自身がメッセージを出してゲームを終了するが、Skyshim が `EngineFixes_preload.txt` の目印を見て呼ぶ(10.7)。別配布の Part 2(`d3dx9_42.dll`)は要らない。配布物(7.0.20 の 1.5.97 用の DLL)で、1.5.97 の起動を確認した |
 | powerofthree's Tweaks 1.15.1 | `skse\po3-Tweaks` | `SKSEPlugin_Query`(1.5.97 用)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | トランポリン(450 バイト)、Papyrus、メッセージ(`PostLoad`、`PostPostLoad`、`DataLoaded`) | なし(1.5.97 で読み込みを確認) |
-| Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs | `SKSE64Plugins` | `SKSEPlugin_Load` と、AE 用の構成だけ `SKSEPlugin_Version`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | このソースは AE 用(1.5.97 用の構成には `SKSEPlugin_Query` が無く、SKSE の読み込みの手順に合わない)。セーブへの保存は未実装 |
+| Bug Fixes SSE 10、Actor Limit Fix、Scrambled Bugs 22(AE 用) | `SKSE64Plugins` の `main`(2024-09-22) | `SKSEPlugin_Version`(AE 用の構成だけ)と `SKSEPlugin_Load`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | `main` は、この 3 個については AE 用(下の注)。セーブへの保存は未実装 |
+| Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17(1.5.97 用) | `SKSE64Plugins` のコミット `1183d0b`(2022-03-10) | `SKSEPlugin_Query`(ゲーム 1.5.39 以上を確認)と `SKSEPlugin_Load` | メッセージ、タスク、セーブへの保存(Scrambled Bugs)。トランポリンの機能は使わない | セーブへの保存は未実装。ビルドと起動は未確認(依存は fmt 8.1.1 と JSON for Modern C++ 3.10.5、ツールセット v142) |
 | SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 1.5.97 では `PreLoadGame` を送らない(ロード中かどうかの切り替えに使っている) |
 | Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし(未確認) |
 | Animation Queue Fix | (ソースなし) | 未確認 | 未確認 | 未確認 |
 | Address Library | (データだけ) | — | — | `mod_se\mods\0000(system)Address Library All in One` に、1.5.x、1.6.x、1.7.104 用がある |
+
+注(`SKSE64Plugins` の版。2026-10-04 に履歴で確認):
+
+- リポジトリには `main` ブランチしか無く、タグも無い。1.5.97 用と AE 用は、ブランチではなく、履歴の中の時期で分かれている。
+- Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs の 3 個は、コミット `b559a6c`(2022-03-27、「SKSE64Plugins Anniversary Edition」)で、`SKSEPlugin_Query` をやめて `SKSEPlugin_Version` に切り替えた。それ以降の `main` には、この 3 個の 1.5.97 用の入口が無い(同じリポジトリのほかのプラグインは、1.5.97 用の構成で `SKSEPlugin_Query` を持つ)。
+- 1.5.97 用の最後のソースは、その 1 つ前のコミット `1183d0b`(2022-03-10)。調べ方: `git log -S"SKSEPlugin_Query" -- <ファイル>` と、各コミットに対する `git grep -c SKSEPlugin_Query <コミット> -- <フォルダ>`。
+- 取り出すときは、ユーザーのリポジトリを切り替えずに、`git archive 1183d0b` で別のフォルダへ出す。
 
 確認用にソースからビルドした手順(powerofthree's Tweaks。作業用のフォルダに出力し、ソースのフォルダは変えない):
 
