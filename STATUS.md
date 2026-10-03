@@ -284,3 +284,5 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Re-run on 1.5.97 (local PC, diag.txt on, build with the SKSE-style equip flags): crafting menu, favorites group register (updateGroupData x2) and group use
   (EQUIP EquipItemById form=00012EB7 slot=1, form=000261C0 slot=0) ran; game exited normally, no EXCEPTION. The crash of problem 21 did not reproduce (single run; not conclusive).
   DIAG_FAV_AS at kShow now shows _leftKeycode=30/_rightKeycode=32 on 1.5.97 as well (RefreshPlatform fix).
+- User confirmed on 1.5.97 (local PC): group use equipped the items to both hands, and A/D + F -> A/D -> E group register work as displayed. Problems 26-28 are now verified on
+  both 1.5.97 and 1.7.104. Open: problem 21 crash (not reproduced after the equip-flag change; cause unconfirmed).
