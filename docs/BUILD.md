@@ -234,6 +234,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_pex.ps1 `
 
 ### 9.3 LE 版の未確認・未実装(2026-10-03)
 
-- 画面上の確認は、SkyUI 5.1(LE 版)が無いため未実施。メインメニューまで起動し、すべての割り込みが `PASS` になることだけ確認した。
+- 画面上の確認: MO2「Skyrim LE」に、SkyUI(LE 版)と `Skyshim LE Scripts` を入れた構成で、ユーザーが起動と動作を確認した(2026-10-03)。
+- ゲームを終了すると、`skyshim.log` に `EXCEPTION code=C0000005 addr=0055E05F` が記録され、終了コードが `0xC0000005` になる。ゲーム本体の終了処理(`TESIdleForm` のデストラクター)の中で起き、遊んでいる間の動作には影響しない。Skyshim なしでも起きるかは未確認(`docs\PROBLEMS.md` の問題 38)。
 - `skse.ExtendForm`、`RequestActorValues`、クリップボード、`GetPlayerSex` は、呼ばれたことを記録するだけ(現行の SkyUI は使わない)。
 - `EquipItemById` は SE 版と同じ簡略版(SKSE の二刀流の場合分けは省いている)。

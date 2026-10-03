@@ -1112,5 +1112,48 @@ LE 版(`le\`)は、CommonLib と Address Library を使わず、SKSE 1.7.3 の�
 **修正**
 - 要素の大きさ(8 バイト)を明示して、バイト単位のアドレス計算にした(`VMValue` は 8 バイトで固定。`static_assert` で確認している)。
 
+### 問題 38. LE で、ゲームを終了すると `EXCEPTION code=C0000005 addr=0055E05F` が記録される(原因は未確定)
+
+**症状**
+- ゲームを終了すると(メインメニューでウィンドウを閉じた場合)、`skyshim.log` の最後に次の行が出て、`TESV.exe` の終了コードが `0xC0000005` になる。遊んでいる間の動作には影響しない。
+- MO2 と SkyUI を使った起動(ユーザーの実行)でも、ゲームのフォルダからの直接の起動(SkyUI なし)でも、同じ場所で起きた(2 回中 2 回)。
+
+```
+EXCEPTION code=C0000005 addr=0055E05F module=...\TESV.exe +0x15E05F
+  STACK[3] TESV.exe+0x15E308
+  STACK[5] TESV.exe+0x15E070
+  STACK[10] TESV.exe+0x15E308
+  STACK[12] TESV.exe+0x15E070
+  STACK[17] TESV.exe+0x15E308
+  STACK[19] TESV.exe+0x15FA48
+  (中略)
+  STACK[51] TESV.exe+0x37804
+  STACK[57] TESV.exe+0x38318
+  STACK[59] TESV.exe+0x29E365
+  (中略)
+  STACK[153] skyshim_le.dll+0x21AF
+  STACK[160] skyshim_le.dll+0x22BEC
+```
+
+**原因**
+- 未確定。分かっているのは、次のことまで。
+- 場所は、ゲーム本体の終了処理の中。`WinMain` の後始末(0x0069E363)が `TES`(0x01B2E864)を削除し、そのデストラクター(0x00437670)が `DataHandler` の後始末(0x0043E910)を呼び、0x0055FA32 のループが `TESIdleForm`(待機動作のフォーム)を順に削除する。`TESIdleForm` のデストラクター(0x0055DF80)は、自分の子(`+0x20` の配列)を 1 つずつ取り出し、子の「親へのポインタ」(`+0x24`)を 0 にしてから削除する(子についても同じことを繰り返す)。
+- 例外の命令は、0x0055E05F の `mov dword ptr [eax+24h],0`。子を取り出す関数(0x004885E0)は、番号が要素数以上のときに 0 を返すが、この場所は 0 かどうかを調べずに書き込む(0x0055FA3A のループの側は調べている)。取り出した子が 0 か、無効なポインタのときに落ちる。
+- スタックにある Skyshim のアドレスは、`WinMain` を呼び出した枠(一番底)だけ。Skyshim は `TESIdleForm` を扱っていない。
+- ゲーム本体だけ(Skyshim なし)でも起きるのか、Skyshim の割り込みが間接的に関係しているのかは、切り分けていない。Skyshim を読み込まない起動での終了は、まだ試していない(リモートデスクトップの中では、Skyshim の `SM_REMOTESESSION` の対策が無いと、ゲームが正常に起動しないおそれがある。問題 30)。
+
+**修正**
+- まだしていない。切り分けるには、割り込みを設置せず、`SM_REMOTESESSION` の対策と例外の記録だけを行う起動の方法を用意し、同じ手順(メインメニューでウィンドウを閉じる)で比べる。
+
+**教訓**
+- 例外の記録(`le\runtime.cpp` の `CrashLogger`)は、終了処理の中の例外も書く。ログの最後に `EXCEPTION` があっても、遊んでいる途中で落ちたとは限らない。`STACK` に `TESV.exe+0x29E365`(`WinMain` の後始末)と `TESV.exe+0x38318`(`TES` の削除)があれば、終了処理の中である。
+- クラス名は、仮想関数表から分かる。関数(削除用のデストラクター)のアドレスを、`TESV.exe` の中から 4 バイトの値として探すと、仮想関数表の先頭が見つかる。その 4 バイト前が RTTI の情報で、そこから型の名前(`.?AVTESIdleForm@@`)をたどれる。0x0055E300 → `TESIdleForm`、0x00438310 → `TES`。
+- 動作確認では、起動と画面だけでなく、終了のあとの `skyshim.log` と終了コードも見る。
+
+**参照元**
+- `le\runtime.cpp`(`CrashLogger`)。SKSE 1.7.3 の `GameData.cpp`(`g_TES` = 0x01B2E864、`DataHandler` = 0x012E2CB8)。`dumpbin /disasm` の出力の 0x0055DF80〜0x0055E085、0x0055FA02〜0x0055FA4D、0x00437670〜0x00437804、0x0069E353〜0x0069E365。
+
 **LE 版の確認した範囲(2026-10-03)**
-- ローカルの非 Steam 版 `TESV.exe` 1.9.32.0.8 で、メインメニューまで起動し、L1〜L5 の割り込みがすべて `PASS`。SkyUI 5.1(LE 版)が無いため、画面上の確認は未実施。
+- ローカルの非 Steam 版 `TESV.exe` 1.9.32.0.8 で、メインメニューまで起動し、L1〜L5 の割り込みがすべて `PASS`。
+- MO2「Skyrim LE」に、SkyUI(LE 版)と `Skyshim LE Scripts` を入れた構成で、ユーザーが起動と動作を確認した。`skyshim.log` では、割り込みがすべて `PASS` で、`Interface\Translations\SkyUI_JAPANESE.txt` から 241 件の翻訳を取り込んでいる。
+- 終了時の例外(問題 38)は未解決。

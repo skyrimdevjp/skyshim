@@ -366,3 +366,16 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Copied to the MO2 "Skyrim LE" instance as mod `Skyshim LE Scripts` (E:\work\work_skyrim\mod_le\mods\Skyshim LE Scripts\Scripts). Not yet enabled/tested.
 - Docs: BUILD.md 9.1-9.3 (LE hook/log table, .pex build, open items), PROBLEMS.md/問題.md section 7 (problems 35-37), PROVENANCE.md LE rows.
 - Remaining: L7 = SkyUI 5.1 (LE) in MO2 (user must supply), in-game verification of MCM/inventory/favorites/crafting/map/widgets on 1.9.32.
+
+## Skyrim LE - stage L7: user confirms launch and operation in MO2 with SkyUI (2026-10-03)
+- MO2 "Skyrim LE" (profile Default): mods `(system)SkyUI` (SkyUI.esp + SkyUI.bsa 1,476,360 bytes, supplied by the user), `0003(system)Alternate Start - Live Another Life`,
+  `Skyshim LE Scripts` (13 .pex) enabled; executable build-le\skyshim_loader_le.exe, start in E:\work\work_skyrim\skyrimLE.
+- User (in game): launch and operation confirmed on LE. The user did not list the individual menus, so no per-menu result is recorded here.
+- skyshim.log of the user's last run (15:28): every hook PASS, EQUIPSLOT_TYPE resolved=1, EVENT_SINKS_INSTALLED=PASS, TRANSLATIONS Interface\Translations\SkyUI_JAPANESE.txt -> 241 entries,
+  TRANSLATIONS_IMPORTED=PASS files=1 (plugins listed=10), SKSE_JS_INJECT=PASS x6. That log is from a run of about 10 s (main menu, then exit); the log is rewritten on every launch,
+  so the run(s) in which the menus were used left no log.
+- Found in that log: EXCEPTION code=C0000005 addr=0055E05F at exit (PROBLEMS.md problem 38). Reproduced locally without MO2/SkyUI: loader -> main menu -> WM_CLOSE -> same
+  address and stack, exit code 0xC0000005 (2 of 2). Location: WinMain cleanup 0x0069E363 deletes TES (0x01B2E864) -> TES dtor 0x00437670 -> DataHandler cleanup 0x0043E910 ->
+  loop at 0x0055FA32 deletes TESIdleForm objects -> TESIdleForm dtor 0x0055DF80 walks its children (+0x20): `mov [eax+24h],0` at 0x0055E05F with eax from 0x004885E0 (returns 0
+  when the index is out of range) and no null check. Class names from RTTI (vtable slot 0 = 0x0055E300 -> TESIdleForm, 0x00438310 -> TES). No Skyshim frame except the WinMain wrapper.
+  NOT yet determined whether it also happens without Skyshim (needs a run with the hooks off but the SM_REMOTESESSION answer and the crash logger kept).
