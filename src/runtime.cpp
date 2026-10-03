@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "engine.h"
+#include "plugins/plugin_host.h"
 
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
@@ -19,6 +20,7 @@ namespace
 {
 	FILE* g_log = nullptr;
 	HMODULE g_self = nullptr;
+	std::filesystem::path g_logDir;  // <Documents>\My Games\Skyrim Special Edition\Skyshim
 
 	void Log(const char* fmt, ...)
 	{
@@ -37,6 +39,7 @@ namespace
 		auto dir = std::filesystem::path(docs) / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
+		g_logDir = dir;
 		g_log = _wfsopen((dir / L"skyshim.log").c_str(), L"w", _SH_DENYWR);
 
 		// 診断行(DIAG_* など)は、普段は出さない。このフォルダに diag.txt(中身は何でもよい)を置くか、
@@ -120,6 +123,28 @@ namespace
 		return ok;
 	}
 
+	// SKSE プラグイン(Data\SKSE\Plugins の DLL)を読み込む。SKSE と同じく、WinMain の前に、メインスレッドで行う。
+	// ログのフォルダに noplugins.txt を置くか、環境変数 SKYSHIM_NO_PLUGINS を設定すると、読み込まない(切り分け用)。
+	// 環境変数 SKYSHIM_PLUGIN_DIR で、追加で探すフォルダを指定できる(MO2 を使わない確認用)。
+	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
+	{
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noplugins.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_PLUGINS", nullptr, 0) != 0;
+		if (offFile || offEnv) {
+			Log("PLUGINS=off (noplugins.txt=%d SKYSHIM_NO_PLUGINS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
+			return;
+		}
+		// プラグインは、ログを <Documents>\My Games\Skyrim Special Edition\SKSE に書く。SKSE が作るフォルダなので、代わりに作っておく。
+		if (!g_logDir.empty()) std::filesystem::create_directories(g_logDir.parent_path() / L"SKSE", ec);
+
+		wchar_t extra[MAX_PATH]{};
+		const bool hasExtra = GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH) != 0;
+		// ゲームの版を、SKSE の形式(上位から 8、8、12、4 ビット)に詰める。
+		const std::uint32_t runtime = (v.a << 24) | (v.b << 16) | ((v.c & 0xFFF) << 4) | (v.d & 0xF);
+		skyshim::plugins::LoadAll(&Log, gameDir, runtime, hasExtra ? std::filesystem::path(extra) : std::filesystem::path());
+	}
+
 	// Runs on the game's main thread after the exe is unpacked, before game init.
 	void RuntimeInit()
 	{
@@ -142,6 +167,7 @@ namespace
 		// CommonLib reads Data/SKSE/Plugins/<db> relative to the current directory.
 		SetCurrentDirectoryW(gameDir.c_str());
 		if (!skyshim::engine::Phase3Init(&Log)) return;
+		LoadPlugins(v, gameDir);
 		// Singletons are created later by the game; poll on a worker thread (main thread must not block).
 		std::thread([] { skyshim::engine::WaitForSingletons(&Log); }).detach();
 	}

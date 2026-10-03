@@ -148,7 +148,7 @@ EVENT_SINKS_INSTALLED=PASS
 
 - 仮の実装(呼ばれると、ログに `SKSE_JS_STUB_CALLED <名前>` を 1 回出す): `ExtendData`、`ForceContainerCategorization`、`ExtendAlchemyCategories`、`ShowOnMap`、`EnableMapMenuMouseWheel`、`GetLastControl`、`GetMappedKey`、`ExtendForm`
 - Skyrim 1.7.104(`-DSKYRIM_SUPPORT_AE=ON`)は、実機で未確認。AE 版では、メインスレッドのフックを付けない。
-- 任意の SKSE プラグインの動作は、対象外。
+- SKSE プラグイン(`Data\SKSE\Plugins` の DLL)は、読み込む(10 章)。プラグインに渡す機能の未実装の部分は、10.3 の表を参照する。
 - ゲームパッドのボタンによるキー割り当ては、未対応。
 - 進捗の詳細は、`STATUS.md` を参照する。
 
@@ -238,3 +238,58 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_pex.ps1 `
 - ゲームを終了すると、`skyshim.log` に `EXCEPTION code=C0000005 addr=0055E05F` が記録され、終了コードが `0xC0000005` になる。ゲーム本体の終了処理(`TESIdleForm` のデストラクター)の中で起き、遊んでいる間の動作には影響しない。Skyshim なしでも起きるかは未確認(`docs\PROBLEMS.md` の問題 38)。
 - `skse.ExtendForm`、`RequestActorValues`、クリップボード、`GetPlayerSex` は、呼ばれたことを記録するだけ(現行の SkyUI は使わない)。
 - `EquipItemById` は SE 版と同じ簡略版(SKSE の二刀流の場合分けは省いている)。
+
+## 10. SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込み(SE/AE)
+
+Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む(`src\plugins\`)。対象は SE(1.5.97)と AE(1.7.104)。LE は未対応。
+
+目標は、次のプラグインが動くこと: Address Library、SSE Engine Fixes、Bug Fixes SSE、powerofthree's Tweaks、Scrambled Bugs、SSE Display Tweaks、Animation Queue Fix、Actor Limit Fix、Crash Logger。
+**これらでの確認は、まだしていない**(2026-10-03 の時点で、この PC に DLL が無い)。確認したのは、手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、1.5.97 でメインメニューまで読み込めたことだけ。
+
+### 10.1 使い方
+
+- MO2 に MOD を入れて有効化する(`Data\SKSE\Plugins\*.dll` として見える状態にする)。Skyshim の側の設定は要らない。
+- 読み込みの時点は、SKSE と同じ `WinMain` の前(Skyshim の割り込みの設置の直後)。ファイル名の順に読み込む。
+- 1.5.97 では `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。1.7.104 では `SKSEPlugin_Version`(データ)を確かめて `SKSEPlugin_Load` を呼ぶ。
+- プラグイン自身のログは、SKSE のときと同じ `<Documents>\My Games\Skyrim Special Edition\SKSE\` に出る(フォルダは Skyshim が作る)。
+
+切り分け用の切り替え:
+
+| 方法 | 効果 |
+|---|---|
+| ログのフォルダ(`...\Skyshim\`)に `noplugins.txt` を置く、または環境変数 `SKYSHIM_NO_PLUGINS` | プラグインを読み込まない(`skyshim.log` に `PLUGINS=off`) |
+| 環境変数 `SKYSHIM_PLUGIN_DIR=<フォルダ>` | そのフォルダの DLL も読み込む(MO2 を使わずに試すとき用) |
+
+### 10.2 `skyshim.log` の行
+
+| 行 | 意味 |
+|---|---|
+| `PLUGIN_DIR=<フォルダ> dlls=<数>` | 探したフォルダと、見つけた DLL の数 |
+| `PLUGIN file=<DLL> name=<名前> version=... handle=<番号> status=loaded` | 読み込みに成功 |
+| `PLUGIN file=<DLL> ... status=<理由>` | 読み込まなかった。`not an SKSE plugin`(公開関数が無い)、`reported as incompatible during query/load`(プラグインが偽を返した)、`disabled: exception in ...`(例外)、`FAILED (LoadLibrary error <番号>)`(126 は、依存する DLL が無い) |
+| `PLUGINS_LOADED=<成功> of <全体>` | 読み込みの合計。プラグインに知らせた SKSE とゲームの版も出る |
+| `PLUGIN_MESSAGE <種類> listeners=<数>` | SKSE のメッセージを送った |
+| `PLUGIN_TRAMPOLINE branch pool=<アドレス> size=...` | プラグイン用の中継メモリを確保した(アドレスが 0 なら失敗。問題 39) |
+| `PLUGIN_PAPYRUS callbacks=<数>` | プラグインの Papyrus 関数を登録させた |
+| `PLUGIN_API_NOT_IMPLEMENTED <機能> (plugin handle=...)` | 未実装の機能を、そのプラグインが使った(機能とプラグインの組ごとに 1 回) |
+
+### 10.3 プラグインに渡す機能の状態
+
+| 機能 | 状態 |
+|---|---|
+| `SKSEInterface`(版、`QueryInterface`、`GetPluginHandle`、`GetReleaseIndex`、`GetPluginInfo`) | 実装。SKSE の版は、1.5.97 で 2.0.20、1.7.104 で 2.2.6 と知らせる |
+| メッセージ(`RegisterListener`、`Dispatch`) | 実装。SKSE から送るのは `PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded`、`PostLoadGame`。`PreLoadGame`、`SaveGame`、`DeleteGame`、`NewGame` は送らない |
+| タスク(`AddTask`、`AddUITask`) | 実装(メインスレッドの毎フレームの処理で実行する) |
+| トランポリン(`AllocateFromBranchPool`、`AllocateFromLocalPool`) | 実装(実行ファイルの手前に 256 KB、`skyshim.dll` の手前に 64 KB) |
+| Papyrus(`Register`) | 実装(Skyshim の関数の登録の直後に呼ぶ) |
+| Scaleform(`Register`) | 実装(`skse.plugins.<名前>`)。`RegisterForInventory` は、登録を受けるだけで呼ばない |
+| イベントの送り元(`GetEventDispatcher`) | MOD イベントだけ送る。カメラ、照準の対象、アクターの動作、NiNode の更新は、受け口の登録を受けるだけ |
+| セーブへの保存(Serialization) | 未実装(登録を受けるだけで、`.skse` ファイルを読み書きしない) |
+| Object(SKSE 内部のオブジェクト) | 未実装(0 で埋めた領域を返す。使うと落ちる) |
+| `SKSEPlugin_Preload` | 呼ばない(公開しているプラグインがあれば、ログに出す) |
+
+SKSE との違い:
+
+- `DataLoaded` は、SKSE ではデータの読み込みの直後(メインメニューの前、読み込み用のスレッド)に送る。Skyshim は、メインメニューが開いた時点で、メインスレッドから送る(SKSE と同じ場所への割り込みを、まだ持っていない)。
+- `InputLoaded` も、同じ頃(`DataLoaded` の直前)になる。メインスレッドの毎フレームの処理が動き始めてから送るため。
+- `PostLoadGame` は、ゲームのイベント(`TESLoadGameEvent`)で代用している。

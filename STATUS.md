@@ -379,3 +379,25 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   loop at 0x0055FA32 deletes TESIdleForm objects -> TESIdleForm dtor 0x0055DF80 walks its children (+0x20): `mov [eax+24h],0` at 0x0055E05F with eax from 0x004885E0 (returns 0
   when the index is out of range) and no null check. Class names from RTTI (vtable slot 0 = 0x0055E300 -> TESIdleForm, 0x00438310 -> TES). No Skyshim frame except the WinMain wrapper.
   NOT yet determined whether it also happens without Skyshim (needs a run with the hooks off but the SM_REMOTESESSION answer and the crash logger kept).
+
+## SE/AE - SKSE plugin host, first step (2026-10-03)
+- New goal from the user: make these SKSE plugins work on SE first (LE later): Address Library, SSE Engine Fixes, Bug Fixes SSE, powerofthree's Tweaks, Scrambled Bugs,
+  SSE Display Tweaks, Animation Queue Fix, Actor Limit Fix, Crash Logger. LE list for later: SKSE Plugin Preloader, Crash Fixes v12, Bug Fixes, Load Game CTD Fix,
+  Animation Limit Crash Fix LE, Hyperion Suite V5 (user: "currently do not work"; the LE build has no plugin host).
+- None of the nine target DLLs is on this PC (searched mod_*\mods, game folders, backups), so they are NOT verified yet. The user has to install them in MO2.
+- src/plugins/plugin_host.{h,cpp} (CommonLib side) + plugin_win.{h,cpp} (Win32 only: directory scan, LoadLibrary, SEH-guarded Query/Load, near allocation).
+  Flow as in SKSE's PluginManager: scan Data\SKSE\Plugins\*.dll (sorted), LoadLibrary, 1.5.97: SKSEPlugin_Query + SKSEPlugin_Load, AE: SKSEPlugin_Version check
+  (address-library/signature independent or exact runtime in compatibleVersions) + SKSEPlugin_Load, then kPostLoad / kPostPostLoad. Runs in RuntimeInit right after
+  Phase3Init (before WinMain, main thread). Reported SKSE version 2.0.20 (SE) / 2.2.6 (AE), release index 75; runtime packed as 0x01050610 for 1.5.97.
+- Interfaces (layouts from CommonLib SKSE/Impl/Stubs.h): Scaleform (Register -> skse.plugins.<name> at injection; RegisterForInventory stored only), Papyrus (callbacks run
+  after Skyshim's own registration), Task (main-thread pump), Messaging (RegisterListener/Dispatch like SKSE; GetEventDispatcher returns zeroed BSTEventSource storage,
+  only ModCallbackEvent is sent), Trampoline (256 KB below the exe, 64 KB below skyshim.dll), Serialization (stub, no co-save), Object (zeroed storage).
+- Messages: kInputLoaded and kDataLoaded are posted to the main-thread pump (InputLoaded when BSInputDeviceManager + PlayerControls exist, DataLoaded when the main menu is
+  open); observed order: InputLoaded then DataLoaded, both at main-menu time. kPostLoadGame via a TESLoadGameEvent sink. Not sent: PreLoadGame, SaveGame, DeleteGame, NewGame.
+- Switches: noplugins.txt in the Skyshim log folder or SKYSHIM_NO_PLUGINS (off), SKYSHIM_PLUGIN_DIR (extra folder, for tests without MO2).
+- Local test (1.5.97, direct launch, SKYSHIM_PLUGIN_DIR with copies of plugins found on this PC): BackportedESLSupport.dll, hide_remote_desktop.dll, PapyrusUtil.dll,
+  po3_ConsolePlusPlus.dll -> PLUGINS_LOADED=4 of 4, PLUGIN_PAPYRUS callbacks=1, main menu reached, window closed, exit code 0. Plugin logs show their own init and hooks.
+- Bug found and fixed: AllocNear never found memory (VirtualQuery only reports upward from the queried page) -> PROBLEMS.md problem 39.
+- AE (1.7.104): build passes; not run.
+- Next: user installs the nine plugins in MO2 (SE) and runs; read skyshim.log (PLUGIN lines) and the plugin logs. Likely follow-ups: SKSE-timed kDataLoaded hook,
+  save/load messages, co-save, Engine Fixes preloader (d3dx9_42.dll) interplay (PROBLEMS.md problem 17).

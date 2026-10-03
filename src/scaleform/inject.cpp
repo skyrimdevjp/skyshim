@@ -3,6 +3,7 @@
 #include "../events/events.h"
 #include "../mainthread.h"
 #include "../events/mod_event.h"
+#include "../plugins/plugin_host.h"
 
 #include "RE/Skyrim.h"
 
@@ -57,8 +58,9 @@ namespace skyshim::scaleform
 			version.SetMember("releaseIdx", RE::GFxValue(kReleaseIdx));
 			skse.SetMember("version", version);
 
-			RE::GFxValue plugins;  // empty: skse.plugins.<Name> must read as undefined
+			RE::GFxValue plugins;  // skse.plugins.<Name>: SKSE プラグインが登録したものだけを持つ(無い名前は undefined)
 			a_view->CreateObject(&plugins);
+			skyshim::plugins::OnScaleformInject(a_view, plugins);
 			skse.SetMember("plugins", plugins);
 
 			AddFn(a_view, skse, "Log", [](FnHandler::Params& p) { if (g_log && p.argCount > 0) g_log("SKSE_JS %s", Str(p.args[0]).c_str()); });

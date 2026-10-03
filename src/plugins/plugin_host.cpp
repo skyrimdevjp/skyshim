@@ -1,0 +1,516 @@
+// SKSE プラグイン(Data\SKSE\Plugins の DLL)の読み込みと、プラグインに渡す機能。
+//
+// 手順は SKSE の PluginManager と同じ:
+//   1. フォルダの *.dll を順に LoadLibrary する。
+//   2. 1.5.97: SKSEPlugin_Query → SKSEPlugin_Load を呼ぶ。1.6 以降: SKSEPlugin_Version(データ)を確かめて SKSEPlugin_Load を呼ぶ。
+//   3. 全部終わったら、kPostLoad、kPostPostLoad のメッセージを送る。
+// 構造体の配置は third_party\CommonLibSSE-NG-MIT\include\SKSE\Impl\Stubs.h(SKSE の PluginAPI.h と同じ)。
+#include "plugin_host.h"
+
+#include "plugin_win.h"
+#include "../mainthread.h"
+
+#include "RE/Skyrim.h"
+#include "SKSE/Events.h"
+#include "SKSE/Impl/Stubs.h"
+
+#include <atomic>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <set>
+#include <vector>
+
+namespace skyshim::plugins
+{
+	namespace
+	{
+		using namespace SKSE::detail;
+		using SKSE::PluginHandle;
+
+		constexpr PluginHandle kInvalidHandle = static_cast<PluginHandle>(-1);
+
+		// プラグインに知らせる SKSE の版(SKSE の形式で詰めた値)。その版のゲーム用の、最後の SKSE64 に合わせる。
+#if defined(SKYRIM_SUPPORT_AE)
+		constexpr std::uint32_t kSkseVersion = 0x02020060;  // 2.2.6
+#else
+		constexpr std::uint32_t kSkseVersion = 0x02000140;  // 2.0.20
+#endif
+		constexpr std::uint32_t kReleaseIndex = 75;  // Papyrus の SKSE.GetVersionRelease と同じ値
+
+		// QueryInterface の番号(SKSE の kInterface_*)。
+		enum : std::uint32_t { kScaleform = 1, kPapyrus, kSerialization, kTask, kMessaging, kObject, kTrampoline };
+
+		struct Plugin
+		{
+			void*       module = nullptr;
+			std::string file;
+			PluginInfo  info{};
+		};
+
+		// SKSEMessagingInterface::Message と同じ配置。
+		struct MessageData
+		{
+			const char*   sender;
+			std::uint32_t type;
+			std::uint32_t dataLen;
+			void*         data;
+		};
+		using MessageCallback = void (*)(MessageData*);
+
+		struct Listener
+		{
+			PluginHandle    listener;
+			MessageCallback callback;
+		};
+
+		using ScaleformCallback = bool (*)(RE::GFxMovieView*, RE::GFxValue*);
+		using PapyrusCallback = bool (*)(RE::BSScript::IVirtualMachine*);
+
+		struct ScaleformPlugin
+		{
+			std::string       name;
+			ScaleformCallback callback;
+		};
+
+		LogFn                              g_log = nullptr;
+		std::recursive_mutex               g_mutex;
+		std::deque<Plugin>                 g_plugins;   // ハンドル = 添字 + 1(0 は SKSE 自身)
+		PluginHandle                       g_current = 0;
+		bool                               g_loading = false;
+		std::vector<std::vector<Listener>> g_listeners;  // 添字 = 送り元のハンドル
+		std::vector<ScaleformPlugin>       g_scaleform;
+		std::vector<PapyrusCallback>       g_papyrus;
+		RE::BSScript::IVirtualMachine*     g_vm = nullptr;
+		std::set<std::string>              g_notes;
+
+		void Log(const char* a_fmt, auto... a_args)
+		{
+			if (g_log) g_log(a_fmt, a_args...);
+		}
+
+		const char* NameOf(PluginHandle a_handle)
+		{
+			if (a_handle == 0) return "SKSE";
+			if (a_handle <= g_plugins.size()) return g_plugins[a_handle - 1].info.name;
+			return nullptr;
+		}
+
+		// 未実装の機能が使われたことを、機能とプラグインの組ごとに 1 回だけ記録する。
+		void NoteOnce(const char* a_what, PluginHandle a_handle)
+		{
+			std::lock_guard l(g_mutex);
+			const char*     name = NameOf(a_handle);
+			std::string     key = std::string(a_what) + "|" + std::to_string(a_handle);
+			if (!g_notes.insert(key).second) return;
+			Log("PLUGIN_API_NOT_IMPLEMENTED %s (plugin handle=%u %s)", a_what, a_handle, name ? name : "(loading)");
+		}
+
+		PluginHandle Lookup(const char* a_name)
+		{
+			if (!a_name) return kInvalidHandle;
+			if (_stricmp(a_name, "SKSE") == 0) return 0;
+			for (std::size_t i = 0; i < g_plugins.size(); ++i)
+				if (g_plugins[i].info.name && _stricmp(g_plugins[i].info.name, a_name) == 0) return static_cast<PluginHandle>(i + 1);
+			return kInvalidHandle;
+		}
+
+		// ---- Scaleform ----
+		bool Scaleform_Register(const char* a_name, void* a_callback)
+		{
+			if (!a_name || !a_callback) return false;
+			std::lock_guard l(g_mutex);
+			g_scaleform.push_back({ a_name, reinterpret_cast<ScaleformCallback>(a_callback) });
+			return true;
+		}
+
+		void Scaleform_RegisterForInventory(void*)
+		{
+			NoteOnce("Scaleform.RegisterForInventory (callback is never called)", g_current);
+		}
+
+		// ---- Papyrus ----
+		bool Papyrus_Register(void* a_callback)
+		{
+			if (!a_callback) return false;
+			RE::BSScript::IVirtualMachine* vm = nullptr;
+			{
+				std::lock_guard l(g_mutex);
+				g_papyrus.push_back(reinterpret_cast<PapyrusCallback>(a_callback));
+				vm = g_vm;
+			}
+			// VM への登録が済んだあとに届いた分は、その場で呼ぶ。
+			if (vm) reinterpret_cast<PapyrusCallback>(a_callback)(vm);
+			return true;
+		}
+
+		// ---- Serialization(セーブへの保存。未実装: 登録は受けるが、保存も読み込みも行わない)----
+		void Ser_SetUniqueID(PluginHandle a_handle, std::uint32_t) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
+		void Ser_SetCallback(PluginHandle a_handle, void*) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
+		bool Ser_WriteRecord(std::uint32_t, std::uint32_t, const void*, std::uint32_t) { return false; }
+		bool Ser_OpenRecord(std::uint32_t, std::uint32_t) { return false; }
+		bool Ser_WriteRecordData(const void*, std::uint32_t) { return false; }
+		bool Ser_GetNextRecordInfo(std::uint32_t*, std::uint32_t*, std::uint32_t*) { return false; }
+		std::uint32_t Ser_ReadRecordData(void*, std::uint32_t) { return 0; }
+		bool Ser_ResolveHandle(std::uint64_t, std::uint64_t*) { return false; }
+		bool Ser_ResolveFormId(std::uint32_t, std::uint32_t*) { return false; }
+
+		// ---- Task(メインスレッドで実行する処理)----
+		void Task_AddTask(void* a_task)
+		{
+			auto* t = static_cast<SKSE::detail::TaskDelegate*>(a_task);
+			if (!t) return;
+			skyshim::mainthread::Post([t] { t->Run(); t->Dispose(); });
+		}
+
+		void Task_AddUITask(void* a_task)
+		{
+			auto* t = static_cast<SKSE::detail::UIDelegate_v1*>(a_task);
+			if (!t) return;
+			skyshim::mainthread::Post([t] { t->Run(); t->Dispose(); });
+		}
+
+		// ---- Messaging ----
+		bool Msg_RegisterListener(PluginHandle a_listener, const char* a_sender, void* a_callback)
+		{
+			std::lock_guard   l(g_mutex);
+			const std::size_t count = g_plugins.size() + (g_loading ? 1 : 0);
+			if (a_listener > count || !a_callback) return false;
+			if (g_listeners.size() < count + 1) g_listeners.resize(count + 1);
+
+			const auto add = [&](PluginHandle a_target) {
+				for (const auto& e : g_listeners[a_target])
+					if (e.listener == a_listener) return;
+				g_listeners[a_target].push_back({ a_listener, reinterpret_cast<MessageCallback>(a_callback) });
+			};
+			if (a_sender) {
+				const PluginHandle target = Lookup(a_sender);
+				if (target == kInvalidHandle || target >= g_listeners.size()) return false;
+				add(target);
+			} else {
+				// 送り元の指定なし: いま読み込みずみの、自分以外のすべてのプラグインに登録する(SKSE と同じ)。
+				for (PluginHandle t = 1; t < g_listeners.size(); ++t)
+					if (t != a_listener) add(t);
+			}
+			return true;
+		}
+
+		bool Msg_Dispatch(PluginHandle a_sender, std::uint32_t a_type, void* a_data, std::uint32_t a_dataLen, const char* a_receiver)
+		{
+			std::vector<Listener> targets;
+			const char*           senderName = nullptr;
+			{
+				std::lock_guard l(g_mutex);
+				if (a_sender >= g_listeners.size()) return false;
+				senderName = NameOf(a_sender);
+				if (!senderName) return false;
+				PluginHandle only = kInvalidHandle;
+				if (a_receiver) {
+					only = Lookup(a_receiver);
+					if (only == kInvalidHandle) return false;
+				}
+				for (const auto& e : g_listeners[a_sender]) {
+					if (only != kInvalidHandle && e.listener != only) continue;
+					targets.push_back(e);
+					if (only != kInvalidHandle) break;
+				}
+			}
+			MessageData msg{ senderName, a_type, a_dataLen, a_data };
+			for (const auto& t : targets) t.callback(&msg);
+			return !targets.empty();
+		}
+
+		// SKSE のイベントの送り元(ModCallbackEvent、CameraEvent、CrosshairRefEvent、ActionEvent、NiNodeUpdateEvent)。
+		// BSTEventSource は、すべて 0 の状態が「受け口なし」の正しい初期状態なので、0 で埋めた領域をそのまま渡す。
+		// MOD イベント以外は、まだ送っていない(受け口の登録だけ受け付ける)。
+		constexpr std::size_t kEventSources = 5;
+		alignas(8) std::uint8_t g_eventSources[kEventSources][sizeof(RE::BSTEventSource<void*>)]{};
+
+		void* Msg_GetEventDispatcher(std::uint32_t a_id)
+		{
+			if (a_id >= kEventSources) {
+				Log("PLUGIN_API unknown event dispatcher %u", a_id);
+				return nullptr;
+			}
+			return g_eventSources[a_id];
+		}
+
+		// ---- Object(SKSE 内部のオブジェクト。未実装: 0 で埋めた領域を返すだけ)----
+		alignas(16) std::uint8_t g_delayFunctorManager[0x400]{};
+		alignas(16) std::uint8_t g_objectRegistry[0x400]{};
+		alignas(16) std::uint8_t g_persistentObjectStorage[0x400]{};
+
+		::SKSEDelayFunctorManager&     Obj_GetDelayFunctorManager() { return *reinterpret_cast<::SKSEDelayFunctorManager*>(g_delayFunctorManager); }
+		::SKSEObjectRegistry&          Obj_GetObjectRegistry() { return *reinterpret_cast<::SKSEObjectRegistry*>(g_objectRegistry); }
+		::SKSEPersistentObjectStorage& Obj_GetPersistentObjectStorage() { return *reinterpret_cast<::SKSEPersistentObjectStorage*>(g_persistentObjectStorage); }
+
+		// ---- Trampoline(分岐の中継用のメモリ)----
+		struct Pool
+		{
+			std::uint8_t* base = nullptr;
+			std::size_t   size = 0;
+			std::size_t   used = 0;
+			bool          tried = false;
+		};
+		Pool g_branchPool;  // 実行ファイルの近く
+		Pool g_localPool;   // skyshim.dll の近く
+
+		void* PoolAlloc(Pool& a_pool, void* a_module, std::size_t a_poolSize, std::size_t a_size, const char* a_name)
+		{
+			std::lock_guard l(g_mutex);
+			if (!a_pool.tried) {
+				a_pool.tried = true;
+				a_pool.base = static_cast<std::uint8_t*>(win::AllocNear(a_module, a_poolSize));
+				a_pool.size = a_pool.base ? a_poolSize : 0;
+				Log("PLUGIN_TRAMPOLINE %s pool=%p size=0x%zX (module %p)", a_name, static_cast<void*>(a_pool.base), a_pool.size, a_module);
+			}
+			const std::size_t size = (a_size + 7) & ~static_cast<std::size_t>(7);
+			if (!a_pool.base || a_pool.used + size > a_pool.size) return nullptr;
+			void* p = a_pool.base + a_pool.used;
+			a_pool.used += size;
+			return p;
+		}
+
+		void* Tramp_AllocateFromBranchPool(PluginHandle, std::size_t a_size) { return PoolAlloc(g_branchPool, win::GameModule(), 0x40000, a_size, "branch"); }
+		void* Tramp_AllocateFromLocalPool(PluginHandle, std::size_t a_size) { return PoolAlloc(g_localPool, win::SelfModule(), 0x10000, a_size, "local"); }
+
+		// ---- SKSEInterface ----
+		const SKSEScaleformInterface     g_scaleformInterface{ 2, &Scaleform_Register, &Scaleform_RegisterForInventory };
+		const SKSEPapyrusInterface       g_papyrusInterface{ 1, &Papyrus_Register };
+		const SKSESerializationInterface g_serializationInterface{ 4, &Ser_SetUniqueID, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback,
+			&Ser_WriteRecord, &Ser_OpenRecord, &Ser_WriteRecordData, &Ser_GetNextRecordInfo, &Ser_ReadRecordData, &Ser_ResolveHandle, &Ser_ResolveFormId };
+		const SKSETaskInterface          g_taskInterface{ 2, &Task_AddTask, &Task_AddUITask };
+		const SKSEMessagingInterface     g_messagingInterface{ 2, &Msg_RegisterListener, &Msg_Dispatch, &Msg_GetEventDispatcher };
+		const SKSEObjectInterface        g_objectInterface{ 1, &Obj_GetDelayFunctorManager, &Obj_GetObjectRegistry, &Obj_GetPersistentObjectStorage };
+		const SKSETrampolineInterface    g_trampolineInterface{ 1, &Tramp_AllocateFromBranchPool, &Tramp_AllocateFromLocalPool };
+
+		void* QueryInterface(std::uint32_t a_id)
+		{
+			switch (a_id) {
+			case kScaleform: return const_cast<SKSEScaleformInterface*>(&g_scaleformInterface);
+			case kPapyrus: return const_cast<SKSEPapyrusInterface*>(&g_papyrusInterface);
+			case kSerialization: return const_cast<SKSESerializationInterface*>(&g_serializationInterface);
+			case kTask: return const_cast<SKSETaskInterface*>(&g_taskInterface);
+			case kMessaging: return const_cast<SKSEMessagingInterface*>(&g_messagingInterface);
+			case kObject: return const_cast<SKSEObjectInterface*>(&g_objectInterface);
+			case kTrampoline: return const_cast<SKSETrampolineInterface*>(&g_trampolineInterface);
+			default:
+				Log("PLUGIN_API unknown QueryInterface %u (plugin handle=%u)", a_id, g_current);
+				return nullptr;
+			}
+		}
+
+		PluginHandle  GetPluginHandle() { return g_current; }
+		std::uint32_t GetReleaseIndex() { return kReleaseIndex; }
+
+		const void* GetPluginInfo(const char* a_name)
+		{
+			std::lock_guard    l(g_mutex);
+			const PluginHandle h = Lookup(a_name);
+			return (h == kInvalidHandle || h == 0) ? nullptr : &g_plugins[h - 1].info;
+		}
+
+		SKSEInterface g_skse{};
+
+#if defined(SKYRIM_SUPPORT_AE)
+		// SKSEPlugin_Version(1.6 以降のプラグインが公開するデータ)。SKSE の SKSEPluginVersionData と同じ配置。
+		struct VersionData
+		{
+			std::uint32_t dataVersion;
+			std::uint32_t pluginVersion;
+			char          name[256];
+			char          author[256];
+			char          supportEmail[252];
+			std::uint32_t versionIndependenceEx;
+			std::uint32_t versionIndependence;
+			std::uint32_t compatibleVersions[16];
+			std::uint32_t seVersionRequired;
+		};
+		static_assert(sizeof(VersionData) == 0x350);
+
+		constexpr std::uint32_t kIndependent_AddressLibrary = 1 << 0, kIndependent_Signatures = 1 << 1;
+
+		const char* CheckVersionData(const VersionData* a_data, std::uint32_t a_runtime)
+		{
+			if (a_data->dataVersion != 1) return "disabled: unknown SKSEPlugin_Version format";
+			if (!a_data->name[0]) return "disabled: no name specified";
+			if (a_data->seVersionRequired > kSkseVersion) return "disabled: requires a newer SKSE";
+			if (a_data->versionIndependence & (kIndependent_AddressLibrary | kIndependent_Signatures)) return nullptr;
+			for (const auto v : a_data->compatibleVersions) {
+				if (!v) break;
+				if (v == a_runtime) return nullptr;
+			}
+			return "disabled: not compatible with this game version";
+		}
+#endif
+
+		void LoadOne(const std::wstring& a_path, std::uint32_t a_runtime)
+		{
+			Plugin p;
+			p.file = win::Utf8(a_path.substr(a_path.find_last_of(L'\\') + 1));
+
+			unsigned long error = 0;
+			p.module = win::Load(a_path, error);
+			if (!p.module) {
+				Log("PLUGIN file=%s status=FAILED (LoadLibrary error %lu)", p.file.c_str(), error);
+				return;
+			}
+
+			void* const query = win::Export(p.module, "SKSEPlugin_Query");
+			void* const load = win::Export(p.module, "SKSEPlugin_Load");
+			void* const version = win::Export(p.module, "SKSEPlugin_Version");
+			if (win::Export(p.module, "SKSEPlugin_Preload")) Log("PLUGIN file=%s note: SKSEPlugin_Preload is not called", p.file.c_str());
+
+			g_current = static_cast<PluginHandle>(g_plugins.size() + 1);
+			const char* status = nullptr;
+			bool        keepLoaded = false;  // 途中まで実行したプラグインは、割り込みが残っているかもしれないので外さない
+#if defined(SKYRIM_SUPPORT_AE)
+			(void)query;
+			if (!load || !version) {
+				status = (query && load) ? "not loaded: no SKSEPlugin_Version (built for 1.5.97 or older)" : "not an SKSE plugin";
+			} else {
+				const auto* data = static_cast<const VersionData*>(version);
+				status = CheckVersionData(data, a_runtime);
+				if (!status) p.info = { 1, data->name, data->pluginVersion };
+			}
+#else
+			(void)a_runtime;
+			if (!query || !load) {
+				status = (version && load) ? "not loaded: no SKSEPlugin_Query (built for 1.6 or newer only)" : "not an SKSE plugin";
+			} else {
+				const int r = win::CallQuery(query, &g_skse, &p.info);
+				if (r < 0) { status = "disabled: exception in SKSEPlugin_Query"; keepLoaded = true; }
+				else if (r == 0) status = "reported as incompatible during query";
+				else if (!p.info.name) status = "disabled: no name specified";
+			}
+#endif
+			if (!status) {
+				const int r = win::CallLoad(load, &g_skse);
+				if (r < 0) { status = "disabled: exception in SKSEPlugin_Load"; keepLoaded = true; }
+				else if (r == 0) status = "reported as incompatible during load";
+			}
+
+			if (!status) {
+				Log("PLUGIN file=%s name=%s version=%08X handle=%u status=loaded", p.file.c_str(), p.info.name, p.info.version, g_current);
+				std::lock_guard l(g_mutex);
+				g_plugins.push_back(std::move(p));
+			} else {
+				Log("PLUGIN file=%s name=%s status=%s", p.file.c_str(), p.info.name ? p.info.name : "-", status);
+				if (!keepLoaded) win::Free(p.module);
+			}
+		}
+
+		// ロードの完了を、kPostLoadGame として知らせる(SKSE はロード処理の呼び出しを包んで送る。ここではゲームのイベントで代用する)。
+		class LoadGameSink : public RE::BSTEventSink<RE::TESLoadGameEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESLoadGameEvent*, RE::BSTEventSource<RE::TESLoadGameEvent>*) override
+			{
+				Dispatch(kPostLoadGame, reinterpret_cast<void*>(static_cast<std::uintptr_t>(1)), 1);
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		LoadGameSink g_loadGameSink;
+
+		const char* MessageName(std::uint32_t a_type)
+		{
+			static const char* const names[] = { "PostLoad", "PostPostLoad", "PreLoadGame", "PostLoadGame", "SaveGame", "DeleteGame", "InputLoaded", "NewGame", "DataLoaded" };
+			return a_type < std::size(names) ? names[a_type] : "?";
+		}
+	}
+
+	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir)
+	{
+		g_log = a_log;
+		g_skse = { kSkseVersion, a_runtime, 0, 0, &QueryInterface, &GetPluginHandle, &GetReleaseIndex, &GetPluginInfo };
+		g_listeners.resize(1);
+
+		std::vector<std::wstring> files;
+		std::vector<std::filesystem::path> dirs{ a_gameDir / L"Data" / L"SKSE" / L"Plugins" };
+		if (!a_extraDir.empty()) dirs.push_back(a_extraDir);
+		for (const auto& dir : dirs) {
+			const auto found = win::ListDlls(dir.wstring());
+			Log("PLUGIN_DIR=%s dlls=%zu", win::Utf8(dir.wstring()).c_str(), found.size());
+			files.insert(files.end(), found.begin(), found.end());
+		}
+
+		g_loading = true;
+		for (const auto& f : files) LoadOne(f, a_runtime);
+		g_loading = false;
+		g_current = 0;
+		Log("PLUGINS_LOADED=%zu of %zu (reported SKSE %08X, runtime %08X)", g_plugins.size(), files.size(), kSkseVersion, a_runtime);
+
+		Dispatch(kPostLoad, nullptr, 0);
+		Dispatch(kPostPostLoad, nullptr, 0);
+	}
+
+	std::size_t Count()
+	{
+		std::lock_guard l(g_mutex);
+		return g_plugins.size();
+	}
+
+	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen)
+	{
+		std::size_t listeners = 0;
+		{
+			std::lock_guard l(g_mutex);
+			if (g_listeners.empty()) return;
+			listeners = g_listeners[0].size();
+		}
+		Log("PLUGIN_MESSAGE %s listeners=%zu", MessageName(a_type), listeners);
+		if (listeners) Msg_Dispatch(0, a_type, a_data, a_dataLen, nullptr);
+	}
+
+	void NotifyInputLoaded()
+	{
+		static std::atomic_bool done{ false };
+		if (Count() == 0 || done.exchange(true)) return;
+		skyshim::mainthread::Post([] { Dispatch(kInputLoaded, nullptr, 0); });
+	}
+
+	void NotifyDataLoaded()
+	{
+		static std::atomic_bool done{ false };
+		if (Count() == 0 || done.exchange(true)) return;
+		skyshim::mainthread::Post([] {
+			Dispatch(kDataLoaded, nullptr, 0);
+			if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) holder->AddEventSink<RE::TESLoadGameEvent>(&g_loadGameSink);
+		});
+	}
+
+	void OnPapyrusRegister(RE::BSScript::IVirtualMachine* a_vm)
+	{
+		std::vector<PapyrusCallback> callbacks;
+		{
+			std::lock_guard l(g_mutex);
+			g_vm = a_vm;
+			callbacks = g_papyrus;
+		}
+		for (const auto cb : callbacks) cb(a_vm);
+		if (!callbacks.empty()) Log("PLUGIN_PAPYRUS callbacks=%zu", callbacks.size());
+	}
+
+	void OnScaleformInject(RE::GFxMovieView* a_view, RE::GFxValue& a_plugins)
+	{
+		std::vector<ScaleformPlugin> list;
+		{
+			std::lock_guard l(g_mutex);
+			list = g_scaleform;
+		}
+		for (const auto& s : list) {
+			RE::GFxValue obj;
+			a_view->CreateObject(&obj);
+			s.callback(a_view, &obj);
+			a_plugins.SetMember(s.name.c_str(), obj);
+		}
+	}
+
+	void NotifyModEvent(const std::string& a_event, const std::string& a_str, float a_num, RE::TESForm* a_sender)
+	{
+		auto* source = reinterpret_cast<RE::BSTEventSource<SKSE::ModCallbackEvent>*>(g_eventSources[0]);
+		if (source->sinks.empty()) return;
+		SKSE::ModCallbackEvent ev{ RE::BSFixedString(a_event.c_str()), RE::BSFixedString(a_str.c_str()), a_num, a_sender };
+		source->SendEvent(&ev);
+	}
+}

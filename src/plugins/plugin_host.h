@@ -1,0 +1,57 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+
+namespace RE
+{
+	class GFxMovieView;
+	class GFxValue;
+	class TESForm;
+	namespace BSScript { class IVirtualMachine; }
+}
+
+// SKSE プラグイン(Data\SKSE\Plugins の DLL)の読み込みと、プラグインに渡す機能(SKSE の PluginAPI と同じ配置)。
+// 配置の参照元は third_party\CommonLibSSE-NG-MIT\include\SKSE\Impl\Stubs.h、手順の参照元は SKSE の PluginManager。
+namespace skyshim::plugins
+{
+	using LogFn = void (*)(const char*, ...);
+
+	// SKSE がプラグインへ送るメッセージの種類(SKSEMessagingInterface と同じ値)。
+	enum Message : std::uint32_t
+	{
+		kPostLoad = 0,
+		kPostPostLoad,
+		kPreLoadGame,
+		kPostLoadGame,
+		kSaveGame,
+		kDeleteGame,
+		kInputLoaded,
+		kNewGame,
+		kDataLoaded,
+	};
+
+	// プラグインを読み込む。WinMain の前に、メインスレッドで 1 回だけ呼ぶ(SKSE と同じ時点)。
+	// a_runtime はゲームの版(SKSE の形式で詰めた値)、a_extraDir は追加で探すフォルダ(空なら使わない)。
+	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir);
+
+	// 読み込みに成功したプラグインの数。
+	std::size_t Count();
+
+	// 「SKSE」からのメッセージを、登録ずみのプラグインへ送る。
+	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen);
+
+	// メインスレッドの処理が動いている前提で、kInputLoaded と kDataLoaded を送る(それぞれ 1 回だけ)。
+	void NotifyInputLoaded();
+	void NotifyDataLoaded();
+
+	// プラグインが登録した Papyrus の関数を、VM に登録させる(Skyshim の関数の登録の直後に呼ぶ)。
+	void OnPapyrusRegister(RE::BSScript::IVirtualMachine* a_vm);
+
+	// SWF ごとに、プラグインが登録した skse.plugins.<名前> を作らせる。
+	void OnScaleformInject(RE::GFxMovieView* a_view, RE::GFxValue& a_plugins);
+
+	// MOD イベントを、プラグインの受け口(SKSE の ModCallbackEvent の送り元)にも流す。
+	void NotifyModEvent(const std::string& a_event, const std::string& a_str, float a_num, RE::TESForm* a_sender);
+}

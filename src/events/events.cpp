@@ -3,6 +3,7 @@
 #include "mod_event.h"
 #include "../mainthread.h"
 #include "../vm_layout.h"
+#include "../plugins/plugin_host.h"
 
 #include "RE/Skyrim.h"
 
@@ -190,6 +191,7 @@ namespace skyshim::events
 	{
 		for (const auto& r : g_modEvents.Snapshot(a_event))
 			Send(r.handle, r.callback, std::string(a_event), std::string(a_str), static_cast<float>(a_num), static_cast<RE::TESForm*>(a_sender));
+		skyshim::plugins::NotifyModEvent(a_event, a_str, a_num, a_sender);  // SKSE プラグインの受け口へ
 	}
 
 	void RegisterMenu(RE::TESForm* a_form, const std::string& a_menu)

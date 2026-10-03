@@ -1157,3 +1157,32 @@ EXCEPTION code=C0000005 addr=0055E05F module=...\TESV.exe +0x15E05F
 - ローカルの非 Steam 版 `TESV.exe` 1.9.32.0.8 で、メインメニューまで起動し、L1〜L5 の割り込みがすべて `PASS`。
 - MO2「Skyrim LE」に、SkyUI(LE 版)と `Skyshim LE Scripts` を入れた構成で、ユーザーが起動と動作を確認した。`skyshim.log` では、割り込みがすべて `PASS` で、`Interface\Translations\SkyUI_JAPANESE.txt` から 241 件の翻訳を取り込んでいる。
 - 終了時の例外(問題 38)は未解決。
+
+## 8. SKSE プラグインの読み込み(SE/AE)で見つかった問題(2026-10-03)
+
+SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugins\` にある。使い方、ログの行、機能の状態は `docs\BUILD.md` の 10 章。
+
+### 問題 39. プラグイン用の中継メモリ(トランポリン)の確保が、常に失敗する
+
+**症状**
+- `skyshim.log` に `PLUGIN_TRAMPOLINE branch pool=0000000000000000 size=0x0`。
+- プラグインは、確保に失敗すると自前の確保に切り替えるので、読み込みは `status=loaded` になる。ログのこの行を見ないと気づかない。
+
+**原因**
+- 実行ファイルの近く(相対 32 ビットの分岐が届く範囲)の空き領域を探すとき、`VirtualQuery(アドレス - 1)` の結果を「空き領域の全体(先頭と大きさ)」だと思っていた。
+- `VirtualQuery` が返すのは、「指定したアドレスのページから上へ、同じ状態が続く範囲」。空き領域の先頭は返さない。直前の 1 ページ(4 KB)しか返らないので、必要な大きさ(256 KB)に足りず、1 ページずつ下がるだけで、最後まで見つからなかった。
+
+**修正**
+- `src\plugins\plugin_win.cpp` の `AllocNear`。候補のアドレスを、モジュールの手前から割り当て単位(64 KB)ずつ下げ、「そのアドレスから上へ、必要な大きさが空いているか」を調べて確保する。使用中のときは、その確保の先頭(`AllocationBase`)の手前まで飛ばす。
+- 結果: `PLUGIN_TRAMPOLINE branch pool=00007FF7D58A0000 size=0x40000 (module 00007FF7D58E0000)`(実行ファイルのすぐ手前)。
+
+**教訓**
+- `VirtualQuery` は、上の方向にしか範囲を返さない。下の方向へ探すときは、候補のアドレスを自分で動かす。
+- 失敗しても代わりの手段で動き続ける処理は、結果をログに出して、確かめる。
+
+**参照元**
+- `src\plugins\plugin_win.cpp`(`AllocNear`)。Windows の `VirtualQuery` の説明(`MEMORY_BASIC_INFORMATION` の `BaseAddress` と `RegionSize`)。
+
+**SKSE プラグインの確認した範囲(2026-10-03)**
+- 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
+- 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無く、未確認。1.7.104 は、ビルドが通ることだけ確認した。

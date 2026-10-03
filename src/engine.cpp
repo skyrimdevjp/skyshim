@@ -5,6 +5,7 @@
 #include "vm_layout.h"
 #include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
+#include "plugins/plugin_host.h"
 
 #include "RE/Skyrim.h"
 #include "REL/Relocation.h"
@@ -46,13 +47,15 @@ namespace skyshim::engine
 
 	void WaitForSingletons(LogFn a_log)
 	{
-		bool vm = false, ui = false, input = false, natives = false, tr = false, dumped = false, vmDumped = false;
+		bool vm = false, ui = false, input = false, natives = false, tr = false, dumped = false, vmDumped = false, inputMsg = false;
 		std::chrono::steady_clock::time_point trTime{};
 		const auto start = std::chrono::steady_clock::now();
 		while (std::chrono::steady_clock::now() - start < std::chrono::seconds(300)) {
 			if (!ui && RE::UI::GetSingleton()) { ui = true; a_log("MENU_MANAGER=PASS (RE::UI)"); }
 			if (!input && RE::BSInputDeviceManager::GetSingleton()) { input = true; a_log("INPUT_MANAGER=PASS"); }
 			if (!vm && skyshim::VMImpl(RE::SkyrimVM::GetSingleton())) { vm = true; a_log("PAPYRUS_VM_POINTER=PASS"); }
+			// SKSE プラグインへの kInputLoaded(SKSE は PlayerControls の構築の直後に送る)。
+			if (!inputMsg && RE::BSInputDeviceManager::GetSingleton() && RE::PlayerControls::GetSingleton()) { inputMsg = true; skyshim::plugins::NotifyInputLoaded(); }
 
 			// 診断(1.7.x 用): VM の本体は有るのに impl が空のとき、周辺の値を一度だけ出し、メンバーの位置を調べる。
 			if (!vm && ui && input && !vmDumped && std::chrono::steady_clock::now() - start > std::chrono::seconds(20)) {
@@ -70,6 +73,7 @@ namespace skyshim::engine
 				natives = true;
 				const bool ok = skyshim::papyrus::RegisterAll(skyshim::VMImpl(RE::SkyrimVM::GetSingleton()));
 				a_log("PAPYRUS_NATIVES_REGISTERED=%s", ok ? "PASS" : "FAIL");
+				skyshim::plugins::OnPapyrusRegister(skyshim::VMImpl(RE::SkyrimVM::GetSingleton()));  // SKSE プラグインの Papyrus 関数
 			}
 
 			// Translations only once the main menu is open: the GFx loader/translator is then fully constructed
@@ -82,6 +86,9 @@ namespace skyshim::engine
 					skyshim::scaleform::InstallMenuWrappers(a_log);
 					skyshim::scaleform::InstallExtendData(a_log);
 					a_log("EVENT_SINKS_INSTALLED=PASS (menu open/close, input)");
+					// SKSE プラグインへの kDataLoaded。SKSE はデータの読み込みの直後に送るが、その場所への割り込みは無いので、
+					// メインメニューが開いた時点(データの読み込みは済んでいる)で、メインスレッドから送る。
+					skyshim::plugins::NotifyDataLoaded();
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。
 					// SkyUI のお気に入りメニューは、"Left"/"Right"(メニュー時)のキー番号で A/D を判定する。-1 なら、ControlMap の配置が違う。
@@ -104,7 +111,7 @@ namespace skyshim::engine
 			// Debug aid (off): DumpTranslations(a_log) logs selected translation table entries; post it to the main thread when needed.
 			(void)dumped;
 			(void)trTime;
-			if (natives && tr) return;
+			if (natives && tr && inputMsg) return;
 			std::this_thread::sleep_for(std::chrono::milliseconds(250));
 		}
 		a_log("PHASE3_TIMEOUT ui=%d input=%d vm=%d natives=%d translations=%d", ui, input, vm, natives, tr);
