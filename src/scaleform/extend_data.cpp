@@ -347,6 +347,12 @@ namespace skyshim::scaleform
 			{
 				const auto result = original(a_menu, a_message);
 
+				// 診断: お気に入りメニューへのメッセージが、このフックに届いているか(最初の 40 件だけ)。
+				if constexpr (std::is_same_v<Menu, RE::FavoritesMenu>) {
+					static int s_msg = 0;
+					if (g_log && s_msg++ < 40) g_log("DIAG_FAV_MSG type=%d", static_cast<int>(a_message.type.get()));
+				}
+
 				// メニューが、実際に開いている間だけ、項目を足す。閉じる最中や、セーブのロードで破棄されるときは、
 				// 一覧やサブメニューが解放ずみのことがあり、触るとゲームが落ちる。
 				auto* ui = RE::UI::GetSingleton();

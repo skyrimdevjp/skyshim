@@ -139,8 +139,9 @@ namespace skyshim::events
 					const auto key = KeyCode(button);
 
 					// 診断: ボタンの入力が、このシンクに届いているか(最初の数回だけ)。
+					// マウス(device=1)は数が多いので除き、キーボードとゲームパッドだけを数える。
 					static std::atomic<int> s_seen{ 0 };
-					if (g_diagLog && button->IsDown() && s_seen++ < 12)
+					if (g_diagLog && button->IsDown() && button->GetDevice() != RE::INPUT_DEVICE::kMouse && s_seen++ < 80)
 						g_diagLog("DIAG_INPUT_BUTTON device=%d idCode=%u key=%d control=%s", static_cast<int>(button->GetDevice()),
 							static_cast<unsigned>(button->GetIDCode()), key, button->QUserEvent().c_str() ? button->QUserEvent().c_str() : "");
 
@@ -237,8 +238,11 @@ namespace skyshim::events
 			key = a_isDown ? g_lastKeyDown : g_lastKeyUp;
 		}
 		// 診断: SkyUI が読んだ値(お気に入りの A/D キーが動かないときの切り分け用)。最初の数回だけ。
+		// 値が前回と変わったときだけ出す(同じ値の繰り返しで、ログが埋まらないように)。
 		static std::atomic<int> s_count{ 0 };
-		if (g_diagLog && s_count++ < 12) g_diagLog("DIAG_GETLASTKEYCODE isDown=%d -> %d", a_isDown ? 1 : 0, key);
+		static std::atomic<std::int32_t> s_prevDown{ -1 }, s_prevUp{ -1 };
+		auto& prev = a_isDown ? s_prevDown : s_prevUp;
+		if (g_diagLog && prev.exchange(key) != key && s_count++ < 80) g_diagLog("DIAG_GETLASTKEYCODE isDown=%d -> %d", a_isDown ? 1 : 0, key);
 		return key;
 	}
 

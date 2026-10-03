@@ -255,3 +255,6 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   items cannot be assigned to groups (same symptom as on 1.5.97 before ExtendData / the input sink fix; see "ExtendData first cut").
 - Two candidate causes: (1) input: the BSInputDeviceManager sink or ButtonEvent layout on 1.7.104, so skse.GetLastKeycode returns 0; (2) ExtendData: FavoritesMenu::favorites / ItemList layout on 1.7.104,
   so formId is never set on the entries. Added log lines: DIAG_INPUT_BUTTON, DIAG_GETLASTKEYCODE, DIAG_ITEMLIST, DIAG_FAVORITES (first few occurrences only).
+- Local run (this PC, game folder launch, no MO2, so no SkyUI Papyrus scripts): DIAG_ITEMLIST shows the inventory ItemList layout is correct on 1.7.104 (items=15, valid form pointers/formId);
+  keyboard button events reach the input sink (DIAG_INPUT_BUTTON device=0). No DIAG_FAVORITES line: the favorites menu was not opened in that run, or ExtendFavorites was never reached.
+  This run cannot judge groups (they need SKI_FavoritesManager). Next diagnostics: DIAG_FAV_MSG (messages seen by the FavoritesMenu hook), keyboard button events up to 80, GetLastKeycode on change.
