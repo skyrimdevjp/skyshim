@@ -24,6 +24,51 @@ namespace skyshim::plugins::win
 		return out;
 	}
 
+	std::vector<std::wstring> ListPreloadDlls(const std::wstring& a_dir)
+	{
+		static const wchar_t kSuffix[] = L"_preload.txt";
+		const std::size_t    suffixLen = (sizeof(kSuffix) / sizeof(wchar_t)) - 1;
+
+		std::vector<std::wstring> out;
+		WIN32_FIND_DATAW          fd{};
+		HANDLE                    h = FindFirstFileW((a_dir + L"\\*_preload.txt").c_str(), &fd);
+		if (h == INVALID_HANDLE_VALUE) return out;
+		do {
+			if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+			const std::wstring name = fd.cFileName;
+			if (name.size() <= suffixLen || _wcsicmp(name.c_str() + name.size() - suffixLen, kSuffix) != 0) continue;
+			const std::wstring dll = a_dir + L"\\" + name.substr(0, name.size() - suffixLen) + L".dll";
+			if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) out.push_back(dll);
+		} while (FindNextFileW(h, &fd));
+		FindClose(h);
+		std::sort(out.begin(), out.end(), [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+		return out;
+	}
+
+	bool HasPreloaderDll()
+	{
+		HMODULE h = GetModuleHandleW(L"d3dx9_42.dll");
+		if (!h) return false;
+		wchar_t dll[MAX_PATH]{}, exe[MAX_PATH]{};
+		GetModuleFileNameW(h, dll, MAX_PATH);
+		GetModuleFileNameW(nullptr, exe, MAX_PATH);
+		// フォルダの部分(最後の \ まで)が同じなら、ゲームのフォルダに置かれたもの(本物の D3DX は System32 にある)。
+		const std::wstring d = dll, e = exe;
+		const auto         dp = d.find_last_of(L'\\'), ep = e.find_last_of(L'\\');
+		if (dp == std::wstring::npos || ep == std::wstring::npos) return false;
+		return _wcsicmp(d.substr(0, dp).c_str(), e.substr(0, ep).c_str()) == 0;
+	}
+
+	int CallVoid(void* a_fn)
+	{
+		__try {
+			reinterpret_cast<void (*)()>(a_fn)();
+			return 1;
+		} __except (EXCEPTION_EXECUTE_HANDLER) {
+			return -1;
+		}
+	}
+
 	void* Load(const std::wstring& a_path, unsigned long& a_error)
 	{
 		HMODULE h = LoadLibraryW(a_path.c_str());

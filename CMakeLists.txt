@@ -29,3 +29,15 @@ add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.c
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
 target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor)
 target_compile_definitions(skyshim PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
+
+# プラグインの読み込みとプリロードを確かめるための、最小の SKSE プラグイン。ゲームには入れない。
+# 環境変数 SKYSHIM_PLUGIN_DIR に <ビルドのフォルダ>\test_plugins を指定して起動すると、読み込まれる(docs/BUILD.md の 10.7)。
+add_library(skyshim_test_plugin SHARED tests/se_plugin/test_plugin.cpp)
+target_compile_options(skyshim_test_plugin PRIVATE /utf-8)
+target_compile_definitions(skyshim_test_plugin PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(skyshim_test_plugin PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins
+	LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test_plugins)
+# プリロードの目印(中身は空)。
+add_custom_command(TARGET skyshim_test_plugin POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/test_plugins/skyshim_test_plugin_preload.txt)

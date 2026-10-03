@@ -437,3 +437,18 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   1.5.97 run: PLUGIN_INPUT_LOADED_HOOK / DATA_LOADED_HOOK / NEW_GAME_HOOK = PASS (+0xD4B, +0x3E8, +0x59); order PostLoad, PostPostLoad, InputLoaded, DataLoaded,
   all before the main menu. SE still lacks SaveGame / PreLoadGame / DeleteGame sites (PostLoadGame comes from TESLoadGameEvent).
 - Not done: co-save (Serialization), Engine Fixes / Crash Logger / KernalsEgg / Display Tweaks builds (submodules or helper repos are not checked out), AE run.
+
+## SE/AE - built-in preload; Engine Fixes 7.0.20 runs without d3dx9_42.dll (2026-10-04)
+- User pointed out that the Engine Fixes 7.0.20 mod archive contains no d3dx9_42.dll. Correct: the main file (Downloads\Engine Fixes - Main File-17230-7-0-20-*.7z)
+  holds AE\ and SE\ EngineFixes.dll (+pdb) and Required\ EngineFixes.toml, EngineFixes_preload.txt (empty marker), EngineFixes_SNCT.ini. d3dx9_42.dll is the separate
+  "Part 2" download (preloader, extracted next to SkyrimSE.exe); it is not on this PC for SE. My earlier note "Part 2 must be installed" came from the message text in main.cpp.
+- Skyshim now does the preloader's job itself (src/runtime.cpp PreloadPlugins): IAT hook on the exe's `_initterm_e` (api-ms-win-crt-runtime-l1-1-0.dll), first call ->
+  for each `<name>_preload.txt` in Data\SKSE\Plugins (+ SKYSHIM_PLUGIN_DIR) LoadLibrary `<name>.dll` and call its `Initialize` export (SEH-guarded). Skipped when a
+  d3dx9_42.dll from the game folder is loaded (so Initialize is never called twice). The noplugins switch also disables it. SkyrimSE.exe imports _initterm_e (checked).
+- tests/se_plugin/test_plugin.cpp -> build-se|build-ae\test_plugins\skyshim_test_plugin.dll + skyshim_test_plugin_preload.txt (Initialize, Query, Version data, Load).
+  1.5.97: INITIALIZE first, QUERY/LOAD preloaded=1, all 7 interfaces, both trampoline pools, messages 0/1/6/8, TASK Run on the main thread (only after the main menu
+  has been up for a few seconds: the Main::Update pump starts late; 8 s was not enough in one run, 15 s was).
+- Engine Fixes 7.0.20 SE DLL from the user's archive (copied to a scratch folder, SKYSHIM_PLUGIN_DIR): PLUGIN_PRELOAD ... Initialize called; EngineFixes.log shows PreLoad,
+  TBB allocator, memory manager / scrapheap / scaleform allocator / havok memory patches, about 50 patches and fixes, "EngineFixes SKSE Load", the three DataLoaded fixes,
+  "time to main menu 7165"; main menu for 12 s, window closed, exit code 0, no EXCEPTION. In-game behaviour not checked. This also covers PROBLEMS.md problem 17.
+- AE (1.7.104): builds; not run.

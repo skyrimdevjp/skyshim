@@ -598,6 +598,15 @@ EXCEPTION code=C0000005 addr=... module=...\Data\SKSE\Plugins\EngineFixes.dll +0
 - クラッシュのログの `module=` に、Skyshim 以外の DLL が出ていれば、その DLL(多くは SKSE プラグイン)が原因の候補になる。
 - 計画書のとおり、任意の SKSE プラグインの動作は対象外としている。必要になった場合は、衝突するかどうかを別途調べる。
 
+**追記(2026-10-04)**
+- SKSE プラグインの読み込みと、プリロード(`<名前>_preload.txt` の目印のあるプラグインの `Initialize` を、ゲームの初期化の前に呼ぶ)を実装した(`docs\BUILD.md` の 10 章、10.7)。SSE Engine Fixes 7.0.20 の 1.5.97 用の DLL(配布物)は、`d3dx9_42.dll` なしで、メインメニューまで起動し、正常に終了した。上の「修正」(ファイルの退避)は、もう要らない。
+- 当時のクラッシュの原因は、確かめていない(当時の DLL が手元に無い)。考えられるのは、プリローダーが `Initialize` だけを呼び、SKSE が行うはずの `SKSEPlugin_Load` が呼ばれなかったこと。
+- SSE Engine Fixes の本体の書庫に入っているのは、`EngineFixes.dll`、`EngineFixes.toml`、`EngineFixes_SNCT.ini`、`EngineFixes_preload.txt` だけ。`d3dx9_42.dll` は、別配布の Part 2 にある。
+
+**教訓(2026-10-04)**
+- 配布物に何が入っているかは、書庫を展開して確かめる。ソースのメッセージ文(「Part 2 の `d3dx9_42.dll` を確認してください」)だけから、「必要なファイルが利用者の手元にある」と決めない。
+- プリローダーのように、SKSE の外にある仕組みに頼る MOD は、Skyshim の側でその役目を持てないかを、先に考える(Skyshim は、ゲームの起動の最初から動いている)。
+
 ---
 
 ### 問題 18. 日本語のコメントがあると、Papyrus のコンパイルで宣言が欠ける(エラーは出ない)
@@ -1186,6 +1195,7 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
 - 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。ほかは未確認。1.7.104 は、ビルドが通ることだけ確認した。
+- SSE Engine Fixes 7.0.20(配布物の 1.5.97 用の DLL)が、Skyshim のプリロードで読み込めることを確認した(2026-10-04。`PLUGIN_PRELOAD file=EngineFixes.dll status=Initialize called`、`EngineFixes.log` に約 50 個の修正の設置、メインメニューまで起動、終了コード 0)。
 - 1.5.97 で、メッセージ用の割り込み 3 か所(`InputLoaded`、`DataLoaded`、`NewGame`)が `PASS` になり、`PostLoad` → `PostPostLoad` → `InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した(`docs\BUILD.md` の 10.6)。
 - LE(1.9.32、`le\plugins\`): 確認用に作ったプラグイン(`tests\le_plugin`)が `status=loaded` になり、`PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded` のメッセージ、Papyrus と Scaleform の登録の機会、`AddTask` のメインスレッドでの実行が、プラグインのログに出た。メッセージ用の割り込み 6 か所は、すべて `PASS`。セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、ゲームの中では未確認。
 - LE の目標の 6 個(Crash Fixes v12 など)は、この PC に DLL が無く、未確認。終了時の例外(問題 38)は、プラグインの読み込みの有無に関係なく出る。

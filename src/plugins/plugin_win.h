@@ -10,6 +10,15 @@ namespace skyshim::plugins::win
 	// a_dir の中の *.dll のフルパスを、名前の順に並べて返す(読み込みはしない)。
 	std::vector<std::wstring> ListDlls(const std::wstring& a_dir);
 
+	// a_dir の中の目印「<名前>_preload.txt」に対応する <名前>.dll のフルパスを、名前の順に並べて返す(DLL が無い目印は除く)。
+	std::vector<std::wstring> ListPreloadDlls(const std::wstring& a_dir);
+
+	// 実行ファイルと同じフォルダの d3dx9_42.dll(SSE Engine Fixes の Part 2 などのプリローダー)が、読み込まれているか。
+	bool HasPreloaderDll();
+
+	// 引数も戻り値も無い関数を、例外を捕まえて呼ぶ。戻り値: 1 = 完了、-1 = 例外。
+	int CallVoid(void* a_fn);
+
 	// DLL を読み込む。失敗したら nullptr を返し、a_error に GetLastError の値を入れる。
 	void* Load(const std::wstring& a_path, unsigned long& a_error);
 	void  Free(void* a_module);

@@ -252,6 +252,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 
 - SE(1.5.97): 手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、メインメニューまで読み込めた。
 - SE(1.5.97): 目標のうち powerofthree's Tweaks 1.15.1 を、ソースからビルドして読み込めた(10.5)。プラグインのログに、修正の設置、Papyrus の関数の登録、データの読み込み後の処理が出て、メインメニューまで起動し、正常に終了した。ゲームの中での動作は未確認。
+- SE(1.5.97): 目標のうち SSE Engine Fixes 7.0.20 を、配布物の DLL(1.5.97 用)で読み込めた(10.7)。Skyshim のプリロードで `Initialize` が呼ばれ、`EngineFixes.log` に、メモリの割り当て処理の差し替えと約 50 個の修正の設置が出て、メインメニューまで起動し、正常に終了した。ゲームの中での動作は未確認。
 - LE(1.9.32): 確認用に作ったプラグイン(`tests\le_plugin`)で、読み込み、メッセージ、Papyrus、Scaleform、タスクが動いた(10.4)。
 
 ### 10.1 使い方
@@ -272,6 +273,8 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 
 | 行 | 意味 |
 |---|---|
+| `PLUGIN_PRELOAD_HOOK=PASS (_initterm_e hooked)` | プリロードのための割り込みを設置した(10.7) |
+| `PLUGIN_PRELOAD file=<DLL> status=Initialize called` | 目印のあるプラグインを先に読み込み、`Initialize` を呼んだ。`PLUGIN_PRELOAD=skipped ...` は、ゲームのフォルダの `d3dx9_42.dll` に任せた |
 | `PLUGIN_DIR=<フォルダ> dlls=<数>` | 探したフォルダと、見つけた DLL の数 |
 | `PLUGIN file=<DLL> name=<名前> version=... handle=<番号> status=loaded` | 読み込みに成功 |
 | `PLUGIN file=<DLL> ... status=<理由>` | 読み込まなかった。`not an SKSE plugin`(公開関数が無い)、`reported as incompatible during query/load`(プラグインが偽を返した)、`disabled: exception in ...`(例外)、`FAILED (LoadLibrary error <番号>)`(126 は、依存する DLL が無い) |
@@ -295,6 +298,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 | イベントの送り元(`GetEventDispatcher`) | MOD イベントだけ送る。カメラ、照準の対象、アクターの動作、NiNode の更新は、受け口の登録を受けるだけ |
 | セーブへの保存(Serialization) | 未実装(登録を受けるだけで、`.skse` ファイルを読み書きしない) |
 | Object(SKSE 内部のオブジェクト) | 未実装(0 で埋めた領域を返す。使うと落ちる) |
+| プリロード(目印 `<名前>_preload.txt` と、公開関数 `Initialize`) | 実装(10.7)。SKSE には無く、SSE Engine Fixes の Part 2(`d3dx9_42.dll`)が行っている処理 |
 | `SKSEPlugin_Preload` | 呼ばない(公開しているプラグインがあれば、ログに出す) |
 
 SKSE との違い:
@@ -351,7 +355,7 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 
 | プラグイン | ソース | 公開している関数 | 使う SKSE の機能 | Skyshim で足りないもの |
 |---|---|---|---|---|
-| SSE Engine Fixes 7.0.20 | `EngineFixesSkyrim64` | `Initialize`、`SKSEPlugin_Query`(1.5.97 用のビルド)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | メッセージ(`DataLoaded`、`PostLoadGame`)、タスク | プリローダー(Part 2 の `d3dx9_42.dll`)が、先に `Initialize` を呼んでいることが必須。呼ばれていないと、プラグイン自身がメッセージを出して、ゲームを終了する。Skyshim は `Initialize` を呼ばないので、Part 2(`d3dx9_42.dll`、`tbb.dll`、`tbbmalloc.dll`)をゲームのフォルダに置く |
+| SSE Engine Fixes 7.0.20 | `EngineFixesSkyrim64` | `Initialize`、`SKSEPlugin_Query`(1.5.97 用のビルド)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | メッセージ(`DataLoaded`、`PostLoadGame`)、タスク | なし。`Initialize` が先に呼ばれていること(プリロード)が必須で、呼ばれていないと、プラグイン自身がメッセージを出してゲームを終了するが、Skyshim が `EngineFixes_preload.txt` の目印を見て呼ぶ(10.7)。別配布の Part 2(`d3dx9_42.dll`)は要らない。配布物(7.0.20 の 1.5.97 用の DLL)で、1.5.97 の起動を確認した |
 | powerofthree's Tweaks 1.15.1 | `skse\po3-Tweaks` | `SKSEPlugin_Query`(1.5.97 用)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | トランポリン(450 バイト)、Papyrus、メッセージ(`PostLoad`、`PostPostLoad`、`DataLoaded`) | なし(1.5.97 で読み込みを確認) |
 | Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs | `SKSE64Plugins` | `SKSEPlugin_Load` と、AE 用の構成だけ `SKSEPlugin_Version`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | このソースは AE 用(1.5.97 用の構成には `SKSEPlugin_Query` が無く、SKSE の読み込みの手順に合わない)。セーブへの保存は未実装 |
 | SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 1.5.97 では `PreLoadGame` を送らない(ロード中かどうかの切り替えに使っている) |
@@ -396,3 +400,30 @@ SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その�
 - 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しての確認は、まだしていない。
 - SE の ID: CommonLib で SE と AE の ID が対になっている関数(`PlayerControls` の構築、スクリプトの読み込み、ニューゲームの処理、セーブ)を手がかりに、1.5.97 の逆アセンブルから、その関数を呼ぶ call を探して、呼び出し元の ID を求めた。1.5.97 では、`PLUGIN_INPUT_LOADED_HOOK`、`PLUGIN_DATA_LOADED_HOOK`、`PLUGIN_NEW_GAME_HOOK` が `PASS` になり、`InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した。
 - 1.5.97 の「未特定」は、同じ方法(1.7.104 の呼び出し元の関数と、命令の並びを比べる)で求める。
+
+### 10.7 プリロード(SE/AE。`<名前>_preload.txt` と `Initialize`)
+
+SSE Engine Fixes は、ゲームが最初のメモリの割り当てをする前に、割り当て処理を差し替える必要がある。そのため、SKSE が読み込むより前(プリロード)に、
+公開関数 `Initialize` を呼んでもらう作りになっている。SKSE にはこの仕組みが無く、ふつうは、別配布の Part 2(ゲームのフォルダに置く `d3dx9_42.dll`)が行う。
+MOD 本体(Part 1)の書庫に入っているのは、`EngineFixes.dll`、`EngineFixes.toml`、`EngineFixes_SNCT.ini` と、目印の `EngineFixes_preload.txt`(空のファイル)だけで、`d3dx9_42.dll` は入っていない。
+
+Skyshim は、この役目を自分で行う(`src\runtime.cpp` の `PreloadPlugins`)。`d3dx9_42.dll` は要らない。
+
+- 時点: 実行ファイルの起動処理が呼ぶ `_initterm_e`(C ランタイムの初期化。静的な初期化の直前)に割り込み、最初の 1 回で行う。
+  実行ファイルの展開は済んでいて、ゲームのコードはまだ動いていない。Skyshim のほかの初期化(割り込みの設置、プラグインの読み込み)は、このあとの `WinMain` の直前。
+- 対象: `Data\SKSE\Plugins`(と `SKYSHIM_PLUGIN_DIR`)の中の、目印 `<名前>_preload.txt` に対応する `<名前>.dll`。`LoadLibrary` して、公開関数 `Initialize` があれば呼ぶ。
+- ゲームのフォルダに `d3dx9_42.dll` が読み込まれているときは、そちらがプリロードするので、Skyshim は何もしない(`Initialize` を 2 回呼ばないため)。ログは `PLUGIN_PRELOAD=skipped ...`。
+- `noplugins.txt` / `SKYSHIM_NO_PLUGINS` で、プリロードも止まる。
+- そのあと、`WinMain` の直前に、同じ DLL へ `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ(10.1)。
+
+確認(2026-10-04、1.5.97、ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定):
+
+- 確認用のプラグイン(`tests\se_plugin\test_plugin.cpp` → `build-se\test_plugins\skyshim_test_plugin.dll` と目印)。
+  `<Documents>\My Games\Skyrim Special Edition\SKSE\skyshim_test_plugin.log` に、`INITIALIZE` → `QUERY ... preloaded=1` → `LOAD ... preloaded=1 scaleform=2 papyrus=1 serialization=4 task=2 messaging=2 object=1 trampoline=1`
+  → `MESSAGE type=0`、`1`、`6`、`8` → `TASK Run`、`TASK Dispose` が出る。`TASK` は、メインメニューが動き始めてから出る(メインスレッドの毎フレームの処理が、そこから動くため)。
+- SSE Engine Fixes 7.0.20(配布物の `SE\SKSE\Plugins\EngineFixes.dll` と、`Required` の 3 ファイルを、別のフォルダに置いた)。
+  `skyshim.log` に `PLUGIN_PRELOAD file=EngineFixes.dll status=Initialize called`、`PLUGIN file=EngineFixes.dll name=EngineFixes version=00000007 handle=1 status=loaded`。
+  `EngineFixes.log` に `EngineFixes v7.0.20 PreLoad`、`set allocator to TBB`、`installed global memory manager patch` など約 50 行、`EngineFixes SKSE Load`、
+  データの読み込み後の 3 個の修正、`time to main menu 7165`。メインメニューで 12 秒おいてウィンドウを閉じ、終了コード 0。
+  (`unable to load SNCT volume ini` は、試験で `EngineFixes_SNCT.ini` をゲームの `Data\SKSE\Plugins` に置かなかったため。)
+- 1.7.104 は、ビルドが通ることだけ確認した。

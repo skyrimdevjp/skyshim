@@ -11,6 +11,7 @@
 
 #include "engine.h"
 #include "plugins/plugin_host.h"
+#include "plugins/plugin_win.h"
 
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
@@ -126,17 +127,75 @@ namespace
 	// SKSE プラグイン(Data\SKSE\Plugins の DLL)を読み込む。SKSE と同じく、WinMain の前に、メインスレッドで行う。
 	// ログのフォルダに noplugins.txt を置くか、環境変数 SKYSHIM_NO_PLUGINS を設定すると、読み込まない(切り分け用)。
 	// 環境変数 SKYSHIM_PLUGIN_DIR で、追加で探すフォルダを指定できる(MO2 を使わない確認用)。
-	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
+	bool PluginsDisabled()
 	{
 		std::error_code ec;
 		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noplugins.txt", ec);
 		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_PLUGINS", nullptr, 0) != 0;
-		if (offFile || offEnv) {
+		static bool logged = false;
+		if ((offFile || offEnv) && !logged) {
+			logged = true;
 			Log("PLUGINS=off (noplugins.txt=%d SKYSHIM_NO_PLUGINS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
+		}
+		return offFile || offEnv;
+	}
+
+	// プラグインは、ログを <Documents>\My Games\Skyrim Special Edition\SKSE に書く。SKSE が作るフォルダなので、代わりに作っておく。
+	void EnsureSkseLogDir()
+	{
+		std::error_code ec;
+		if (!g_logDir.empty()) std::filesystem::create_directories(g_logDir.parent_path() / L"SKSE", ec);
+	}
+
+	// SKSE プラグインのプリロード。「<名前>_preload.txt」の目印がある <名前>.dll を、ゲームの静的な初期化より前に読み込み、
+	// 公開関数 Initialize を呼ぶ。SSE Engine Fixes の Part 2(ゲームのフォルダに置く d3dx9_42.dll)と同じ役目。
+	// メモリの割り当て処理を差し替える修正は、ゲームが最初の割り当てをする前に入れる必要があるため、この時点で呼ぶ。
+	// ゲームのフォルダに d3dx9_42.dll があるときは、そちらがプリロードするので、何もしない(Initialize を 2 回呼ばない)。
+	void PreloadPlugins()
+	{
+		if (PluginsDisabled()) return;
+		wchar_t exe[MAX_PATH]{};
+		GetModuleFileNameW(nullptr, exe, MAX_PATH);
+		const auto gameDir = std::filesystem::path(exe).parent_path();
+
+		namespace win = skyshim::plugins::win;
+		std::vector<std::wstring> dlls = win::ListPreloadDlls((gameDir / L"Data" / L"SKSE" / L"Plugins").wstring());
+		wchar_t extra[MAX_PATH]{};
+		if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) {
+			const auto more = win::ListPreloadDlls(extra);
+			dlls.insert(dlls.end(), more.begin(), more.end());
+		}
+		if (dlls.empty()) return;
+		if (win::HasPreloaderDll()) {
+			Log("PLUGIN_PRELOAD=skipped (d3dx9_42.dll in the game folder preloads the plugins; %zu marked)", dlls.size());
 			return;
 		}
-		// プラグインは、ログを <Documents>\My Games\Skyrim Special Edition\SKSE に書く。SKSE が作るフォルダなので、代わりに作っておく。
-		if (!g_logDir.empty()) std::filesystem::create_directories(g_logDir.parent_path() / L"SKSE", ec);
+
+		EnsureSkseLogDir();
+		// プラグインは、Address Library や設定ファイルを、ゲームのフォルダからの相対パスで読む。
+		SetCurrentDirectoryW(gameDir.c_str());
+		for (const auto& dll : dlls) {
+			const std::string file = win::Utf8(dll.substr(dll.find_last_of(L'\\') + 1));
+			unsigned long     error = 0;
+			void* const       module = win::Load(dll, error);
+			if (!module) {
+				Log("PLUGIN_PRELOAD file=%s status=FAILED (LoadLibrary error %lu)", file.c_str(), error);
+				continue;
+			}
+			void* const init = win::Export(module, "Initialize");
+			if (!init) {
+				Log("PLUGIN_PRELOAD file=%s status=loaded (no Initialize export)", file.c_str());
+				continue;
+			}
+			const int r = win::CallVoid(init);
+			Log("PLUGIN_PRELOAD file=%s status=%s", file.c_str(), r > 0 ? "Initialize called" : "exception in Initialize");
+		}
+	}
+
+	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
+	{
+		if (PluginsDisabled()) return;
+		EnsureSkseLogDir();
 
 		wchar_t extra[MAX_PATH]{};
 		const bool hasExtra = GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH) != 0;
@@ -182,6 +241,18 @@ namespace
 		return g_orig();
 	}
 
+	// C ランタイムの初期化(_initterm_e)。実行ファイルの起動処理が、静的な初期化(_initterm)の直前に 1 回だけ呼ぶ。
+	// ここで、プラグインのプリロードを行う(実行ファイルの展開は済んでいて、ゲームのコードはまだ動いていない)。
+	using InitTermE_t = int(__cdecl*)(void*, void*);
+	InitTermE_t g_origInitTermE = nullptr;
+
+	int __cdecl Hook_initterm_e(void* a_first, void* a_last)
+	{
+		static bool once = false;
+		if (!once) { once = true; PreloadPlugins(); }
+		return g_origInitTermE(a_first, a_last);
+	}
+
 	// リモートデスクトップの中では、ゲームは「リモートセッション」と判定して、すぐ終了する(終了コード 0)。
 	// ゲームが GetSystemMetrics(SM_REMOTESESSION) で調べているため、その問い合わせにだけ 0(ローカル)を返す。
 	using GetSystemMetrics_t = int(WINAPI*)(int);
@@ -224,6 +295,8 @@ namespace
 	{
 		g_origGetSystemMetrics = static_cast<GetSystemMetrics_t>(PatchIAT("USER32.dll", "GetSystemMetrics", reinterpret_cast<void*>(&Hook_GetSystemMetrics)));
 		Log("REMOTE_SESSION_HIDE=%s", g_origGetSystemMetrics ? "PASS (GetSystemMetrics hooked)" : "SKIPPED (not imported)");
+		g_origInitTermE = static_cast<InitTermE_t>(PatchIAT("api-ms-win-crt-runtime-l1-1-0.dll", "_initterm_e", reinterpret_cast<void*>(&Hook_initterm_e)));
+		Log("PLUGIN_PRELOAD_HOOK=%s", g_origInitTermE ? "PASS (_initterm_e hooked)" : "SKIPPED (not imported)");
 		auto base = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
 		auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
 		auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
