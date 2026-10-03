@@ -3,6 +3,7 @@
 #include "events/events.h"
 #include "mainthread.h"
 #include "papyrus/register.h"
+#include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
 #include "translation.h"
 
@@ -65,6 +66,8 @@ namespace skyshim::le::engine
 		mainthread::Install(a_log);
 		events::Install(a_log);
 		translation::Install(a_log);
+		// 段階 L5: 一覧の項目への拡張データの付与、コンテナの分類、マップのホイール。
+		scaleform::InstallExtendData(a_log);
 		return true;
 	}
 }

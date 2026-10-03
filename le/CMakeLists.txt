@@ -13,11 +13,11 @@ add_executable(skyshim_loader_le loader_main.cpp)
 
 # 実行環境の DLL。
 add_library(skyshim_le SHARED
-	runtime.cpp engine.cpp hook.cpp mainthread.cpp translation.cpp
+	runtime.cpp engine.cpp hook.cpp mainthread.cpp translation.cpp item_id.cpp
 	game/vm.cpp
-	papyrus/register.cpp papyrus/ui_api.cpp
+	papyrus/register.cpp papyrus/ui_api.cpp papyrus/equip_api.cpp
 	events/events.cpp
-	scaleform/inject.cpp)
+	scaleform/inject.cpp scaleform/extend_data.cpp)
 target_include_directories(skyshim_le PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(skyshim_le PRIVATE SKYSHIM_LE=1 _CRT_SECURE_NO_WARNINGS)
 # 成果物は build-le 直下に置く(SE 版の build-se / build-ae と同じ。ローダーは同じフォルダの skyshim_le.dll を読む)。

@@ -30,6 +30,15 @@ namespace skyshim::le::game
 	// 型の分からないオブジェクトの __thiscall の関数を呼ぶための、中身のないクラス(this を ecx で渡す)。
 	class Dummy {};
 
+	// ---- 配列(ゲームの tArray: 要素の並び、容量、個数)----
+	template <class T>
+	struct tArray
+	{
+		T*     entries;   // 00
+		UInt32 capacity;  // 04
+		UInt32 count;     // 08
+	};
+
 	// ---- フォームヒープ(ゲーム本体のメモリ割り当て)----
 	// ゲームに渡して、ゲームが解放するオブジェクト(ネイティブ関数の登録など)は、ここから取る。
 	class Heap

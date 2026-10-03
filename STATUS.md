@@ -341,3 +341,21 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - skse.*: AllowTextInput, GetMappedKey, StartRemapMode, GetLastControl/Keycode, Log, Set/GetINISetting, Open/CloseMenu, ExtendData flags, SendModEvent, Store/LoadIndices.
   Still stubs: RequestActivePlayerEffects, ExtendForm, RequestActorValues, clipboard, GetPlayerSex, EnableMapMenuMouseWheel, ShowOnMap, GetModList.
 - Result: all hooks PASS, EVENT_SINKS_INSTALLED=PASS, TRANSLATIONS_IMPORTED=PASS (0 files: vanilla plugins only), main menu reached. Natives not yet exercised (no SkyUI LE).
+
+## Skyrim LE - stage L5: ExtendData hooks, equip natives, effects/map/mod list (2026-10-03)
+- le/game/forms.h: fixed-offset readers for WEAP/ARMO/BOOK/SoulGem/Ammo/MagicItem/Spell/Potion/Enchantment/EffectSetting/Shout, extra data
+  (BaseExtraList presence bits + GetType vtable walk, GetDisplayName via ExtraTextDisplayData::GenerateName 0x00428CA0), InventoryEntryData
+  (GenerateName 0x00475AA0, GetValue 0x00475450, IsOwnedBy 0x00477010), ExtraContainerChanges, Actor (processManager +0x88 -> equippedObject +0x68,
+  MagicTarget +0x54 slot 7), player 0x01B2E8E4 (GetDamage 0x00730810, GetArmorValue 0x007307E0), GetFormWeight 0x00457EC0, EquipManager 0x012E5FAC
+  (EquipItem 0x006EF3E0, UnequipItem 0x006EE560), hand slots 0x0054C840/0x0054C810, MagicFavorites 0x01B2E39C, DataHandler mod list 0x012E2CB8+0x694.
+- le/item_id.cpp: same CRC32 itemId as SE.
+- le/scaleform/extend_data.cpp (all SKSE 1.7.3 sites, bytes verified against dumpbin before patching):
+  StandardItemData ctor call 0x008433B0+0x49, MagicItemData ctor call 0x008742E0+0x49, favorites jmp 0x0085C580+0x96 / 0x0085C030+0x41 / 0x0085C2E0+0x64,
+  enchant jmp 0x0084E450+0x9D (extra EnchantConstructMenu* arg), smithing/crafting/alchemy calls 0x00856C40+0x9D / 0x0084E130+0x9D / 0x0084E540+0xA0,
+  alchemy category args jmp 0x0084F7A0+0x4F3, container categorization jmp 0x0084B4C0+0x45, map mouse wheel jmp 0x00899FD0+0x169.
+- le/papyrus/equip_api.cpp: Form.GetName, Weapon.GetWeaponType, Armor.GetSlotMask, Spell.GetEquipType (RegisterForm(0x78,"EquipSlot") first),
+  Actor.GetWornForm/GetEquippedObject/GetEquippedItemId/GetWornItemId/EquipItemEx/EquipItemById/UnequipItemEx, Game.IsObjectFavorited.
+- skse.*: RequestActivePlayerEffects, ShowOnMap, GetModList, ForceContainerCategorization, EnableMapMenuMouseWheel now real.
+- Result: EXTEND_DATA_HOOKS=PASS (all 12 sites), EQUIPSLOT_TYPE resolved=1, main menu reached. In-game behaviour untested (no SkyUI LE / save yet).
+- Pitfalls: a member-function pointer to an incomplete class is not 4 bytes on MSVC (use the empty `Dummy` class); when verifying a hook site,
+  compare only the known prefix, not the whole patched length.

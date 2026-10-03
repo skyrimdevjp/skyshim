@@ -3,7 +3,9 @@
 // 飛び込み(そのとき esi が GFxMovieView*)、同じタイミングで _global.skse を作る(Hooks_Scaleform.cpp の InstallHooks)。ここも同じにする。
 // SE 版と違い、メニューの作成関数を包む必要がなく、SWF の最初のフレームから skse が見える(SetPlatform や InitExtensions の中の skse.* も届く)。
 #include "inject.h"
+#include "extend_data.h"
 #include "../events/events.h"
+#include "../game/forms.h"
 #include "../game/scaleform.h"
 #include "../game/ui.h"
 
@@ -33,8 +35,8 @@ namespace skyshim::le::scaleform
 		// 置き換える元の命令: mov edx,[edx+6Ch] / push eax / mov ecx,esi
 		constexpr unsigned char kOriginalBytes[6] = { 0x8B, 0x52, 0x6C, 0x50, 0x8B, 0xCE };
 
-		// skse.ExtendData / ExtendAlchemyCategories / ForceContainerCategorization で SWF が求めた状態(段階 L5 の拡張データで使う)。
-		bool g_extendData = false, g_extendAlchemyCategories = false, g_forceContainerCategorization = false;
+		// skse.ExtendData / ExtendAlchemyCategories で SWF が求めた状態(extend_data.cpp の割り込みが見る)。
+		bool g_extendData = false, g_extendAlchemyCategories = false;
 
 		// skse.StoreIndices / LoadIndices の保存先(ゲームの起動中だけ)。
 		std::mutex g_indexMutex;
@@ -160,10 +162,9 @@ namespace skyshim::le::scaleform
 			AddFn(a_view, skse, "OpenMenu", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) AddMessage(Str(p.args[0]), kMessage_Open); });
 			AddFn(a_view, skse, "CloseMenu", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) AddMessage(Str(p.args[0]), kMessage_Close); });
 
-			// 拡張データなどの要求(段階 L5 で使う)。
+			// 拡張データの要求(extend_data.cpp の割り込みが、この状態を見る)。
 			AddFn(a_view, skse, "ExtendData", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_extendData = p.args[0].GetBool(); });
 			AddFn(a_view, skse, "ExtendAlchemyCategories", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_extendAlchemyCategories = p.args[0].GetBool(); });
-			AddFn(a_view, skse, "ForceContainerCategorization", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) g_forceContainerCategorization = p.args[0].GetBool(); });
 
 			// skse.SendModEvent(eventName, strArg, numArg, formId): Papyrus の登録先へ送る。4 つ目は送り手の formId(SKSE と同じ)。
 			AddFn(a_view, skse, "SendModEvent", [](GFxFunctionHandler::Args& p) {
@@ -196,9 +197,81 @@ namespace skyshim::le::scaleform
 				for (auto i : v) { GFxValue e(static_cast<double>(i)); p.args[1].PushBack(&e); }
 			});
 
-			// 残りは段階 L5 以降で実装する(有効化された効果、マップ、MOD の一覧など)。今は呼ばれたことを記録する。
-			for (const char* name : { "RequestActivePlayerEffects", "ExtendForm", "RequestActorValues", "GetClipboardData", "SetClipboardData", "GetPlayerSex",
-					 "EnableMapMenuMouseWheel", "ShowOnMap", "GetModList" })
+			// skse.ForceContainerCategorization(enable) / EnableMapMenuMouseWheel(enable): ゲームの処理への割り込み(extend_data.cpp)の状態を変える。
+			AddFn(a_view, skse, "ForceContainerCategorization", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) SetForceContainerCategorization(p.args[0].GetBool()); });
+			AddFn(a_view, skse, "EnableMapMenuMouseWheel", [](GFxFunctionHandler::Args& p) { if (p.numArgs >= 1) SetMapMenuMouseWheel(p.args[0].GetBool()); });
+
+			// skse.RequestActivePlayerEffects(array): プレイヤーに掛かっている効果を配列に足す(SkyUI の効果のウィジェット用)。
+			AddFn(a_view, skse, "RequestActivePlayerEffects", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 1 || !p.args[0].IsArray() || !p.movie) return;
+				auto* player = ThePlayer();
+				auto* effects = player ? player->ActiveEffects() : nullptr;
+				if (!effects) return;
+				effects->ForEach([&](void* e) {
+					if (ActiveEffect::Duration(e) <= 0) return true;
+					auto* item = ActiveEffect::Effect(e);
+					if (!item || !item->mgef) return true;
+					if ((ActiveEffect::Flags(e) & ActiveEffect::kFlag_Inactive) || (Effect::Flags(item->mgef) & Effect::kFlag_HideInUI)) return true;
+					GFxValue obj;
+					p.movie->CreateObject(&obj);
+					SetNumber(obj, "duration", ActiveEffect::Duration(e));
+					SetNumber(obj, "elapsed", ActiveEffect::Elapsed(e));
+					SetNumber(obj, "magnitude", ActiveEffect::Magnitude(e));
+					SetNumber(obj, "effectFlags", Effect::Flags(item->mgef));
+					SetNumber(obj, "subType", Effect::School(item->mgef));
+					SetNumber(obj, "archetype", Effect::Archetype(item->mgef));
+					SetNumber(obj, "actorValue", Effect::PrimaryValue(item->mgef));
+					SetNumber(obj, "magicType", Effect::Resistance(item->mgef));
+					SetNumber(obj, "id", static_cast<double>(reinterpret_cast<std::uintptr_t>(e)));  // ポインタの値で区別する(SKSE と同じ)
+					p.args[0].PushBack(&obj);
+					return true;
+				});
+			});
+
+			// skse.ShowOnMap(index): 場所検索で選んだマーカーへ地図を動かす(SKSE と同じ: マーカーの参照で更新メッセージを送る)。
+			AddFn(a_view, skse, "ShowOnMap", [](GFxFunctionHandler::Args& p) {
+				if (p.numArgs < 1 || !p.args[0].IsNumber()) return;
+				auto* mm = MenuManager::GetSingleton();
+				auto* ui = UIManager::GetSingleton();
+				auto* strings = *reinterpret_cast<UInt8**>(0x012E35E0);  // UIStringHolder: mapMenu +88、refHandleUIData +30
+				if (!mm || !ui || !strings) return;
+				auto* mapMenuName = reinterpret_cast<BSFixedString*>(strings + 0x88);
+				auto* refHandleName = reinterpret_cast<BSFixedString*>(strings + 0x30);
+				const double index = p.args[0].GetNumber();
+				if (index < 0 || !mm->IsMenuOpen(mapMenuName)) return;
+				auto* menu = reinterpret_cast<UInt8*>(mm->GetMenu(mapMenuName));
+				if (!menu) return;
+				const auto& markers = *reinterpret_cast<tArray<UInt8[0x20]>*>(menu + 0x2F0);  // MapMenu::markers(MarkerData 0x20: refHandle +04)
+				if (index >= markers.count) return;
+				const UInt32 refHandle = *reinterpret_cast<const UInt32*>(markers.entries[static_cast<UInt32>(index)] + 4);
+				if (!refHandle) return;
+				auto* msg = FuncAt<UInt8*(__cdecl*)(BSFixedString*)>(0x00547A00)(refHandleName);  // CreateUIMessageData("RefHandleUIData")
+				if (!msg) return;
+				*reinterpret_cast<UInt32*>(msg + 0x08) = refHandle;
+				ui->AddMessage(mapMenuName, kMessage_Refresh, msg);
+			});
+
+			// skse.GetModList(): 読み込まれているプラグインの一覧(index、name、author、description)。
+			AddFn(a_view, skse, "GetModList", [](GFxFunctionHandler::Args& p) {
+				if (!p.result || !p.movie) return;
+				p.movie->CreateArray(p.result);
+				auto* mods = ModList();
+				if (!mods) return;
+				UInt32 i = 0;
+				mods->ForEach([&](void* m) {
+					GFxValue info;
+					p.movie->CreateObject(&info);
+					SetNumber(info, "index", i++);
+					SetString(info, p.movie, "name", ModInfo::Name(m));
+					SetString(info, p.movie, "author", ModInfo::Author(m));
+					SetString(info, p.movie, "description", ModInfo::Description(m));
+					p.result->PushBack(&info);
+					return true;
+				});
+			});
+
+			// 残り(ExtendForm、RequestActorValues、クリップボード、GetPlayerSex)は、現行の SkyUI が使わない。呼ばれたことだけ記録する。
+			for (const char* name : { "ExtendForm", "RequestActorValues", "GetClipboardData", "SetClipboardData", "GetPlayerSex" })
 				AddStub(a_view, skse, name);
 
 			globals.SetMember("skse", &skse);

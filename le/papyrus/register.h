@@ -6,6 +6,7 @@ namespace skyshim::le::papyrus
 {
 	bool Install(void (*a_log)(const char*, ...));
 
-	// UI.*(ui_api.cpp)。RegisterAll から呼ぶ。
+	// UI.*(ui_api.cpp)と、装備まわり(equip_api.cpp)。RegisterAll から呼ぶ。
 	void RegisterUI(game::VMClassRegistry* a_registry);
+	void RegisterEquip(game::VMClassRegistry* a_registry);
 }

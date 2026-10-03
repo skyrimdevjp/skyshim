@@ -115,6 +115,7 @@ namespace skyshim::le::papyrus
 			Register(a_registry, "Input", "GetMappedKey", InputGetMappedKey);
 			Register(a_registry, "Input", "GetMappedControl", InputGetMappedControl);
 			RegisterUI(a_registry);
+			RegisterEquip(a_registry);
 		}
 
 		void __cdecl Hook(VMClassRegistry** a_registryPtr)

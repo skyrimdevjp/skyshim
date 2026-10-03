@@ -8,15 +8,6 @@
 
 namespace skyshim::le::game
 {
-	// ---- 配列(ゲームの tArray: 要素の並び、容量、個数)----
-	template <class T>
-	struct tArray
-	{
-		T*     entries;   // 00
-		UInt32 capacity;  // 04
-		UInt32 count;     // 08
-	};
-
 	// ---- イベントの配信(ゲームの EventDispatcher)と受け口(BSTEventSink)----
 	enum EventResult : UInt32 { kEvent_Continue = 0, kEvent_Abort };
 
