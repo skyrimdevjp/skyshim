@@ -251,6 +251,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 **これらでの確認は、まだしていない**(2026-10-03 の時点で、この PC に DLL が無い。LE は、ゲームのフォルダにプリローダーの `d3dx9_42.dll` があるだけ)。確認したのは、次のことだけ。
 
 - SE(1.5.97): 手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、メインメニューまで読み込めた。
+- SE(1.5.97): 目標のうち powerofthree's Tweaks 1.15.1 を、ソースからビルドして読み込めた(10.5)。プラグインのログに、修正の設置、Papyrus の関数の登録、データの読み込み後の処理が出て、メインメニューまで起動し、正常に終了した。ゲームの中での動作は未確認。
 - LE(1.9.32): 確認用に作ったプラグイン(`tests\le_plugin`)で、読み込み、メッセージ、Papyrus、Scaleform、タスクが動いた(10.4)。
 
 ### 10.1 使い方
@@ -275,6 +276,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 | `PLUGIN file=<DLL> name=<名前> version=... handle=<番号> status=loaded` | 読み込みに成功 |
 | `PLUGIN file=<DLL> ... status=<理由>` | 読み込まなかった。`not an SKSE plugin`(公開関数が無い)、`reported as incompatible during query/load`(プラグインが偽を返した)、`disabled: exception in ...`(例外)、`FAILED (LoadLibrary error <番号>)`(126 は、依存する DLL が無い) |
 | `PLUGINS_LOADED=<成功> of <全体>` | 読み込みの合計。プラグインに知らせた SKSE とゲームの版も出る |
+| `PLUGIN_INPUT_LOADED_HOOK=PASS site=... (function +0x...)` など | メッセージを送るための割り込みを設置した(10.6)。`FAIL` は、呼び出し元の関数の中に、目当ての呼び出しが見つからなかった |
 | `PLUGIN_MESSAGE <種類> listeners=<数>` | SKSE のメッセージを送った |
 | `PLUGIN_TRAMPOLINE branch pool=<アドレス> size=...` | プラグイン用の中継メモリを確保した(アドレスが 0 なら失敗。問題 39) |
 | `PLUGIN_PAPYRUS callbacks=<数>` | プラグインの Papyrus 関数を登録させた |
@@ -285,7 +287,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 | 機能 | 状態 |
 |---|---|
 | `SKSEInterface`(版、`QueryInterface`、`GetPluginHandle`、`GetReleaseIndex`、`GetPluginInfo`) | 実装。SKSE の版は、1.5.97 で 2.0.20、1.7.104 で 2.2.6 と知らせる |
-| メッセージ(`RegisterListener`、`Dispatch`) | 実装。SKSE から送るのは `PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded`、`PostLoadGame`。`PreLoadGame`、`SaveGame`、`DeleteGame`、`NewGame` は送らない |
+| メッセージ(`RegisterListener`、`Dispatch`) | 実装。SKSE から送るメッセージの種類と場所は 10.6 |
 | タスク(`AddTask`、`AddUITask`) | 実装(メインスレッドの毎フレームの処理で実行する) |
 | トランポリン(`AllocateFromBranchPool`、`AllocateFromLocalPool`) | 実装(実行ファイルの手前に 256 KB、`skyshim.dll` の手前に 64 KB) |
 | Papyrus(`Register`) | 実装(Skyshim の関数の登録の直後に呼ぶ) |
@@ -297,9 +299,9 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 
 SKSE との違い:
 
-- `DataLoaded` は、SKSE ではデータの読み込みの直後(メインメニューの前、読み込み用のスレッド)に送る。Skyshim は、メインメニューが開いた時点で、メインスレッドから送る(SKSE と同じ場所への割り込みを、まだ持っていない)。
-- `InputLoaded` も、同じ頃(`DataLoaded` の直前)になる。メインスレッドの毎フレームの処理が動き始めてから送るため。
-- `PostLoadGame` は、ゲームのイベント(`TESLoadGameEvent`)で代用している。
+- 1.5.97 では、`SaveGame`、`PreLoadGame`、`DeleteGame` を送らない(割り込み先を、まだ特定していない)。`PostLoadGame` は、ゲームのイベント(`TESLoadGameEvent`)で代用している。
+- 1.7.104 では、`SaveGame` と `PreLoadGame` のデータ(セーブの名前)が空になる(名前の位置を、1.7.104 で確かめていない)。
+- それ以外のメッセージは、SKSE64 と同じ場所で送る(10.6)。割り込みの設置に失敗したときだけ、`InputLoaded` と `DataLoaded` を、メインメニューが開いた時点でメインスレッドから送る。
 
 ### 10.4 LE 版(1.9.32)
 
@@ -342,3 +344,55 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 | `TASK Run thread=...`、`TASK Dispose` | `AddTask` で頼んだ処理が、メインスレッドで実行された |
 
 セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、割り込みの設置(`PASS`)までを確認した。ゲームの中での確認は、まだしていない。
+
+### 10.5 目標のプラグインが SKSE に求めるもの(SE/AE。ソースで確認、2026-10-03)
+
+ソースは `E:\work\work_skyrim\src`(ユーザーが置いたもの。Skyshim のリポジトリには含めない)。
+
+| プラグイン | ソース | 公開している関数 | 使う SKSE の機能 | Skyshim で足りないもの |
+|---|---|---|---|---|
+| SSE Engine Fixes 7.0.20 | `EngineFixesSkyrim64` | `Initialize`、`SKSEPlugin_Query`(1.5.97 用のビルド)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | メッセージ(`DataLoaded`、`PostLoadGame`)、タスク | プリローダー(Part 2 の `d3dx9_42.dll`)が、先に `Initialize` を呼んでいることが必須。呼ばれていないと、プラグイン自身がメッセージを出して、ゲームを終了する。Skyshim は `Initialize` を呼ばないので、Part 2(`d3dx9_42.dll`、`tbb.dll`、`tbbmalloc.dll`)をゲームのフォルダに置く |
+| powerofthree's Tweaks 1.15.1 | `skse\po3-Tweaks` | `SKSEPlugin_Query`(1.5.97 用)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | トランポリン(450 バイト)、Papyrus、メッセージ(`PostLoad`、`PostPostLoad`、`DataLoaded`) | なし(1.5.97 で読み込みを確認) |
+| Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs | `SKSE64Plugins` | `SKSEPlugin_Load` と、AE 用の構成だけ `SKSEPlugin_Version`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | このソースは AE 用(1.5.97 用の構成には `SKSEPlugin_Query` が無く、SKSE の読み込みの手順に合わない)。セーブへの保存は未実装 |
+| SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 1.5.97 では `PreLoadGame` を送らない(ロード中かどうかの切り替えに使っている) |
+| Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし(未確認) |
+| Animation Queue Fix | (ソースなし) | 未確認 | 未確認 | 未確認 |
+| Address Library | (データだけ) | — | — | `mod_se\mods\0000(system)Address Library All in One` に、1.5.x、1.6.x、1.7.104 用がある |
+
+確認用にソースからビルドした手順(powerofthree's Tweaks。作業用のフォルダに出力し、ソースのフォルダは変えない):
+
+```
+call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
+set VCPKG_ROOT=E:\work\work_skyrim\src\skse\vcpkg
+cmake -S E:/work/work_skyrim/src/skse/po3-Tweaks -B <作業用のフォルダ> -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+  -DCMAKE_TOOLCHAIN_FILE=E:/work/work_skyrim/src/skse/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
+  -DVCPKG_OVERLAY_PORTS=E:/work/work_skyrim/src/skse/po3-Tweaks/cmake/ports/ -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+  "-DCMAKE_CXX_FLAGS=/EHsc /MP /W4 /external:W0 /DUNICODE /D_UNICODE" "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /DNDEBUG" -DCOPY_BUILD=OFF -DBUILD_SKYRIMAE=OFF
+cmake --build <作業用のフォルダ>
+```
+
+- `/DUNICODE /D_UNICODE` が無いと、`GetModuleHandle(L"...")` がコンパイルできない(Visual Studio のプロジェクトでは既定で付くが、Ninja では付かない)。
+- `-vcvars_ver=14.44` が無いと、リンクで `__std_find_first_of_trivial_pos_1` が未解決になる(vcpkg が作る `spdlog.lib` が 14.44 の標準ライブラリを使うため。問題 16 と同じ)。
+- できた `po3_Tweaks.dll` を別のフォルダに置き、`SKYSHIM_PLUGIN_DIR` で指定して起動する。プラグインは、初回に `Data\SKSE\Plugins\po3_Tweaks.ini` を作る。
+
+### 10.6 メッセージを送る場所(SE/AE)
+
+SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その前後でメッセージを送る。Skyshim も同じ場所に割り込む(`src\plugins\plugin_host.cpp` の `InstallMessageHooks`)。
+場所は「呼び出し元の関数の ID」と「呼び出し先の関数の ID」の組で持ち、起動時に、呼び出し元の先頭から 0x1000 バイトの中で、呼び出し先への最初の call を探す(関数の中の位置を、版ごとに書かなくて済む)。
+`Data\SKSE\Plugins` に DLL が 1 つでもあると、プラグインを読み込む前に設置する。
+
+| メッセージ | 呼び出し元(SE の ID / AE の ID) | 呼び出し先(SE / AE) | 関数の中の位置(1.5.97 / 1.6.1170 と 1.7.104) | 対応 |
+|---|---|---|---|---|
+| `InputLoaded`(後) | 35546 / 36545 | `PlayerControls` の構築 41257 / 42336 | +0xD4B / +0xD7A | SE、AE |
+| `DataLoaded`(後) | 35554 / 36553 | `TESDataHandler` のスクリプトの読み込み 13657 / 13766 | +0x3E8 / +0x3F7 | SE、AE |
+| `NewGame`(後) | 51246 / 52118 | `TESQuest` のニューゲームの処理 24481 / 25003 | +0x59 / +0x59 | SE、AE |
+| `SaveGame`(前) | 34818 / 35727 | 未特定 / 35599 | 未特定 / +0x2B3 | AE だけ |
+| `PreLoadGame`(前)、`PostLoadGame`(後) | 未特定 / 442580 | 未特定 / 35600 | 未特定 / +0x34F | AE だけ |
+| `DeleteGame`(前) | 未特定 / 35533 と 35535 | 未特定 / 35726 | 未特定 / +0x77 と +0x17 | AE だけ |
+
+調べ方:
+
+- AE の ID: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。1.6.1170 用)の `Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h` にあるアドレスを、`versionlib-1-6-1170-0.bin` で ID に直した(`tools\addrlib_lookup.ps1` は、形式 2 もそのまま読める)。
+- 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しての確認は、まだしていない。
+- SE の ID: CommonLib で SE と AE の ID が対になっている関数(`PlayerControls` の構築、スクリプトの読み込み、ニューゲームの処理、セーブ)を手がかりに、1.5.97 の逆アセンブルから、その関数を呼ぶ call を探して、呼び出し元の ID を求めた。1.5.97 では、`PLUGIN_INPUT_LOADED_HOOK`、`PLUGIN_DATA_LOADED_HOOK`、`PLUGIN_NEW_GAME_HOOK` が `PASS` になり、`InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した。
+- 1.5.97 の「未特定」は、同じ方法(1.7.104 の呼び出し元の関数と、命令の並びを比べる)で求める。

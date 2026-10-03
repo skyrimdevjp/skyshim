@@ -13,6 +13,7 @@
 #include "RE/Skyrim.h"
 #include "SKSE/Events.h"
 #include "SKSE/Impl/Stubs.h"
+#include "SKSE/Trampoline.h"
 
 #include <atomic>
 #include <cstring>
@@ -417,6 +418,109 @@ namespace skyshim::plugins
 			static const char* const names[] = { "PostLoad", "PostPostLoad", "PreLoadGame", "PostLoadGame", "SaveGame", "DeleteGame", "InputLoaded", "NewGame", "DataLoaded" };
 			return a_type < std::size(names) ? names[a_type] : "?";
 		}
+
+		// ---- メッセージ用の割り込み(SKSE64 と同じ場所)----
+		// SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その前後でメッセージを送る(Hooks_Event.cpp、Hooks_Data.cpp、Hooks_SaveLoad.cpp)。
+		// 場所は、「呼び出し元の関数の ID」と「呼び出し先の関数の ID」の組で持ち、呼び出し元の中から、呼び出し先への call を探す。
+		// 関数の中の位置は版ごとに違うが、この探し方なら位置を版ごとに書かなくてよい(docs\BUILD.md の 10.6 に、確かめた位置の一覧がある)。
+		std::atomic_bool g_inputHooked{ false }, g_dataHooked{ false }, g_loadHooked{ false };
+		std::uintptr_t   g_origCtor = 0, g_origLoadScripts = 0, g_origNewGame = 0;
+
+		// PlayerControls の構築の直後に kInputLoaded。
+		void* PlayerControlsCtor_Hook(void* a_this)
+		{
+			void* const result = reinterpret_cast<void* (*)(void*)>(g_origCtor)(a_this);
+			Dispatch(kInputLoaded, nullptr, 0);
+			return result;
+		}
+
+		// TESDataHandler のスクリプトの読み込み(データの読み込みの最後)の直後に kDataLoaded。データの読み込み用のスレッドで呼ばれる。
+		std::uint32_t LoadScripts_Hook(void* a_this)
+		{
+			const std::uint32_t result = reinterpret_cast<std::uint32_t (*)(void*)>(g_origLoadScripts)(a_this);
+			Dispatch(kDataLoaded, nullptr, 0);
+			return result;
+		}
+
+		// ニューゲームの処理(TESQuest)の直後に kNewGame(データはそのクエスト)。
+		std::uint8_t NewGame_Hook(void* a_this, std::uint8_t* a_unk1, std::uint8_t a_unk2)
+		{
+			const std::uint8_t result = reinterpret_cast<std::uint8_t (*)(void*, std::uint8_t*, std::uint8_t)>(g_origNewGame)(a_this, a_unk1, a_unk2);
+			Dispatch(kNewGame, a_this, sizeof(void*));
+			return result;
+		}
+
+#if defined(SKYRIM_SUPPORT_AE)
+		std::uintptr_t g_origSave = 0, g_origLoad = 0, g_origDelete = 0;
+
+		// セーブの直前に kSaveGame。SKSE はセーブの名前をデータに入れるが、名前の位置(1.6.1170 では引数の +0xBB0)を 1.7.104 で
+		// 確かめていないので、空の文字列を渡す。
+		void SaveGame_Hook(void* a_this, std::uint64_t* a_unk0)
+		{
+			static char empty[1]{};
+			Dispatch(kSaveGame, empty, 0);
+			reinterpret_cast<void (*)(void*, std::uint64_t*)>(g_origSave)(a_this, a_unk0);
+		}
+
+		// ロードの直前に kPreLoadGame(名前は kSaveGame と同じ理由で空)、直後に kPostLoadGame(データは成否)。
+		bool LoadGame_Hook(void* a_this, std::uint64_t* a_unk0, std::uint32_t a_unk1, std::uint32_t a_unk2, void* a_unk3)
+		{
+			static char empty[1]{};
+			Dispatch(kPreLoadGame, empty, 0);
+			const bool result = reinterpret_cast<bool (*)(void*, std::uint64_t*, std::uint32_t, std::uint32_t, void*)>(g_origLoad)(a_this, a_unk0, a_unk1, a_unk2, a_unk3);
+			Dispatch(kPostLoadGame, reinterpret_cast<void*>(static_cast<std::uintptr_t>(result ? 1 : 0)), 1);
+			return result;
+		}
+
+		// セーブの削除の直前に kDeleteGame(データはセーブの名前)。
+		void DeleteSavegame_Hook(void* a_this, const char* a_name, std::uint32_t a_unk1)
+		{
+			std::string name = a_name ? a_name : "";
+			Dispatch(kDeleteGame, name.data(), static_cast<std::uint32_t>(name.size()));
+			reinterpret_cast<void (*)(void*, const char*, std::uint32_t)>(g_origDelete)(a_this, a_name, a_unk1);
+		}
+#endif
+
+		// a_func の関数の先頭から 0x1000 バイトの中で、a_target を呼ぶ最初の call(E8 rel32)の場所を返す(無ければ 0)。
+		std::uintptr_t FindCall(std::uintptr_t a_func, std::uintptr_t a_target)
+		{
+			const auto* p = reinterpret_cast<const std::uint8_t*>(a_func);
+			for (std::size_t i = 0; i < 0x1000; ++i) {
+				if (p[i] != 0xE8) continue;
+				std::int32_t rel = 0;
+				std::memcpy(&rel, p + i + 1, sizeof(rel));
+				if (a_func + i + 5 + rel == a_target) return a_func + i;
+			}
+			return 0;
+		}
+
+		bool HookCall(SKSE::Trampoline& a_trampoline, const char* a_name, REL::ID a_caller, REL::ID a_target, std::uintptr_t a_hook, std::uintptr_t& a_original)
+		{
+			const std::uintptr_t func = a_caller.address(), target = a_target.address();
+			const std::uintptr_t site = FindCall(func, target);
+			if (!site) {
+				Log("PLUGIN_%s_HOOK=FAIL (no call to %p in the function at %p)", a_name, reinterpret_cast<void*>(target), reinterpret_cast<void*>(func));
+				return false;
+			}
+			a_original = a_trampoline.write_call<5>(site, a_hook);
+			Log("PLUGIN_%s_HOOK=PASS site=%p (function +0x%llX)", a_name, reinterpret_cast<void*>(site), static_cast<unsigned long long>(site - func));
+			return true;
+		}
+
+		void InstallMessageHooks()
+		{
+			static SKSE::Trampoline trampoline;
+			trampoline.create(128);
+			g_inputHooked = HookCall(trampoline, "INPUT_LOADED", RELOCATION_ID(35546, 36545), RELOCATION_ID(41257, 42336), reinterpret_cast<std::uintptr_t>(&PlayerControlsCtor_Hook), g_origCtor);
+			g_dataHooked = HookCall(trampoline, "DATA_LOADED", RELOCATION_ID(35554, 36553), RELOCATION_ID(13657, 13766), reinterpret_cast<std::uintptr_t>(&LoadScripts_Hook), g_origLoadScripts);
+			HookCall(trampoline, "NEW_GAME", RELOCATION_ID(51246, 52118), RELOCATION_ID(24481, 25003), reinterpret_cast<std::uintptr_t>(&NewGame_Hook), g_origNewGame);
+#if defined(SKYRIM_SUPPORT_AE)
+			HookCall(trampoline, "SAVE_GAME", REL::ID(35727), REL::ID(35599), reinterpret_cast<std::uintptr_t>(&SaveGame_Hook), g_origSave);
+			g_loadHooked = HookCall(trampoline, "LOAD_GAME", REL::ID(442580), REL::ID(35600), reinterpret_cast<std::uintptr_t>(&LoadGame_Hook), g_origLoad);
+			HookCall(trampoline, "DELETE_GAME", REL::ID(35533), REL::ID(35726), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
+			HookCall(trampoline, "DELETE_GAME2", REL::ID(35535), REL::ID(35726), reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), g_origDelete);
+#endif
+		}
 	}
 
 	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir)
@@ -433,6 +537,9 @@ namespace skyshim::plugins
 			Log("PLUGIN_DIR=%s dlls=%zu", win::Utf8(dir.wstring()).c_str(), found.size());
 			files.insert(files.end(), found.begin(), found.end());
 		}
+
+		// メッセージ用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
+		if (!files.empty()) InstallMessageHooks();
 
 		g_loading = true;
 		for (const auto& f : files) LoadOne(f, a_runtime);
@@ -464,8 +571,9 @@ namespace skyshim::plugins
 
 	void NotifyInputLoaded()
 	{
+		// 割り込み(PlayerControls の構築の直後)で送れているときは、何もしない。設置に失敗したときだけ、ここから送る。
 		static std::atomic_bool done{ false };
-		if (Count() == 0 || done.exchange(true)) return;
+		if (g_inputHooked || Count() == 0 || done.exchange(true)) return;
 		skyshim::mainthread::Post([] { Dispatch(kInputLoaded, nullptr, 0); });
 	}
 
@@ -474,8 +582,12 @@ namespace skyshim::plugins
 		static std::atomic_bool done{ false };
 		if (Count() == 0 || done.exchange(true)) return;
 		skyshim::mainthread::Post([] {
-			Dispatch(kDataLoaded, nullptr, 0);
-			if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) holder->AddEventSink<RE::TESLoadGameEvent>(&g_loadGameSink);
+			// kDataLoaded は、割り込み(データの読み込みの直後)で送れているときは送らない。
+			if (!g_dataHooked) Dispatch(kDataLoaded, nullptr, 0);
+			// kPostLoadGame は、ロードの割り込みが無い版(1.5.97)では、ゲームのイベントで代用する。
+			if (!g_loadHooked) {
+				if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) holder->AddEventSink<RE::TESLoadGameEvent>(&g_loadGameSink);
+			}
 		});
 	}
 

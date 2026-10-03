@@ -419,3 +419,21 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - The LE preloader in the game folder (d3dx9_42.dll, 240,128 bytes) looks for "<name>_preload" markers in Data\SKSE\Plugins and LoadLibrary's those DLLs early
   (strings in the DLL); it does not need SKSE. The six LE target plugins (Crash Fixes v12, Bug Fixes, Load Game CTD Fix, Animation Limit Crash Fix LE, Hyperion Suite V5)
   are not on this PC -> NOT verified. Exit-time exception (problem 38) is unchanged.
+
+## SE/AE - plugin sources, po3 Tweaks built and loaded, SKSE-timed messages (2026-10-03, late)
+- User: the sources of the SE target plugins are in E:\work\work_skyrim\src (EngineFixesSkyrim64 7.0.20, skse\po3-Tweaks 1.15.1, SKSE64Plugins = Bug Fixes SSE /
+  Actor Limit Fix / Scrambled Bugs, SSEDisplayTweaks, CrashLoggerSSE 1.25.0, and skse\skse64 = SKSE64 2.2.6 source for 1.6.1170). No Animation Queue Fix source.
+- What the sources need from SKSE (BUILD.md 10.5): Engine Fixes requires its `Initialize` export to be called by the Part 2 preloader (d3dx9_42.dll) before
+  Query/Load, otherwise it shows a message box and terminates the process; po3 Tweaks: trampoline 450 bytes, Papyrus, PostLoad/PostPostLoad/DataLoaded; KernalsEgg
+  plugins: SKSEPlugin_Load + (AE config only) SKSEPlugin_Version, no SKSEPlugin_Query -> this source is AE-only; Scrambled Bugs also uses Serialization;
+  Display Tweaks: InputLoaded, PostPostLoad, DataLoaded, NewGame, PreLoadGame, PostLoadGame; Crash Logger: Papyrus + messaging.
+- Built po3_Tweaks.dll (SE config) outside the repo with Ninja + the user's vcpkg (needed /DUNICODE /D_UNICODE and a 14.44 link environment, see BUILD.md 10.5).
+  Loaded by Skyshim on 1.5.97: status=loaded, branch pool used, plugin log shows POST LOAD PATCH (16 fixes installed), compatibility check, POST POST LOAD PATCH,
+  Papyrus function registered, DATA LOADED PATCH; main menu reached, exit code 0. In-game behaviour not checked.
+- Message hooks at SKSE64's own sites (BUILD.md 10.6): pairs of (caller function ID, callee function ID), the call is located at run time. SE + AE: InputLoaded
+  (35546/36545 -> PlayerControls ctor 41257/42336), DataLoaded (35554/36553 -> 13657/13766), NewGame (51246/52118 -> 24481/25003). AE only: SaveGame (35727 -> 35599),
+  PreLoadGame/PostLoadGame (442580 -> 35600), DeleteGame (35533, 35535 -> 35726); save names are passed as empty strings (offset 0xBB0 not verified on 1.7.104).
+  AE IDs come from SKSE64 2.2.6 addresses + versionlib-1-6-1170; all exist in versionlib-1-7-104 and the call offsets match (checked in the disassembly, not run).
+  1.5.97 run: PLUGIN_INPUT_LOADED_HOOK / DATA_LOADED_HOOK / NEW_GAME_HOOK = PASS (+0xD4B, +0x3E8, +0x59); order PostLoad, PostPostLoad, InputLoaded, DataLoaded,
+  all before the main menu. SE still lacks SaveGame / PreLoadGame / DeleteGame sites (PostLoadGame comes from TESLoadGameEvent).
+- Not done: co-save (Serialization), Engine Fixes / Crash Logger / KernalsEgg / Display Tweaks builds (submodules or helper repos are not checked out), AE run.

@@ -46,6 +46,10 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 ## 記録の注意
 
 - `SkyrimSE.exe`(1.5.97)の SHA256 は、途中までしか記録していない(`5666E1BD...5D12`)。完全な値を記録するのは、未実施。
+- SKSE プラグインの読み込み(`src\plugins\`、2026-10-03)の参照元。どれも、コードは写していない。
+  - 構造体の配置: `third_party\CommonLibSSE-NG-MIT\include\SKSE\Impl\Stubs.h`(MIT)。
+  - 手順と、メッセージを送る場所: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。ユーザーが置いたもの。1.6.1170 用)の `PluginManager.cpp`、`Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h`。アドレスは、Address Library で ID に直して使う(`docs\BUILD.md` の 10.6)。
+  - 目標のプラグインのソース(`E:\work\work_skyrim\src` の `EngineFixesSkyrim64`、`skse\po3-Tweaks`、`SKSE64Plugins`、`SSEDisplayTweaks`、`CrashLoggerSSE`。ユーザーが置いたもの): SKSE に何を求めるかの確認と、確認用のビルドだけに使う(`docs\BUILD.md` の 10.5)。
 
 ## Skyrim LE 用(2026-10-03 から)
 
