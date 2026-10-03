@@ -1,11 +1,14 @@
-# SkyUI を SKSE なしで動かす作業の問題と原因
+# SkyUI を SKSE なしで動かす作業(Skyshim)の問題と原因
 
-- 対象: `E:\work\work_skyrim\独自SKSE\skyshim`
-- 目的: SKSE64 を入れずに SkyUI を動かす。計画書は `独自SKSE\SkyUI_SKSE_compat_runtime_plan_rev4.md`
-- 検証環境: Skyrim Special Edition 1.5.97、Mod Organizer 2(以下 MO2)2.5.2、MO2 のプロファイル `Default` と `start`
-- 進捗の記録: `独自SKSE\skyshim\STATUS.md`
-- 記載日: 2026-09-30
-
+- 記載日: 2026-10-03(2026-09-30 からの作業の全記録。発見順)
+- 対象: `E:\work\work_skyrim\独自SKSE\skyshim`(Git。GitHub は `skyrimdevjp/skyshim`)
+- 目的: SKSE64 を入れずに SkyUI-Community を動かす、薄い実行環境(`skyshim.dll` と `skyshim_loader.exe`)。計画書は `独自SKSE\SkyUI_SKSE_compat_runtime_plan_rev4.md`
+- 対応する版: Skyrim Special Edition 1.5.97(ビルド `build-se`)と 1.7.104(ビルド `build-ae`)
+- 検証環境:
+  - この PC(リモートデスクトップ経由): 1.5.97 は `E:\work\work_skyrim\skyrimSECK`(MO2 `E:\work\work_skyrim\mod_se`)、1.7.104 は `H:\game\steam\steamapps\common\Skyrim Special Edition`(MO2 `E:\work\work_skyrim\mod_ae17`)
+  - 別 PC: 1.5.97 は `D:\work\skyrimSEFix`(MO2 `D:\work\mod_se`)、1.7.104 は `E:\steam\steamapps\common\Skyrim Special Edition`(MO2 `D:\work\mod_ae`)。リポジトリは `D:\work\skyshim`、vcpkg は `D:\work\vcpkg`
+- 関連文書(すべてリポジトリの中): `docs\PROBLEMS.md`(この文書の正本。問題の番号は同じ)、`docs\BUILD.md`(ビルド手順)、`docs\SKYUI_SKSE_SURFACE.md`(SkyUI が使う SKSE の関数と、その実装状況)、`docs\PROVENANCE.md`(使った版の出所)、`STATUS.md`(英語の作業記録)
+- この文書の読み方: 各問題は「症状 → 調べ方 → 原因 → 修正 → 確認」。同じ症状が出たら、まず「1. 確認の手順」の順に見てから、該当する問題を探す。
 ## 0. 用語
 
 | 用語 | 意味 |
@@ -18,61 +21,99 @@
 | ローダー | `skyshim_loader.exe`。Skyrim を一時停止した状態で起動し、Skyshim の DLL を読み込ませてから再開する |
 | CommonLib | Skyrim 本体の型や関数を C++ から使うためのライブラリ(`third_party\CommonLibSSE-NG-MIT`) |
 
+
 ## 1. 正しい起動と確認の手順(まずここを見る)
 
-### 1.1 ビルド
+### 1.1 ビルド(両方の版)
 
-Visual Studio の環境を読み込んでから `cmake --build` を実行する。読み込まないと `cl.exe` などが見つからない。PowerShell での例:
+Visual Studio の環境を読み込んでから `cmake --build` を実行する。読み込まないと `cl.exe` が見つからない。`build-se`(1.5.97)と `build-ae`(1.7.104)は別のフォルダで、中の `skyshim.dll` と `skyshim_loader.exe` は版ごとに違う。
 
 ```
-cd "E:\work\work_skyrim\独自SKSE\skyshim"
-cmd /c 'call "D:\vs2026\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 && cmake --build build-se 2>&1'
+rem この PC
+call "D:\vs2026\VC\Auxiliary\Build\vcvars64.bat"
+cd /d E:\work\work_skyrim\独自SKSE\skyshim
+cmake --build build-se
+cmake --build build-ae
+
+rem 別 PC(ツールセットを 14.44 に固定しないとリンクに失敗する。問題 16)
+call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
+cd /d D:\work\skyshim
+cmake --build build-ae
 ```
 
-- 成果物: `build-se\skyshim.dll` と `build-se\skyshim_loader.exe`
-- 出力に `vswhere.exe is not recognized` と出るが、ビルドには影響しない
-- エディタ(clang)が `RE/Skyrim.h file not found` などの赤い診断を出すが、インクルードパスが設定されていないだけで、ビルドの成否とは無関係
+- 初回の設定: `cmake -S . -B build-ae -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static-md -DSKYRIM_SUPPORT_AE=ON`(1.5.97 は `build-se` と `OFF`)
+- ゲームを起動したままビルドすると、`LNK1104`(`skyshim.dll` を開けない)で止まる。ゲームを終了してから。
+- エディタ(clang)の `RE/Skyrim.h file not found` などの赤い診断は、インクルードパスが無いだけで、ビルドの成否とは無関係。
 
-### 1.2 MO2 への登録
+### 1.2 スクリプト(.pex)の MOD
 
-「実行ファイルを編集」で次のように登録する。
+Skyshim が登録したネイティブ関数は、宣言のある `.pex` が無いと Papyrus に結び付かない(問題 24)。SKSE を入れていない環境では、次で作って MO2 の MOD として有効にする(PowerShell。パスは環境に合わせる)。
 
-| 項目 | 値 |
-|---|---|
-| Binary | `E:\work\work_skyrim\独自SKSE\skyshim\build-se\skyshim_loader.exe` |
-| Start in | `E:\work\work_skyrim\skyrimSECK`(MO2 が使うゲームフォルダ。`ModOrganizer.ini` の `gamePath` と同じ値) |
-| Arguments | 空欄 |
+```
+cd D:\work\skyshim\scripts
+.\build_pex.ps1 -Compiler "<Creation Kit>\Papyrus Compiler\PapyrusCompiler.exe" `
+  -VanillaSource "<ゲーム>\Data\Source\Scripts" `
+  -Out "<MO2 の mods>\Skyshim Scripts\Scripts" `
+  -SkyUISource "<SkyUI-Community>\source\scripts"
+```
 
-- 「Apply」を押してから「OK」で閉じる。Apply を押さないと保存されない
-- 使うプロファイルで、次の MOD を有効にする: `0000(system)Address Library All in One`、`0001(system)SkyUI 5 2 SE`
-- 実行先は「SKSE」ではなく、上の登録名で起動する
+- 成功すると `OK  SKSE.pex` など 13 行と「追加した宣言は、すべて .pex に入っています。」が出る。
+- MO2 で一覧を更新(F5)し、`Skyshim Scripts` に**チェックを入れる**。新しい MOD はチェックが外れた状態で末尾に出る。
 
-### 1.3 ログの場所と見方
+### 1.3 MO2 への登録(版ごと)
+
+| 版 | Binary | Start in |
+|---|---|---|
+| 1.5.97(この PC) | `E:\work\work_skyrim\独自SKSE\skyshim\build-se\skyshim_loader.exe` | `E:\work\work_skyrim\skyrimSECK` |
+| 1.7.104(この PC) | `E:\work\work_skyrim\独自SKSE\skyshim\build-ae\skyshim_loader.exe` | `H:\game\steam\steamapps\common\Skyrim Special Edition` |
+| 1.5.97(別 PC) | `D:\work\skyshim\build-se\skyshim_loader.exe` | `D:\work\skyrimSEFix` |
+| 1.7.104(別 PC) | `D:\work\skyshim\build-ae\skyshim_loader.exe` | `E:\steam\steamapps\common\Skyrim Special Edition` |
+
+- 引数は空欄でよい(ローダーは作業フォルダをゲームのフォルダとみなす)。「Apply」を押してから「OK」。
+- 使うプロファイルで有効にする MOD: Address Library(`version-1-5-97-0.bin` または `versionlib-1-7-104-0.bin` を含むもの)、SkyUI、`Skyshim Scripts`。
+- 版を取り違えると `STOP: build flavour SE(1.5.x) does not match runtime` で止まる(問題 32)。
+- 1.7.104 では `hide_remote_desktop.dll`(SKSE プラグイン)は不要。同じ役目を `skyshim.dll` が持つ(問題 30)。
+
+### 1.4 ログの場所と見方
 
 | ファイル | 内容 |
 |---|---|
-| `C:\Users\kaiser\Documents\My Games\Skyrim Special Edition\Skyshim\skyshim.log` | Skyshim のログ。起動のたびに上書きされる |
-| `独自SKSE\skyshim\build-se\loader.log` | ローダーが受け取った引数、作業フォルダ、起動する `SkyrimSE.exe` のパス |
-| `C:\Users\kaiser\Documents\My Games\Skyrim Special Edition\Logs\Script\Papyrus.0.log` | Papyrus のログ。`Unbound native function` や `error:` が出る。ログを有効にした直近の起動が `.0`、その前が `.1` |
+| `<Documents>\My Games\Skyrim Special Edition\Skyshim\skyshim.log` | Skyshim のログ。起動のたびに上書き。別 PC は `C:\Users\Akihiro.Suzuki\Documents\...` |
+| `<ビルドのフォルダ>\loader.log` | ローダーが受け取った引数、作業フォルダ、起動する `SkyrimSE.exe` |
+| `<Documents>\My Games\Skyrim Special Edition\Logs\Script\Papyrus.0.log` | Papyrus のログ。`Skyrim.ini` の `[Papyrus]` に `bEnableLogging=1`、`bEnableTrace=1`、`bLoadDebugInformation=1`(重複させない。問題 4)、`Logs\Script` フォルダが必要(問題 5)。MO2 の `LocalSettings` によって読む `Skyrim.ini` が変わる |
 
-`skyshim.log` の正常時の行:
+`skyshim.log` の正常時の行(1.7.104 の例。1.5.97 では `REMOTE_SESSION_HIDE` の行が無い):
 
 ```
-ADDRESS_DB_FILE=PASS ...\skyrimSECK\Data\SKSE\Plugins\version-1-5-97-0.bin
+REMOTE_SESSION_HIDE=PASS (GetSystemMetrics hooked)
+RUNTIME_VERSION=1.7.104.0
+ADDRESS_DB_FILE=PASS ...\Data\SKSE\Plugins\versionlib-1-7-104-0.bin
 REL_MODULE=PASS
 ADDRESS_LIBRARY=PASS
-KNOWN_ID_RESOLVE=PASS
+KNOWN_ID_RESOLVE=PASS id(UI singleton)=514178
+MAIN_THREAD_HOOK=PASS
 MENU_MANAGER=PASS (RE::UI)
 INPUT_MANAGER=PASS
 PAPYRUS_VM_POINTER=PASS
+PAPYRUS_CALL EQUIPSLOT_TYPE register=1 ... byID=1 byName=1
 PAPYRUS_NATIVES_REGISTERED=PASS
-TRANSLATIONS_IMPORTED=PASS files=N entries=M
-PAPYRUS_CALL SKSE.GetVersionRelease
-PAPYRUS_CALL Form.GetType
+TRANSLATIONS_IMPORTED=PASS files=1 entries=241
+SKSE_JS_INJECT=PASS wrapped 36 menu creators
+EXTEND_DATA_HOOK=PASS InventoryMenu ... (7 件)
+EVENT_SINKS_INSTALLED=PASS
 ```
 
-- `ADDRESS_DB_FILE` のパスが `skyrimSE` ではなく `skyrimSECK` になっていること
-- 致命的な例外(アクセス違反など)が起きると `EXCEPTION code=... module=... +0x...` の行が出る
+- 致命的な例外は `EXCEPTION code=... module=... +0x...` と、続く `STACK[n] SkyrimSE.exe+0x... / skyshim.dll+0x...`(スタックの中の戻り先)で分かる。
+- 診断行(`DIAG_*`、`UI_INVOKE`、`CM_DIAG` など)の意味は「5. 調査の道具と診断行」。
+
+### 1.5 同じ問題が起きたときの最短の確認順
+
+1. `loader.log` の `cwd` と `exe` が、使う版のゲームのフォルダか(問題 1、問題 32)
+2. `skyshim.log` が `STOP:` や `FAIL` で止まっていないか(`ADDRESS_DB_FILE`、`build flavour`)(問題 3、問題 32)
+3. `PAPYRUS_NATIVES_REGISTERED=PASS` があるか
+4. `Papyrus.0.log` の `Cannot open store for class "SKSE"` / `Unbound native function` / `could find no matching function`(`.pex` の MOD が無い、または宣言と型が合わない)(問題 24、問題 25)
+5. `Papyrus.0.log` の `error:` のうち `SKI_` を含むもの(SkyUI のスクリプトの失敗)
+6. `skyshim.log` の `EXCEPTION` と `STACK[...]`(クラッシュの位置と経路)(問題 21)
 
 ## 2. 問題一覧
 
@@ -338,29 +379,6 @@ const auto p = std::filesystem::path(L"Data") / L"Interface" / L"Translations" /
 - `cmake --build` だけを実行すると、コンパイラが見つからずに失敗する。必ず `vcvars64.bat` を先に呼ぶ(1.1 節)。
 - 環境に Python が入っていないため、Python での一括置換はできない。ファイルの編集は Edit ツールで行う。
 - ビルドの出力に、日本語で `メモ: インクルード ファイル:` の行が大量に出る場合がある。エラーではない。`error C` と `FAILED` を検索して確認する。
-
-## 3. 現在の状態と残っている問題
-
-**解決済み**
-- SKSE なしで、SkyUI のエラーポップアップが出なくなった(SKSE の存在確認とバージョン確認を通過)。
-- システムメニューに「MOD設定」が表示される。
-
-**未解決(次の作業)**
-- `Papyrus.0.log` に、次の未バインドのネイティブ関数が残っている。このため MCM(MOD 設定画面)を開いても中身が表示されない。
-  - `Form.RegisterForModEvent`、`Form.RegisterForMenu`、`Form.RegisterForKey`、`Form.SendModEvent`
-  - `UI.IsMenuOpen`、`UI.Invoke*` など `UI` 系の関数
-- Scaleform 側の `_global.skse` オブジェクトの提供(SWF から SKSE の関数を呼ぶための土台)が未着手。
-- 計画書の Phase 5〜12(UI の橋渡し、イベント、`_global.skse`、拡張データなど)が未着手。
-
-**同じ問題が起きたときの最短の確認順**
-1. `loader.log` の `cwd` と `exe` が `skyrimSECK` か(問題 1)
-2. 使うプロファイルで Address Library が有効か(問題 3)
-3. `skyshim.log` に `PAPYRUS_NATIVES_REGISTERED=PASS` があるか
-4. `Papyrus.0.log` の `Unbound native function` の一覧(未実装のネイティブ関数がここに出る)
-5. `skyshim.log` の `EXCEPTION` の行(クラッシュの位置)
-
-
----
 
 ### 問題 11. MCM(MOD 設定)を開いても、SkyUI の項目が何も出ない
 
@@ -862,3 +880,157 @@ stack:
 
 **教訓**
 - 「常に 0 でよい」とした実装は、SkyUI 側の条件(0 を空きとして扱う)を確かめないまま置いたもので、1.5.97 で「動いた」と見えたのは、登録の流れが最後まで走っただけだった。SKSE の実装を写すべき部分は、推測で代用せず、本家のソースを読んで同じ式にする。
+---
+
+### 問題 29. 1.7.104 で、MO2 から起動すると翻訳の取り込みで落ちる(`EXCEPTION ... SkyrimSE.exe +0x0`)
+
+**症状**
+- ゲームのフォルダから直接起動すると通る(有効なプラグインが 0 で、翻訳ファイルを読まない)。MO2 から起動(SkyUI が有効で翻訳ファイルがある)すると、`TRANSLATIONS plugins.txt=...` の直後に `EXCEPTION code=C0000005 addr=... module=SkyrimSE.exe +0x0`、`STACK[...]` に `skyshim.dll` が含まれる。
+
+**原因**
+- CommonLib の `BSScaleformTranslator::GetCachedString` は、AE 用の ID 69188 を使う。1.7.104 の Address Library ではこの ID が未登録(値 0)で、`REL::ID` はベースアドレス + 0、つまり実行ファイルの先頭を呼んだ。
+- 形式 5 の Address Library は「無い ID」を 0 として持ち、CommonLib は 0 でも報告しない(問題 31)。
+
+**調べ方**
+- `versionlib-1-7-104-0.bin` で ID 69186〜69189 の値が 0、69190 は非 0 と確認。
+- 1.5.97 の同じ関数(ID 67844、`+0xC29900`)の先頭の並び(`mov [rsp+8],rcx; push rbp; push rsi; push rdi; push r12; push r13; push r14; push r15; mov rbp,rsp; sub rsp,60h; mov qword ptr [rbp-10h],-2`)と同じものを、1.7.104 の逆アセンブル(`tools\disasm.bat`)から探す。2 件あり(`+0xEB1430` はバイト幅の文字列版、`+0xEB1D20` はワイド文字列版。`movzx eax, byte ptr [rdx]` と `word ptr [rdx]` の違い)、ワイド版が ID 443410。
+
+**修正**
+- `src\translation.cpp` の `GetCachedStringFor` で、版ごとに ID を切り替える(AE は `REL::ID(443410)`)。CommonLib 本体は変えていない。
+
+**教訓**
+- 直接起動と MO2 からの起動では、有効なプラグインが違い、通る経路が違う。1.7.104 の確認は、必ず MO2 から行う。
+
+---
+
+### 問題 30. リモートデスクトップの中では、1.7.104 が起動直後に終了する(終了コード 0)
+
+**症状**
+- ローダーで起動すると 2〜3 秒で終了する。`skyshim.dll` を入れない素の `SkyrimSE.exe` でも同じ。`skyshim.log` は `MENU_MANAGER=PASS` 付近で途切れる。クラッシュではない。
+
+**原因**
+- ゲームが `GetSystemMetrics(SM_REMOTESESSION)` でリモートセッションを判定し、終了する。これまで MO2 の SKSE プラグイン `hide_remote_desktop.dll` で回避していたが、Skyshim は SKSE プラグインを読まない。
+
+**修正**
+- `src\runtime.cpp`: 実行ファイルの取り込み表(IAT)で `USER32.dll` の `GetSystemMetrics` を差し替え、`SM_REMOTESESSION` の問い合わせにだけ 0 を返す(`REMOTE_SESSION_HIDE=PASS (GetSystemMetrics hooked)`)。1.5.97 のビルドにも入る。
+
+**確認**
+- `REMOTE_SESSION_HIDE=PASS` が出て、メインメニューまで進む。
+
+---
+
+### 問題 31. 1.7.104 の Address Library(形式 5)を、CommonLib が読めない
+
+**症状**
+- `ADDRESS_DB_FILE=PASS` のあと `REL_MODULE=PASS` まで出て、`ADDRESS_LIBRARY=PASS` が出ないまま終了する(問題 30 と重なって見つかった)。CommonLib の `REL\ID.h` は、形式 1(1.5 系)と 2(1.6 系)しか受け付けない。
+
+**調べ方**
+- `versionlib-1-7-104-0.bin` の先頭の int32 が 5。ヘッダは、形式(4 バイト)、版(16)、名前(固定 64)、ポインタ幅(4)、予約(4)、件数(8。= 最大の ID + 1)。そのあとに、ID 1 から順に 4 バイトのアドレスが並ぶ(0 は「無い」)。
+- 1.6.1170 の既知の値(ID 400327 = UI の単一体、400000 など)と 1.7.104 の値を並べて、添え字が「ID - 1」であることを確認した。実機の `KNOWN_ID_RESOLVE=PASS` でも裏付けた。
+
+**修正**
+- `third_party\CommonLibSSE-NG-MIT\include\REL\ID.h` に、形式 5 の読み込みを追加(ヘッダの読み方と、ID 1 からの連番の展開)。
+
+**注意**
+- 形式 5 では「無い ID」が 0 で入っている。CommonLib は 0 でも報告しないので、新しい ID を使うときは値を確認する(問題 29)。`tools\addrlib_lookup.ps1` は形式 1 用。形式 5 は `[BitConverter]::ToUInt32(bytes, 100 + 4 * (id - 1))` で読める。
+
+---
+
+### 問題 32. 版の違うローダーを使った、または Address Library が見えない(別 PC の 1.7.104)
+
+**症状 A**: `skyshim.log` が `STOP: build flavour SE(1.5.x) does not match runtime` で止まる。
+- 原因: MO2 に登録したローダーが `build-se`(1.5.97 用)。1.7.104 には `build-ae` のローダーを使う(1.3 の表)。
+
+**症状 B**: `ADDRESS_DB_FILE=FAIL ...\Data\SKSE\Plugins\versionlib-1-7-104-0.bin`。
+- 原因: Address Library(1.7.104 用)が MO2 に無い、または使うプロファイルで無効(問題 3 と同じ)。
+- 対処: MO2 で有効にするか、ゲームの `Data\SKSE\Plugins` に直接置く。
+
+**症状 C**: `Papyrus.0.log` が出ない。
+- 問題 4(`[Papyrus]` の重複、`LocalSettings` で読む INI が変わる)と問題 5(`Logs\Script` フォルダ)を順に確認する。
+
+---
+
+### 問題 33. 1.5.97 で、お気に入りの A/D とグループ追加が動かなかった(2026-10-01。入力の順序と拡張データ)
+
+**症状**
+- Q のお気に入りメニューで A/D が効かず、グループにも追加できない(1.5.97、MCM などは動いていた)。
+
+**原因 1(入力)**
+- SkyUI の `InputDelegate` は、メニューへのキー入力のたびに `skse.GetLastKeycode(true)` と `GetLastControl(true)` を読んで `details.skseKeycode` を作る。Skyshim の入力の受け取り(イベントシンク)が、メニューの入力処理より後に登録されていたため、読まれる時点で値が前のキーのままだった。
+- `GetLastKeycode` の引数を「読んだらリセットするか」と誤解していた。正しくは「押した(true)/離した(false)の、最後のキー」。`GetLastControl` も仮の実装だった。
+
+**修正 1**(`src\events\events.cpp`)
+- `BSInputDeviceManager` のイベント源の**先頭**にシンクを登録する(`PrependEventSink`)。`GetLastKeycode` / `GetLastControl` は、押下と解放を別々に記録して返す。
+
+**原因 2(拡張データ)**
+- グループへの登録は、項目の `formId` と `itemId`(SKSE の ExtendData が付ける)を使う。SkyUI の SWF はメニューの作成中(`InitExtensions`)に `skse.ExtendData(true)` を呼ぶが、Skyshim の `skse` の注入は作成後なので、この呼び出しは届かない(問題 27 と同じ根)。
+
+**修正 2**(`src\scaleform\extend_data.cpp`)
+- 各メニュー(インベントリ、コンテナ、売買、贈り物、お気に入り、魔法、クラフト)の `ProcessMessage`(仮想関数表の 4 番)に割り込み、元の処理のあとに、一覧の各項目へ `formType`、`formId`、`itemId`、`keywords`、防具・武器・矢弾・本・魔法の項目を足し、`skyui_itemDataProcessed` を戻して `InvalidateData` で再処理させる。クラフトは、サブメニューの一覧と AS の一覧の件数が一致するときだけ(`CRAFTING_COUNT_MISMATCH` が出たら足していない)。
+- `ExtendData` などの呼び出し自体は、何もしない実装にした(届かないため)。
+
+**補足**
+- このときの `itemId` は 0 のままで、問題 28 の原因が残った。A/D は 1.5.97 では矢印扱いで動いたため、問題 27 の原因も隠れていた。
+
+---
+
+## 3. 1.7.104 対応で見つかった、1.5.97 との差分一覧
+
+| 項目 | 1.5.97 | 1.7.104 | 対応した場所 | 問題 |
+|---|---|---|---|---|
+| Address Library の形式 | 形式 1(`version-1-5-97-0.bin`) | 形式 5(`versionlib-1-7-104-0.bin`。ID 1 からの 4 バイト配列、無い ID は 0) | CommonLib `REL\ID.h` | 31 |
+| リモートデスクトップ | 影響なし | `GetSystemMetrics(SM_REMOTESESSION)` で終了 | `src\runtime.cpp`(IAT 差し替え) | 30 |
+| `SkyrimVM::impl`(Papyrus の VM 本体)の位置 | +0x200 | +0x210 | CommonLib `SkyrimVM::GetImpl()`、`src\vm_layout.h` | 23 |
+| メインスレッドのフック位置(`Main::Update` の呼び出し) | ID 35565 + 0x748 | ID 36564 + 0xC3D(1.6 系の +0xC26 は引数つきの別の呼び出し) | `src\mainthread.cpp`(直後の命令 `48 8B 0D` も検査) | 22 |
+| `GetCachedString`(翻訳キー用の文字列登録) | ID 67844 | ID 443410(CommonLib の 69188 は未登録) | `src\translation.cpp` | 29 |
+| `EquipSlot` 型(`Spell.GetEquipType` の戻り値) | 未確認 | 型を登録したあと、ID と名前で解決しないと結び付かない | `src\papyrus\equip_api.cpp` | 25 |
+| お気に入りメニューの `kOnStack` の印 | (未確認) | 開いている間も付かない。`UI::IsMenuOpen` は常に偽 | `src\scaleform\extend_data.cpp`(`GetMenu` と `uiMovie` で判定) | 26 |
+| お気に入りメニューの中の A キーの操作名 | 「Left」(矢印扱いで動く) | 「Strafe Left」(矢印扱いにならず、`skseKeycode` だけが頼り) | `src\scaleform\inject.cpp`(注入後に `RefreshPlatform`) | 27 |
+| `ControlMap`、`ItemList`、`FavoritesMenu` の配置 | — | 1.5.97 と同じ(`CM_DIAG`、`DIAG_ITEMLIST`、`DIAG_FAVORITES` で確認) | 変更なし | — |
+
+## 4. 1.7.104 で動くことを確認した範囲(2026-10-03)
+
+- MCM(表示、翻訳)、インベントリ、お気に入り(表示、A/D、グループの行への移動)、魔法、クラフト(見た目)、マップ(ホイール、F で移動)、HUD のアクティブ効果ウィジェット、セーブ。
+- 未確認: お気に入りのグループへの登録と装備(問題 28 の修正後)、MCM のキー割り当て、売買・贈り物・コンテナの拡張データ、クラフトの拡張データ、問題 21 のクラッシュの再現有無。
+
+## 5. 調査の道具と診断行
+
+| 道具 | 使い方 |
+|---|---|
+| `tools\addrlib_lookup.ps1` | `-Bin <version-1-5-97-0.bin> -Rva 0x289D3C` → その位置を含む関数の ID と先頭。クラッシュの `+0x...` を関数に直す(形式 1 用) |
+| `tools\disasm.bat` | `SkyrimSE.exe` を `dumpbin` で逆アセンブル(300 MB ほど)。`0000000140289D30:` の行(0x140000000 + RVA)から読む |
+| `tools\vtable_lookup.ps1` | `-Exe <SkyrimSE.exe> -Bin <bin> -Rva 0x289D30` → その関数を載せている仮想関数表(クラス名)と、表の中の位置。直接呼ばれない関数(仮想関数)の持ち主を知る |
+| 1.7.104 の関数探し | 1.5.97 で分かっている関数の先頭の命令の並びを、1.7.104 の逆アセンブルから検索する(問題 22、29) |
+| `EXCEPTION` + `STACK[n]` | `src\runtime.cpp` の `CrashLogger`。スタックの中のゲーム本体と `skyshim.dll` を指す値を出す。`skyshim.dll+0x...` は `skyshim.pdb` で関数名が引ける |
+| `VM_DIAG` / `CM_DIAG` | オブジェクト(`SkyrimVM`、`ControlMap`)の先頭のポインタ値を一覧にして、CommonLib の配置と比べる(問題 23) |
+
+`skyshim.log` の診断行(最初の数回だけ出る。調査が終わったものは順次外す):
+
+| 行 | 意味 |
+|---|---|
+| `DIAG_INPUT_BUTTON device= idCode= key= control=` | ボタン入力が Skyshim に届いたか。`control` はそのときの操作名(どの入力の場面が有効かが分かる) |
+| `DIAG_GETLASTKEYCODE isDown= -> key` | SkyUI が読んだ最後のキー番号 |
+| `DIAG_MAPPEDKEY ...` | 操作名からキー番号を引く処理の結果(起動時) |
+| `DIAG_ITEMLIST` / `DIAG_FAVORITES` | 一覧の件数と最初の項目のフォーム(拡張データが届く前提の確認) |
+| `DIAG_FAV_MSG type= flags= registered=` | お気に入りメニューに届いたメッセージの種類(1 = 表示、0 = 更新、7 = 所持品の更新、6 = ユーザー)と印 |
+| `DIAG_FAV_AS _platform= _groupAddKey= ... _leftKeycode=` | SkyUI の SWF の内部変数(キー番号が届いているか) |
+| `DIAG_MENU_EVENT <menu> open/close targets=` | メニュー開閉の通知の送り先(Papyrus の登録先)の件数 |
+| `PAPYRUS_CALL UI_INVOKE values menu= target= argc= movie= result=` | Papyrus から画面への呼び出し(`UI.Invoke*`)の宛先と結果 |
+| `PAPYRUS_CALL EQUIPSLOT_TYPE ...` | `EquipSlot` 型の登録と解決の結果 |
+
+## 6. 現在の状態と残っている課題(2026-10-03)
+
+**解決ずみ(両方の版)**
+- MCM(表示、翻訳、キー割り当て(1.5.97 で確認))、インベントリ、お気に入りの表示と A/D、魔法、クラフト、マップ、ウィジェット、セーブとロード、SKSE のスクリプト無しの環境。
+
+**修正ずみで、実機の確認待ち**
+- 問題 28(グループへの登録と装備。両方の版)。
+- 問題 26、27 の修正の 1.5.97 での確認(お気に入りの A/D、グループ)。
+
+**未解決・今後**
+- 問題 21 のクラッシュ(`TESObjectREFR::GetObstacle`、ロード後の古い参照)の原因は未特定。再発したら `STACK[...]` で経路を見る。
+- `skse` の注入が、SKSE より遅い(メニュー作成後)。作成中の `skse.*` 呼び出し(`ExtendData`、`SetPlatform` の `GetMappedKey`)は、別の手段(`ProcessMessage` の割り込み、`RefreshPlatform` の呼び直し)で補っている。根本対策は、SKSE と同じ `BSScaleformManager::LoadMovie` での注入(関数の先頭を差し替える仕組みが要る)。
+- 付呪(`EnchantConstructMenu`)の拡張データは未対応。`ExtendForm`、`GetPluginVersion` は未実装(現行の SkyUI は使わない)。
+- `EquipItemById` は、SKSE の二刀流の場合分けを省いている(問題 28)。
+- 診断行(`DIAG_*`)の整理。
+- `SkyrimSE.exe` の SHA256(1.7.104)を `PROVENANCE.md` に記録する。
