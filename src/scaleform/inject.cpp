@@ -201,6 +201,12 @@ namespace skyshim::scaleform
 		{
 			auto* menu = g_original[I]();
 			InjectMenu(menu);
+			// ゲームは、メニューの作成中(上の g_original の中)に SetPlatform を呼び、SkyUI はその中で skse.GetMappedKey を使って
+			// 「Left」「Right」などのキー番号を控える。この時点では _global.skse がまだ無いため、SkyUI の getMappedKey は -1 を返し、
+			// お気に入りの A/D(グループやカテゴリの切り替え)が効かなくなる(1.7.104 で発覚。問題 27)。
+			// SKSE は SWF の読み込み時に注入するので起きない。ここでは、注入のあとに、ゲームと同じ RefreshPlatform(= SetPlatform の再実行)を
+			// 呼んで、キー番号を取り直させる。RefreshPlatform は、入力装置が変わるたびにゲームが呼ぶものなので、繰り返し呼んでよい。
+			if (menu && menu->uiMovie) menu->RefreshPlatform();
 			// Debug aid (off): to probe translations, run TranslateProbe on the Journal Menu a few frames after creation:
 			//   if (menu && menu->uiMovie && g_names[I] == "Journal Menu") mainthread::PostAfterFrames(90, [v = menu->uiMovie] { TranslateProbe(v); });
 			return menu;

@@ -804,3 +804,31 @@ stack:
 
 **教訓**
 - 対策を入れたら、その対策が触る機能(今回は、拡張データを使うすべてのメニュー)を、両方の版で確認し直す。クラッシュの再現だけを確認して済ませたのが、見落としの原因。
+---
+
+### 問題 27. 1.7.104 で、お気に入りメニューの A/D(グループやカテゴリの切り替え)が効かない
+
+**症状**
+- お気に入りメニューで A/D を押しても、グループもカテゴリも切り替わらない。グループへの追加(F → Enter)は、実は最後まで動いている(`UI_INVOKE ... updateGroupData` が出る)が、A/D でグループを選べないので、意図した場所に入らない。
+- 1.5.97 では A/D が効く。
+
+**調べ方**(`skyshim.log` の診断行)
+- `DIAG_GETLASTKEYCODE isDown=1 -> 30 / 32`: 入力は SkyUI に届いている。
+- `DIAG_MAPPEDKEY Left/menu=30 Right/menu=32`: 操作名からキー番号を引く処理(ControlMap)は正しい。
+- `DIAG_FAV_AS ... _platform=0 _leftKeycode=-1 _rightKeycode=-1`: SWF が控えているキー番号が -1。ここが原因。
+- `DIAG_INPUT_BUTTON device=0 idCode=30 key=30 control=Strafe Left`: 1.7.104 では、お気に入りメニューの中の A が「Strafe Left」(ゲームプレイの操作名)として届く。
+
+**原因**(2 つの重なり)
+1. SkyUI の `FavoritesMenu.as` は、`SetPlatform` の中で `GlobalFunctions.getMappedKey("Left"/"Right")` を呼び、`_leftKeycode` / `_rightKeycode` に控える。`getMappedKey` は `_global.skse` が無ければ -1 を返す。ゲームは `SetPlatform` を**メニューの作成中**に呼ぶが、Skyshim の `skse` の注入は**作成が終わった後**(作成関数の包み)なので、その時点では `skse` が無く、-1 のままになる。SKSE は SWF の読み込み時(`BSScaleformManager::LoadMovie`)に注入するため、この問題が無い。
+2. 1.5.97 では、メニュー内の A が「Left」操作として届き、Scaleform の矢印扱い(`navEquivalent == LEFT`)で切り替えが動くため、1 が表に出なかった。1.7.104 では A が「Strafe Left」として届き、矢印扱いにならないため、`skseKeycode == _leftKeycode` の判定だけが頼りになり、-1 では何も起きない。
+
+**修正**(`src\scaleform\inject.cpp`)
+- 作成関数の包みで、`skse` を注入した直後に `menu->RefreshPlatform()`(ゲームの仮想関数。`SetPlatform` を呼び直す)を呼ぶ。SkyUI の `getMappedKey` が、今度は正しい値を返す。
+- `RefreshPlatform` は、入力装置(キーボード/ゲームパッド)が変わるたびにゲームが呼ぶものなので、繰り返し呼んでよい。
+
+**確認**
+- お気に入りを開いたときの `DIAG_FAV_AS` が `_leftKeycode=30 _rightKeycode=32` になること。A/D でカテゴリが、Space のあと A/D でグループが切り替わること。F → A/D → Enter でグループに追加できること。
+- 1.5.97 でも同じ修正が入る。SkyUI の他のメニュー(インベントリなど)も `SetPlatform` でキー番号を控えるので、同じ恩恵がある。
+
+**備考**
+- 作成中に `skse.*` を呼ぶ SkyUI の処理(`InitExtensions` の `ExtendData` など)が届かない問題も、根は同じ(問題 21 の前の記録「ExtendData first cut」)。根本的には SKSE と同じく SWF の読み込み時に注入するのがよいが、関数の先頭を差し替える仕組みが要るため、今は `RefreshPlatform` の呼び直しで対応している。

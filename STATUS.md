@@ -265,3 +265,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Crash of problem 21 identified: the faulting function (1.5.97 +0x289D30) sits in slot 29 of the vtables of TESObjectREFR/Actor/PlayerCharacter/Projectile... (found with the new
   tools\vtable_lookup.ps1) = TESObjectREFR::GetObstacle() -> data.objectReference->GetObstacle(). A stale object reference after reload, not menu code; the IsMenuOpen guard was
   unrelated to it (its "success" was one non-reproduction). Skyshim holds no form pointers across loads as far as reviewed.
+- Root cause of A/D in favorites on 1.7.104 (local PC log): GetLastKeycode and GetMappedKey are fine, initControls/pushGroupItems/finishGroupData/updateGroupData all reach the SWF,
+  but DIAG_FAV_AS shows _leftKeycode=-1/_rightKeycode=-1: SkyUI reads them in SetPlatform via GlobalFunctions.getMappedKey, which returns -1 when _global.skse is undefined, and
+  the engine calls SetPlatform during menu creation, before our creator-wrapper injection. On 1.5.97 the A key arrives as the "Left" user event (navEquivalent LEFT), masking it; on
+  1.7.104 it arrives as "Strafe Left". Fix: call menu->RefreshPlatform() right after injecting skse (problem 27).
