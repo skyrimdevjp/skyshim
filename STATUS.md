@@ -317,3 +317,12 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Registered so far: SKSE.GetVersion/Minor/Beta/Release/GetScriptVersionRelease, Form.GetType, Math.LeftShift/RightShift/LogicalAnd/Or/Xor/Not, StringUtil.GetLength/Substring.
 - Result: PAPYRUS_HOOK=PASS site=008D83CB, PAPYRUS_NATIVES_REGISTERED=PASS registry=1076E9D0; the game keeps running. Calls not yet exercised (needs SkyUI LE scripts or a test .pex).
 - Pitfalls hit: static_assert on layouts caught two mistakes (TESForm had no vptr slot; IFunction's refCount at +0x04 was missing).
+
+## Skyrim LE - stage L3 first milestone: _global.skse injected at movie load (2026-10-03)
+- le/game/scaleform.h: ScaleformHeap (0x01B40E3C; Allocate slot 0x0A, Free slot 0x0C), GFxValue (0x10 bytes; ObjectInterface member functions at the SKSE addresses:
+  HasMember 0x00920C50, SetMember 0x00920D20, GetMember 0x00923960, Invoke 0x00922ED0, PushBack 0x00920EF0, GetArraySize 0x00920E80, GetElement 0x00923AD0,
+  AddManaged 0x00921DA0, ReleaseManaged 0x00922660), GFxFunctionHandler (vtable + refCount, Scaleform heap), GFxMovieView vtable (CreateObject 0x0D, CreateFunction 0x0F,
+  SetVariable 0x10, GetVariable 0x11, Invoke 0x16).
+- le/scaleform/inject.cpp: jmp at 0x00A60C80+0xB8 (bytes 8B 52 6C 50 8B CE verified) -> naked trampoline -> InstallHooks(GFxMovieView*) creates _global.skse with
+  version{1,7,3,releaseIdx 75}, plugins{}, Log, and name-logging stubs for the other SKSE functions. Unlike the SE build this is the SKSE timing (before SetPlatform/InitExtensions).
+- Result: SCALEFORM_HOOK=PASS site=00A60D38, SKSE_JS_INJECT=PASS for the 6 main-menu movies; game keeps running.

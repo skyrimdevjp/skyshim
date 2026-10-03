@@ -1,6 +1,7 @@
 // Skyrim LE(1.9.32)用の実行環境の中核。段階 L1 では、固定アドレスの検証だけを行う。
 #include "engine.h"
 #include "papyrus/register.h"
+#include "scaleform/inject.h"
 
 #include <windows.h>
 #include <cstddef>
@@ -41,6 +42,8 @@ namespace skyshim::le::engine
 
 		// 段階 L2: Papyrus のネイティブ関数の登録(ゲームの登録処理への割り込み)。
 		papyrus::Install(a_log);
+		// 段階 L3: _global.skse の注入(SWF の読み込み時)。
+		scaleform::Install(a_log);
 		return true;
 	}
 }
