@@ -185,3 +185,19 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
 - コンパイラは、作業フォルダにある同名の `.psc` を優先する。`build_pex.ps1` は、作業フォルダを一時フォルダにして、追加宣言付きの版が使われるようにしている。
 - `build_pex.ps1` は、日本語を含むため、BOM 付き UTF-8 で保存してある(Windows PowerShell 5.1 は、BOM が無いと、日本語を正しく読めない)。編集したあとも、BOM 付きで保存する。
 - 生成した `.pex` を、SKSE のスクリプトを一度も入れていない環境で動かす確認は、`build_pex.ps1` の修正(問題 19)のあとに、やり直す必要がある。
+
+## 9. Skyrim LE(1.9.32、32 ビット)用のビルド
+
+LE 用は `le\` 以下の独自のコードだけで作る(CommonLib と vcpkg は使わない。アドレスは 1.9.32.0.8 の固定値)。**32 ビットのツールチェーン**で設定する。
+
+```
+call "D:\vs2026\VC\Auxiliary\Build\vcvarsamd64_x86.bat"
+cd /d E:\work\work_skyrim\独自SKSE\skyshim
+cmake --preset le-1-9-32
+cmake --build build-le
+```
+
+- 成果物: `build-le\skyshim_le.dll` と `build-le\skyshim_loader_le.exe`(同じフォルダに置いたまま使う)
+- MO2(インスタンス「Skyrim LE」)の登録: Binary = `build-le\skyshim_loader_le.exe`、Start in = `E:\work\work_skyrim\skyrimLE`、引数なし
+- ログ: `<Documents>\My Games\Skyrim\Skyshim\skyshim.log`(SE 版と別のフォルダ)、`build-le\loader_le.log`
+- 64 ビットの環境(`vcvars64.bat`)で設定するとエラーで止まる(`le\CMakeLists.txt` の検査)

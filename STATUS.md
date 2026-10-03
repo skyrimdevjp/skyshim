@@ -286,3 +286,16 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   DIAG_FAV_AS at kShow now shows _leftKeycode=30/_rightKeycode=32 on 1.5.97 as well (RefreshPlatform fix).
 - User confirmed on 1.5.97 (local PC): group use equipped the items to both hands, and A/D + F -> A/D -> E group register work as displayed. Problems 26-28 are now verified on
   both 1.5.97 and 1.7.104. Open: problem 21 crash (not reproduced after the equip-flag change; cause unconfirmed).
+
+## Skyrim LE (1.9.32.0.8, 32-bit TESV.exe) - stage L1 bootstrap (2026-10-03)
+- Environment: MO2 instance "Skyrim LE" -> E:\work\work_skyrim\skyrimLE (normal image: no .bind section, base 0x400000, no ASLR; has Papyrus Compiler + Data\Scripts\Source).
+  H:\game\steam\steamapps\common\Skyrim\TESV.exe is the Steam DRM image (.bind). SkyUI LE (5.1) is NOT available anywhere locally (mod_le\mods is empty) -> user must provide it.
+- Reference: SKSE 1.7.3 source at E:\work\work_skyrim_backup\skse_1_07_03\src\skse (license note only excludes the "Skyrim Online team"). Used for fixed addresses and layouts; no files copied.
+- New tree le/ (no CommonLib, no vcpkg): CMake option SKYSHIM_LE=ON (preset le-1-9-32, build-le, must run under vcvarsamd64_x86.bat / vcvars32.bat).
+  Targets: skyshim_loader_le.exe (CREATE_SUSPENDED + remote LoadLibraryW, waits for exit) and skyshim_le.dll.
+- skyshim_le.dll: IAT hooks on GetSystemTimeAsFileTime / GetStartupInfoA (SKSE steam-loader technique) -> first call rewrites the `call WinMain` at 0x00F56831 to OnWinMain,
+  which logs and runs engine::Init before the original WinMain (0x0069D1D0). GetSystemMetrics(SM_REMOTESESSION) is answered with 0 like the SE build. Crash logger with STACK lines (Esp).
+- Result (local, direct launch, no SkyUI): DIAG=off, IAT_HOOK ...=1, WINMAIN_HOOK=PASS from=GetStartupInfoA, RUNTIME_VERSION=1.9.32.0 image=normal base=00400000,
+  RUNTIME_LOADED_BEFORE_PAPYRUS=PASS, KNOWN_ADDRESS_CHECK=PASS; the game continues to the main menu.
+- Plan: L2 Papyrus natives (hook the game's RegisterPapyrusFunctions call at 0x008D7A40+0x98B; own 32-bit VM declarations), L3 _global.skse at movie load
+  (0x00A60C80 InstallHooks site, i.e. SKSE's LoadMovie-time injection), L4 translation/events/UI natives, L5 extend data (fixed-address ctor hooks), L6 .pex via LE compiler, L7 MO2 LE + SkyUI 5.1.

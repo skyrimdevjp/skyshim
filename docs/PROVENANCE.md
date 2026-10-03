@@ -46,3 +46,12 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 ## 記録の注意
 
 - `SkyrimSE.exe`(1.5.97)の SHA256 は、途中までしか記録していない(`5666E1BD...5D12`)。完全な値を記録するのは、未実施。
+
+## Skyrim LE 用(2026-10-03 から)
+
+| 参照元 | 場所 | 使い方 |
+|---|---|---|
+| SKSE 1.7.3 のソース | `E:\work\work_skyrim_backup\skse_1_07_03\src\skse`(`skse`、`skse_loader`、`steam_loader`、`loader_common`) | 1.9.32.0.8 の固定アドレス(例: `call WinMain` = 0x00F56831)、クラスの配置、ローダーの仕組みの参照。ファイルは写さない |
+| SKSE のライセンス文(`skse_license.txt`) | 同上 | 「Skyrim Online チームは使用禁止」の 1 文のみ。それ以外の条件は書かれていない |
+| `TESV.exe` 1.9.32.0.8 | `E:\work\work_skyrim\skyrimLE\TESV.exe`(17,455,616 バイト、Steam の DRM 無し)、`H:\game\steam\steamapps\common\Skyrim\TESV.exe`(18,024,240 バイト、`.bind` あり) | 検証に使う実行ファイル。アドレスはどちらも同じ |
+| SkyUI の LE 版(5.1) | 未入手 | L3 以降の確認に必要 |

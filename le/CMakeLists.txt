@@ -1,0 +1,21 @@
+# Skyrim LE(1.9.32.0.8、32 ビット)用の Skyshim。
+# 依存ライブラリは無い(Address Library も CommonLib も LE には無く、アドレスは固定なので、必要な宣言は le/game/ に自分で持つ)。
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+	message(FATAL_ERROR "Skyrim LE 用は 32 ビットでビルドする。vcvars32.bat(または vcvarsamd64_x86.bat)を呼んでから設定する(今は ${CMAKE_SIZEOF_VOID_P} バイトのポインタ)")
+endif()
+
+# ソースは UTF-8(コメントが日本語)。/utf-8 が無いと、コンパイラがコードページ 932 として読み、
+# 行末のバイトが行継続(\)と解釈されて次の行(#include など)が消える。
+add_compile_options(/utf-8 /permissive- /Zc:preprocessor)
+
+# ローダー: TESV.exe を一時停止で起動し、skyshim_le.dll を読み込ませてから再開する。
+add_executable(skyshim_loader_le loader_main.cpp)
+
+# 実行環境の DLL。
+add_library(skyshim_le SHARED runtime.cpp engine.cpp)
+target_include_directories(skyshim_le PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(skyshim_le PRIVATE SKYSHIM_LE=1 _CRT_SECURE_NO_WARNINGS)
+# 成果物は build-le 直下に置く(SE 版の build-se / build-ae と同じ。ローダーは同じフォルダの skyshim_le.dll を読む)。
+set_target_properties(skyshim_le skyshim_loader_le PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+	LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

@@ -8,6 +8,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 option(SKYRIM_SUPPORT_AE "Build for AE-style runtimes (1.6+/1.7.x)" OFF)
 set(REX_OPTION_INI OFF CACHE BOOL "" FORCE)
 
+# Skyrim LE(1.9.32、32 ビットの TESV.exe)用の実行環境。CommonLib は 64 ビットの SE/AE 専用なので、LE は le/ 以下の独自のコードだけで作る。
+# vcvars32.bat(または vcvarsamd64_x86.bat)の環境で、-DSKYSHIM_LE=ON を付けて設定する(プリセット le-1-9-32)。
+option(SKYSHIM_LE "Build the 32-bit Skyrim LE (1.9.32) runtime only" OFF)
+if(SKYSHIM_LE)
+	add_subdirectory(le)
+	return()
+endif()
+
 add_subdirectory(third_party/CommonLibSSE-NG-MIT CommonLibSSE EXCLUDE_FROM_ALL)
 
 # Engine-independent smoke test (runs without Skyrim).
