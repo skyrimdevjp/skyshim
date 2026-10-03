@@ -307,3 +307,13 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   +0x10 handle); VMState +0x00 argList, +0x1C numArgs; StringCache::Ref = {const char* data} ctor 0x00A511C0 Set 0x00A51210 Release 0x00A511B0; g_skyrimVM -> GetClassRegistry.
   Form arguments: VMValue identifier -> handle -> (*g_objectHandlePolicy)->IsType/Resolve; type id of a form class from registry->GetFormTypeClass(formType).
 - Usage limit reached (2026-10-03): stopped after L1. Not started: L2 (natives), L3 (_global.skse at 0x00A60C80 InstallHooks), L4-L7. SkyUI LE 5.1 still needed from the user.
+
+## Skyrim LE - stage L2 first milestone: Papyrus natives registered (2026-10-03)
+- New files: le/game/types.h (MemberFn thiscall thunks, form heap 0x01B418B0 Allocate 0x00A48D60 / Free 0x00A487B0, BSFixedString ctor 0x00A511C0 / Set 0x00A51210 / Release 0x00A511B0,
+  TESForm minimal with GetFormType via vtable slot 0x15), le/game/vm.{h,cpp} (IObjectHandlePolicy at 0x01BA7008, VMValue, VMIdentifier lock/refcount, VMClassInfo,
+  VMClassRegistry vtable in SKSE declaration order, SkyrimVM at 0x012E568C with registry at +0x100, IFunction (refCount at +0x04) / NativeFunctionBase 0x2C / NativeFunction 0x30
+  using the engine ctor 0x00C46C00), le/papyrus/native.h (variadic Native<Base,R,Args...> replacing SKSE's NativeFunctionN; Unpack/Pack/PackHandle like PapyrusArgs.cpp),
+  le/papyrus/register.{h,cpp} (rel-call hook at 0x008D7A40+0x98B -> RegisterPapyrusFunctions 0x008F9720, verified before patching).
+- Registered so far: SKSE.GetVersion/Minor/Beta/Release/GetScriptVersionRelease, Form.GetType, Math.LeftShift/RightShift/LogicalAnd/Or/Xor/Not, StringUtil.GetLength/Substring.
+- Result: PAPYRUS_HOOK=PASS site=008D83CB, PAPYRUS_NATIVES_REGISTERED=PASS registry=1076E9D0; the game keeps running. Calls not yet exercised (needs SkyUI LE scripts or a test .pex).
+- Pitfalls hit: static_assert on layouts caught two mistakes (TESForm had no vptr slot; IFunction's refCount at +0x04 was missing).

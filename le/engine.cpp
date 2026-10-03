@@ -1,5 +1,6 @@
 // Skyrim LE(1.9.32)用の実行環境の中核。段階 L1 では、固定アドレスの検証だけを行う。
 #include "engine.h"
+#include "papyrus/register.h"
 
 #include <windows.h>
 #include <cstddef>
@@ -36,6 +37,10 @@ namespace skyshim::le::engine
 		const unsigned char call = 0xE8;
 		const bool winMainCall = BytesAre(0x00F56831, &call, 1);
 		a_log("KNOWN_ADDRESS_CHECK=%s (call WinMain at 0x00F56831 is E8: %d)", winMainCall ? "PASS" : "FAIL", winMainCall ? 1 : 0);
-		return winMainCall;
+		if (!winMainCall) return false;
+
+		// 段階 L2: Papyrus のネイティブ関数の登録(ゲームの登録処理への割り込み)。
+		papyrus::Install(a_log);
+		return true;
 	}
 }
