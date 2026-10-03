@@ -64,6 +64,7 @@ namespace skyshim::papyrus
 		// 診断: Papyrus から画面への呼び出し(UI.Invoke*)が、どのメニューのどの関数へ、何個の引数で届いたか(最初の 40 件だけ)。
 		void TraceInvoke(const char* a_kind, const std::string& a_menu, const std::string& a_target, std::size_t a_argc, bool a_movie, bool a_result)
 		{
+			if (!engine::Diag()) return;
 			static int s_count = 0;
 			if (s_count++ >= 40) return;
 			char line[300];

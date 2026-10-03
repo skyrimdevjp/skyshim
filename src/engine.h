@@ -8,6 +8,10 @@ namespace skyshim::engine
 	using LogFn = void (*)(const char*, ...);
 
 	void LogCall(const char* a_name);      // logs "PAPYRUS_CALL <name>" via the runtime logger
+	// 診断行(DIAG_*、UI_INVOKE、CM_DIAG など)を出すか。普段は出さない。runtime.cpp が、ログのフォルダの diag.txt か、
+	// 環境変数 SKYSHIM_DIAG で決める(問題の調査のとき、同じ行を再び出せるように残してある)。
+	void SetDiag(bool a_on);
+	bool Diag();
 	bool ImportModTranslations(LogFn a_log);  // true once the GFx translator exists (call until true)
 	void DumpTranslations(LogFn a_log);        // diagnostic: log selected translation table entries
 	bool Phase3Init(LogFn a_log);        // REL + Address Library + known ID

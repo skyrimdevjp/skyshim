@@ -273,3 +273,6 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   (1) our itemId was always 0 and SkyUI's GroupDataExtender treats 0 as an empty slot; (2) skse.SendModEvent ignored the 4th argument (sender formId), so OnGroupAdd stored None.
   Implemented SKSE's scheme from skse64 source: itemId = CRC32(display name, formID & 0xFFFFFF) (src\item_id.cpp), used by ExtendData, GetEquippedItemId/GetWornItemId and
   EquipItemById (finds the matching extra list); SendModEvent resolves the formId to a TESForm sender (problem 28).
+- User confirmed on 1.7.104 (local PC, MO2): favorites group register (F -> A/D -> E), group view (Space -> A/D) and group use work with the itemId/SendModEvent fix (problem 28).
+  Diagnostics (DIAG_*, UI_INVOKE, CM_DIAG, input/menu-event traces) are now off by default: enabled by a diag.txt file in the Skyshim log folder or the SKYSHIM_DIAG environment
+  variable; skyshim.log starts with DIAG=on/off. Always-on lines kept: EQUIPSLOT_TYPE, EXTEND_DATA_HOOK, VM_DIAG (only when the VM is not found).

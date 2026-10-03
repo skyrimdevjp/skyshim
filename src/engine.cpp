@@ -26,6 +26,10 @@ namespace skyshim::engine
 
 	void LogCall(const char* a_name) { if (g_logFn) g_logFn("PAPYRUS_CALL %s", a_name); }
 
+	namespace { bool g_diag = false; }
+	void SetDiag(bool a_on) { g_diag = a_on; }
+	bool Diag() { return g_diag; }
+
 	bool Phase3Init(LogFn a_log)
 	{
 		g_logFn = a_log;
@@ -73,7 +77,7 @@ namespace skyshim::engine
 			if (!tr && ui) {
 				if (auto* u = RE::UI::GetSingleton(); u && u->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 					tr = ImportModTranslations(a_log);
-					skyshim::events::SetLog(a_log);
+					skyshim::events::SetLog(Diag() ? a_log : nullptr);  // 入力とメニューの診断行は、診断が有効なときだけ
 					skyshim::events::InstallSinks();  // menu-open/close and input sinks (Phase 6)
 					skyshim::scaleform::InstallMenuWrappers(a_log);
 					skyshim::scaleform::InstallExtendData(a_log);
@@ -81,7 +85,7 @@ namespace skyshim::engine
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。
 					// SkyUI のお気に入りメニューは、"Left"/"Right"(メニュー時)のキー番号で A/D を判定する。-1 なら、ControlMap の配置が違う。
-					{
+					if (Diag()) {
 						using CTX = RE::UserEvents::INPUT_CONTEXT_ID;
 						a_log("DIAG_MAPPEDKEY Left/menu=%d Right/menu=%d Accept/menu=%d StrafeLeft/game=%d TogglePOV/game=%d Left/gamepad/menu=%d textEntry=%d",
 							skyshim::events::MappedKey("Left", 0, static_cast<std::int32_t>(CTX::kMenuMode)), skyshim::events::MappedKey("Right", 0, static_cast<std::int32_t>(CTX::kMenuMode)),

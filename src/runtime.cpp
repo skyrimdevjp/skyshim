@@ -38,6 +38,13 @@ namespace
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
 		g_log = _wfsopen((dir / L"skyshim.log").c_str(), L"w", _SH_DENYWR);
+
+		// 診断行(DIAG_* など)は、普段は出さない。このフォルダに diag.txt(中身は何でもよい)を置くか、
+		// 環境変数 SKYSHIM_DIAG を設定して起動すると出る(問題の調査用。docs\PROBLEMS.md の 5 章)。
+		const bool diagFile = std::filesystem::exists(dir / L"diag.txt", ec);
+		const bool diagEnv = GetEnvironmentVariableW(L"SKYSHIM_DIAG", nullptr, 0) != 0;
+		skyshim::engine::SetDiag(diagFile || diagEnv);
+		Log("DIAG=%s (diag.txt=%d SKYSHIM_DIAG=%d)", (diagFile || diagEnv) ? "on" : "off", diagFile ? 1 : 0, diagEnv ? 1 : 0);
 	}
 
 	// Crash diagnostics: log the faulting address as module+offset (fatal exception codes only).

@@ -9,6 +9,7 @@
 // ゲーム本体の関数の先頭を書き換える方法は使わない(仮想関数の表の書き換えだけ)。
 #include "extend_data.h"
 #include "../item_id.h"
+#include "../engine.h"
 
 #include "RE/Skyrim.h"
 
@@ -140,7 +141,7 @@ namespace skyshim::scaleform
 		{
 			// 診断: 一覧の中身(最初の数回だけ)。取り出した値が 0 や空なら、1.7.104 で ItemList の配置が違う。
 			static int s_diag = 0;
-			if (g_log && s_diag < 8 && a_list) {
+			if (g_log && engine::Diag() && s_diag < 8 && a_list) {
 				++s_diag;
 				const auto* first = a_list->items.empty() ? nullptr : a_list->items[0];
 				const auto* form = first && first->data.objDesc ? first->data.objDesc->object : nullptr;
@@ -193,7 +194,7 @@ namespace skyshim::scaleform
 		{
 			// 診断: お気に入りの一覧の中身(最初の数回だけ)。
 			static int s_diag = 0;
-			if (g_log && s_diag < 8 && a_menu) {
+			if (g_log && engine::Diag() && s_diag < 8 && a_menu) {
 				++s_diag;
 				const auto* item = a_menu->favorites.empty() ? nullptr : a_menu->favorites[0].item;
 				g_log("DIAG_FAVORITES menu=%p native=%u uiMovie=%d firstItem=%p formId=%08X", static_cast<void*>(a_menu), static_cast<unsigned>(a_menu->favorites.size()),
@@ -205,7 +206,7 @@ namespace skyshim::scaleform
 			// _platform が 0 以外なら、ゲームパッド扱いで、Papyrus から渡したキー番号は使われない。_groupAddKey などが -1 なら、initControls が届いていない。
 			{
 				static int s_dump = 0;
-				if (g_log && s_dump++ < 6) {
+				if (g_log && engine::Diag() && s_dump++ < 6) {
 					const char* names[] = { "_platform", "_groupAddKey", "_groupUseKey", "_toggleFocusKey", "_leftKeycode", "_rightKeycode",
 						"_waitingForGroupData", "_isInitialized", "_navPanelEnabled", "_state", "_groupButtonFocused", "_groupIndex" };
 					char line[400];
@@ -379,7 +380,7 @@ namespace skyshim::scaleform
 				// 診断: お気に入りメニューへのメッセージの種類と、メニューの印(最初の 40 件だけ)。
 				if constexpr (std::is_same_v<Menu, RE::FavoritesMenu>) {
 					static int s_msg = 0;
-					if (g_log && s_msg++ < 40)
+					if (g_log && engine::Diag() && s_msg++ < 40)
 						g_log("DIAG_FAV_MSG type=%d flags=%08X registered=%d", static_cast<int>(a_message.type.get()),
 							static_cast<unsigned>(a_menu->menuFlags.underlying()), ui->GetMenu(Menu::MENU_NAME).get() == a_menu ? 1 : 0);
 				}
