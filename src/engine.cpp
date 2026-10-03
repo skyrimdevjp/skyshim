@@ -69,7 +69,12 @@ namespace skyshim::engine
 			skyshim::mainthread::Post([] { RunConsole("coc Riverwood"); });
 			std::this_thread::sleep_for(45s);
 			a_log("SELFTEST step=save");
-			skyshim::mainthread::Post([] {
+			skyshim::mainthread::Post([a_log] {
+				// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
+				auto*       ui = RE::UI::GetSingleton();
+				auto*       player = RE::PlayerCharacter::GetSingleton();
+				const auto* cell = player ? player->GetParentCell() : nullptr;
+				a_log("SELFTEST state mainMenu=%d player=%d cell=%08X", (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) ? 1 : 0, player ? 1 : 0, cell ? cell->GetFormID() : 0);
 				if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");
 			});
 			std::this_thread::sleep_for(15s);

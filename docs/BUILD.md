@@ -305,7 +305,7 @@ SKSE との違い:
 
 - メッセージは、すべて SKSE64 と同じ場所で送る(10.6)。割り込みの設置に失敗したときだけ、`InputLoaded` と `DataLoaded` を、メインメニューが開いた時点でメインスレッドから送り、`PostLoadGame` をゲームのイベント(`TESLoadGameEvent`)で代用する。
 - co-save を書く時点が少し違う。SKSE64 は、ゲームのセーブの途中(Papyrus の保存のとき)に書く。Skyshim は、ゲームのセーブの処理が戻った直後に書く。読み込みも同じで、SKSE64 はロードの途中、Skyshim はロードの処理が成功して戻った直後(`PostLoadGame` の前)。プラグインから見た順番(`PreLoadGame` → 初期化 → 読み込み → `PostLoadGame`)は同じ。
-- 1.7.104 は、ビルドと、逆アセンブルでの照合までで、起動して確かめていない。
+- 1.7.104 でも、同じ割り込みと co-save が動くことを、確認用のプラグインで確かめた(10.8)。目標のプラグインは、1.7.104 では試していない。
 
 ### 10.4 LE 版(1.9.32)
 
@@ -408,7 +408,7 @@ SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その�
 調べ方:
 
 - AE の ID: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。1.6.1170 用)の `Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h` にあるアドレスを、`versionlib-1-6-1170-0.bin` で ID に直した(`tools\addrlib_lookup.ps1` は、形式 2 もそのまま読める)。
-- 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しての確認は、まだしていない。
+- 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しても、7 か所すべてが `PASS`(+0xD7A、+0x3F7、+0x59、+0x2B3、+0x34F、+0x77、+0x17)になる(2026-10-04)。
 - SE の ID: CommonLib で SE と AE の ID が対になっている関数(`PlayerControls` の構築、スクリプトの読み込み、ニューゲームの処理、セーブ)を手がかりに、1.5.97 の逆アセンブルから、その関数を呼ぶ call を探して、呼び出し元の ID を求めた。1.5.97 では、`PLUGIN_INPUT_LOADED_HOOK`、`PLUGIN_DATA_LOADED_HOOK`、`PLUGIN_NEW_GAME_HOOK` が `PASS` になり、`InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した。
 - 1.5.97 のセーブ、ロード、セーブの削除: 1.7.104 のセーブの関数(35727)と 1.5.97 のセーブの関数(34818)の中の call の並びを比べると、同じ順で対応する(1.7.104 の 0x622390 → 0x61E9E0 → 0x618260 が、1.5.97 の 0x5869E0 → 0x583800 → 0x57CCC0)。これで、セーブの本体が 34676 と分かる。その次の関数 34677 がロードの本体で、呼ぶのは 34872 の 1 か所だけ。セーブの削除は、1.7.104 の 35533・35535 と同じ形の関数 34613・34615 が、セーブの関数の直前の関数 34817 を呼ぶ。1.5.97 には、セーブの本体を呼ぶ場所がもう 1 つある(34823)。
 - 1.5.97 で、8 か所すべてが `PASS` になり、ゲームの中でのセーブとロードで、メッセージと co-save が動くことを確認した(10.8)。
@@ -438,7 +438,7 @@ Skyshim は、この役目を自分で行う(`src\runtime.cpp` の `PreloadPlugi
   `EngineFixes.log` に `EngineFixes v7.0.20 PreLoad`、`set allocator to TBB`、`installed global memory manager patch` など約 50 行、`EngineFixes SKSE Load`、
   データの読み込み後の 3 個の修正、`time to main menu 7165`。メインメニューで 12 秒おいてウィンドウを閉じ、終了コード 0。
   (`unable to load SNCT volume ini` は、試験で `EngineFixes_SNCT.ini` をゲームの `Data\SKSE\Plugins` に置かなかったため。)
-- 1.7.104 は、ビルドが通ることだけ確認した。
+- 1.7.104 でも、確認用のプラグインの `Initialize` が先に呼ばれることを確認した(`PLUGIN_PRELOAD file=skyshim_test_plugin.dll status=Initialize called`。1.7.104 では `SKSEPlugin_Query` を呼ばず、`SKSEPlugin_Version` を確かめて `SKSEPlugin_Load` を呼ぶ)。
 
 ### 10.8 セーブへの保存(co-save)と、自動の確認(SE/AE)
 
@@ -479,7 +479,10 @@ build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
 
 - 確認用のプラグインだけ: メッセージ `SaveGame`(名前 `SkyshimSelfTest`)→ 保存の関数 → `.skse`(184 バイト、領域 2 つ)。ロードで `PreLoadGame`(名前 `SkyshimSelfTest.ess`)→ 初期化の関数 → 読み込みの関数(書いた文字列と数が読め、`ResolveFormId(00000007)` が成功)→ `PostLoadGame`。
 - 目標のプラグイン 6 個(SSE Engine Fixes 7.0.20、powerofthree's Tweaks 1.15.1、Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17、Crash Logger SSE 1.25.0)を同時に: `PLUGINS_LOADED=6 of 6`。ゲームの開始、セーブ、ロードまで進み、`EXCEPTION` なし、終了コード 0。`ScrambledBugs.log` に `Saving... Saved.` と `Loading... Loaded.`(co-save の関数が呼ばれた)。各プラグインのログに、エラーは 1 行だけ(`EngineFixes.log` の `unable to load SNCT volume ini`。試験で `EngineFixes_SNCT.ini` をゲームのフォルダに置かなかったため)。
-- 確認していないこと: MO2 からの起動、長く遊んだときの動作、各修正が実際に効いているか、1.7.104。
+- 1.7.104(Steam 版、`build-ae\skyshim_loader.exe "H:\game\steam\steamapps\common\Skyrim Special Edition"`、確認用のプラグインだけ): プリロード、割り込み 7 か所、メッセージ、セーブ(名前 `SkyshimSelfTest`、`.skse` は領域 2 つ)、ロード(名前 `SkyshimSelfTest.ess`、書いた文字列と数が読め、`ResolveFormId` が成功)まで、1.5.97 と同じ結果。終了コード 0。
+  - Steam が動いていないと、ゲームは 2 秒ほどで終了し(終了コード 0x35)、Steam を起動する。Steam が起動してから、もう一度実行する。
+  - 1 回目は、`coc` のあともセーブとロードが行われなかった(`PLUGIN_SAVE` が出ない)。原因は確かめていない(Steam の起動直後だった)。2 回目は成功した。`SELFTEST state mainMenu=0 player=1 cell=...` の行で、ゲームが始まっていたかを見分ける。
+- 確認していないこと: MO2 からの起動、長く遊んだときの動作、各修正が実際に効いているか、1.7.104 での目標のプラグイン。
 
 確認用にソースからビルドした手順(作業用のフォルダに出力し、ソースのフォルダは変えない。バッチファイルに日本語のコメントを書くと、`cmd.exe` が行を取り違えて、次の行の命令が消えるので、英数字だけで書く):
 

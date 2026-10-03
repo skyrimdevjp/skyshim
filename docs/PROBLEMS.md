@@ -1194,7 +1194,7 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
-- 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。ほかは未確認。1.7.104 は、ビルドが通ることだけ確認した。
+- 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。1.7.104 は、確認用のプラグインで、プリロード、割り込み、メッセージ、セーブとロード(co-save)が動くことを確認した(2026-10-04)。目標のプラグインは、1.7.104 では試していない。
 - SSE Engine Fixes 7.0.20(配布物の 1.5.97 用の DLL)が、Skyshim のプリロードで読み込めることを確認した(2026-10-04。`PLUGIN_PRELOAD file=EngineFixes.dll status=Initialize called`、`EngineFixes.log` に約 50 個の修正の設置、メインメニューまで起動、終了コード 0)。
 - 目標のプラグイン 6 個(SSE Engine Fixes 7.0.20、powerofthree's Tweaks 1.15.1、Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17、Crash Logger SSE 1.25.0)を同時に入れて、1.5.97 で、ゲームの開始、セーブ、ロードまで進むことを確認した(2026-10-04。自動の確認 `SKYSHIM_SELFTEST`。`PLUGINS_LOADED=6 of 6`、`EXCEPTION` なし、終了コード 0。`docs\BUILD.md` の 10.8)。セーブへの保存(co-save)と、セーブ・ロード・セーブの削除のメッセージも、1.5.97 で動く。SSE Display Tweaks と Animation Queue Fix は、DLL が無く未確認。
 - 1.5.97 で、メッセージ用の割り込み 3 か所(`InputLoaded`、`DataLoaded`、`NewGame`)が `PASS` になり、`PostLoad` → `PostPostLoad` → `InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した(`docs\BUILD.md` の 10.6)。

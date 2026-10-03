@@ -480,3 +480,12 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   Bug Fixes SSE 6, Actor Limit Fix 5, Scrambled Bugs 17, Crash Logger 1.25.0): PLUGINS_LOADED=6 of 6, game start + save + load, no EXCEPTION, exit code 0,
   ScrambledBugs.log shows Saving/Saved and Loading/Loaded. Test saves and the ini files the plugins created in the game folder were removed afterwards.
 - Not verified: MO2 launch, longer play, whether each fix takes effect, 1.7.104 (build only), SSE Display Tweaks, Animation Queue Fix, LE targets.
+
+## AE 1.7.104 - plugin host verified with the test plugin (2026-10-04)
+- build-ae\skyshim_loader.exe "H:\game\steam\steamapps\common\Skyrim Special Edition" + SKYSHIM_PLUGIN_DIR=build-ae\test_plugins + SKYSHIM_SELFTEST.
+  First attempt: Steam was not running -> the game exited after 2 s with exit code 0x35 and started Steam (left running). Second attempt: the game ran but nothing was
+  saved after `coc` (cause unknown, Steam had just started). Third attempt (after adding the "SELFTEST state" line): full pass.
+- Result: preload (Initialize called), RUNTIME_VERSION=1.7.104.0, loader path SKSEPlugin_Version + SKSEPlugin_Load, all 7 message hooks PASS at +0xD7A, +0x3F7, +0x59,
+  +0x2B3, +0x34F, +0x77, +0x17, messages 0/1/6/8, task on the main thread, SELFTEST state mainMenu=0 player=1 cell=00009732, PLUGIN_SAVE name=SkyshimSelfTest,
+  co-save written (2 sections, 2,426 bytes), PLUGIN_LOAD name=SkyshimSelfTest.ess, records read back, ResolveFormId ok, kPostLoadGame, exit code 0.
+  So the name offset 0xBB0 and the 6-argument load body hold on 1.7.104. Target plugins were not tried on 1.7.104.
