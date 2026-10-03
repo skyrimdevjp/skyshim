@@ -276,3 +276,8 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - User confirmed on 1.7.104 (local PC, MO2): favorites group register (F -> A/D -> E), group view (Space -> A/D) and group use work with the itemId/SendModEvent fix (problem 28).
   Diagnostics (DIAG_*, UI_INVOKE, CM_DIAG, input/menu-event traces) are now off by default: enabled by a diag.txt file in the Skyshim log folder or the SKYSHIM_DIAG environment
   variable; skyshim.log starts with DIAG=on/off. Always-on lines kept: EQUIPSLOT_TYPE, EXTEND_DATA_HOOK, VM_DIAG (only when the VM is not found).
+- 1.5.97 (local PC, MO2 mod_se) crashed again while the user tested favorites groups: EXCEPTION at a heap address, STACK[0]=SkyrimSE.exe+0x283EB1 = return address of
+  `call [rax+0E8h]` on rdi (TESObjectREFR vtable slot 29 = GetObstacle) inside ID 19100, reached from the main loop (0x5AF972/0x5ACC0A) during cell/reference processing after an
+  autosave + OnCellLoad. Same family as problem 21 (dead reference). Suspect in Skyshim: EquipItemEx/EquipItemById/UnequipItemEx called ActorEquipManager::EquipObject with
+  queueEquip=false, applyNow=true from the Papyrus thread (SKSE passes sound, preventUnequip, false, false / unequip: true, preventEquip, true, false). Changed to SKSE's values and
+  added always-on EQUIP log lines (first 30). Not confirmed as the cause; no repro steps yet.

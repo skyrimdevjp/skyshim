@@ -705,6 +705,22 @@ jmp [rax+0E8h]        ← ここで落ちた
 - つまり、**メニューの処理ではなく、オブジェクトの参照(セーブのロードのあとに残った古い参照)の衝突判定**で落ちている。「拡張データの割り込みが、解放ずみの一覧を触った」という上の推定は、合っていなかった。
 - 上の修正(`IsMenuOpen` の検査)は、このクラッシュとは関係がない。再現しなかったのは、たまたまと考える。しかも、この検査が、お気に入りのグループを壊した(問題 26)。検査は、問題 26 のとおりに置き換えた。
 - Skyshim が、古い参照を保持する箇所は、見つかっていない(フォームは、呼ばれた時点のものしか使わず、保存していない。登録の記録は、VM のハンドルで、ポインタではない)。ゲーム本体、または他の MOD の問題の可能性がある。再発したら、`STACK[...]` の行で、経路に `skyshim.dll` が含まれるかを確かめる。
+**追記 2(2026-10-03): 1.5.97(この PC、MO2)で再発。呼び出し元まで特定**
+- `skyshim.log`:
+
+```
+EXCEPTION code=C0000005 addr=000002B8B1006750 module= +0x2B8B1006750   ← ヒープ上のアドレスを実行しようとした(壊れた関数ポインタ)
+  STACK[0] SkyrimSE.exe+0x283EB1   ← 戻り先。直前の命令が落ちた呼び出し
+  STACK[14] SkyrimSE.exe+0x283A7E
+  STACK[22] SkyrimSE.exe+0x29EAC4
+  STACK[28] SkyrimSE.exe+0x5AF972  STACK[42] SkyrimSE.exe+0x5ACC0A   ← メインループ(Main::Update の周辺)
+```
+
+- `+0x283EB1` の直前(逆アセンブル): `cmp qword ptr [rdi+40h],0`(`data.objectReference` が有るか)→ `mov rax,[rdi]; call qword ptr [rax+0E8h]`。つまり **`TESObjectREFR` の仮想関数表の 29 番目(`GetObstacle`)を、`rdi` の参照に対して呼んでいる**。`[rdi]`(仮想関数表のポインタ)がヒープのごみを指していたので、この参照は解放ずみか、上書きされている。追記 1 の関数の呼び出し元にあたる(ID 19100 の中。メインループから、セルの参照を処理する経路)。
+- 直前の操作(Papyrus のログ): 11:21 と 11:23 に「Saving game」(セル移動時の自動セーブ)と `OnCellLoad`、11:23:48 にクラッシュ。お気に入りのグループ(問題 26〜28 の確認)を試していた時間帯。
+- Skyshim 側で疑わしい箇所: 装備の関数(`EquipItemEx` / `EquipItemById` / `UnequipItemEx`)が、`ActorEquipManager::EquipObject` の後ろの引数を「キューに入れず、その場で適用(`queueEquip = false`、`applyNow = true`)」で呼んでいた。Papyrus のスレッドから 3D の更新をその場で行うことになり、SKSE はこれをしない(SKSE の `EquipItemEx` は `(音, 外さない, false, NULL)`、`UnequipItemEx` は `(true, 着けない, true, false, NULL)`。`skyrimSE\src\skse64\skse64\PapyrusActor.cpp`)。グループの装備はこの経路を通る。
+- 対処: 引数を SKSE と同じ値にした(`src\papyrus\equip_api.cpp`)。あわせて、装備と解除の呼び出しを `EQUIP ...` の行として常に記録する(最初の 30 件)。次に落ちたとき、直前に装備があったかが分かる。
+- 原因として**確定はしていない**(再現の手順が分かっていない)。次に落ちたら、`EQUIP` の行の有無と、`diag.txt` を置いて `DIAG_MENU_EVENT` の並びを見る。
 ---
 
 ### 問題 22. Skyrim 1.7.104 で、メインスレッドのフック位置が 1.6 系と違う

@@ -94,16 +94,31 @@ namespace skyshim::papyrus
 			return form ? itemid::OfExtra(form, FindWornList(a_self, form, false)) : 0;
 		}
 
+		// 装備と解除の記録(常に出す。最初の 30 件まで)。クラッシュの直前に装備の処理があったかを、ログで確かめるため。
+		void EquipLog(const char* a_what, RE::TESForm* a_item, std::int32_t a_slot, std::int32_t a_itemId)
+		{
+			static int s_count = 0;
+			if (s_count++ >= 30) return;
+			char line[160];
+			std::snprintf(line, sizeof(line), "EQUIP %s form=%08X slot=%d itemId=%d", a_what, a_item ? a_item->GetFormID() : 0u, a_slot, a_itemId);
+			engine::LogCall(line);
+		}
+
+		// ActorEquipManager::EquipObject / UnequipObject の後ろ 4 つの引数は、SKSE の EquipItemEx / UnequipItemEx が渡す値と同じにする
+		// (装備: 音, 外さない, false, false。解除: true, 着けない, true, false)。
+		// 以前は「キューに入れず、その場で適用(applyNow = true)」で呼んでいた。Papyrus のスレッドから 3D の更新をその場で行うことになり、
+		// SKSE はこれをしない。ロード後に古い参照へアクセスして落ちる問題(問題 21)の疑いの 1 つとして、SKSE と同じ値に戻した。
 		void Equip(RE::Actor* a_actor, RE::TESForm* a_item, std::int32_t a_slot, bool a_preventUnequip, bool a_sound)
 		{
 			auto* mgr = RE::ActorEquipManager::GetSingleton();
 			if (!a_actor || !a_item || !mgr) return;
+			EquipLog("EquipItemEx", a_item, a_slot, 0);
 			if (auto* spell = a_item->As<RE::SpellItem>()) {
 				mgr->EquipSpell(a_actor, spell, HandSlot(a_slot));
 			} else if (auto* shout = a_item->As<RE::TESShout>()) {
 				mgr->EquipShout(a_actor, shout);
 			} else if (auto* object = a_item->As<RE::TESBoundObject>()) {
-				mgr->EquipObject(a_actor, object, nullptr, 1, HandSlot(a_slot), false, a_preventUnequip, a_sound, true);
+				mgr->EquipObject(a_actor, object, nullptr, 1, HandSlot(a_slot), a_sound, a_preventUnequip, false, false);
 			}
 		}
 
@@ -141,7 +156,8 @@ namespace skyshim::papyrus
 			}
 			// 一致する山が無くても、基本の名前の ID なら、名前の付いていない山(extra list なし)を装備する。
 			if (!match && itemid::OfForm(a_item) != a_itemId) return;
-			mgr->EquipObject(a_self, object, match, 1, HandSlot(a_slot), false, a_preventUnequip, a_sound, true);
+			EquipLog("EquipItemById", a_item, a_slot, a_itemId);
+			mgr->EquipObject(a_self, object, match, 1, HandSlot(a_slot), a_sound, a_preventUnequip, false, false);
 		}
 
 		void ActorUnequipItemEx(RE::Actor* a_self, RE::TESForm* a_item, std::int32_t a_slot, bool a_preventEquip)
@@ -149,7 +165,8 @@ namespace skyshim::papyrus
 			auto* mgr = RE::ActorEquipManager::GetSingleton();
 			auto* object = a_item ? a_item->As<RE::TESBoundObject>() : nullptr;
 			if (!a_self || !object || !mgr) return;
-			mgr->UnequipObject(a_self, object, nullptr, 1, HandSlot(a_slot), false, a_preventEquip, true, true);
+			EquipLog("UnequipItemEx", a_item, a_slot, 0);
+			mgr->UnequipObject(a_self, object, nullptr, 1, HandSlot(a_slot), true, a_preventEquip, true, false, nullptr);
 		}
 
 		// ---- Game / Input ----
