@@ -281,3 +281,6 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   autosave + OnCellLoad. Same family as problem 21 (dead reference). Suspect in Skyshim: EquipItemEx/EquipItemById/UnequipItemEx called ActorEquipManager::EquipObject with
   queueEquip=false, applyNow=true from the Papyrus thread (SKSE passes sound, preventUnequip, false, false / unequip: true, preventEquip, true, false). Changed to SKSE's values and
   added always-on EQUIP log lines (first 30). Not confirmed as the cause; no repro steps yet.
+- Re-run on 1.5.97 (local PC, diag.txt on, build with the SKSE-style equip flags): crafting menu, favorites group register (updateGroupData x2) and group use
+  (EQUIP EquipItemById form=00012EB7 slot=1, form=000261C0 slot=0) ran; game exited normally, no EXCEPTION. The crash of problem 21 did not reproduce (single run; not conclusive).
+  DIAG_FAV_AS at kShow now shows _leftKeycode=30/_rightKeycode=32 on 1.5.97 as well (RefreshPlatform fix).

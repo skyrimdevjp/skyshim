@@ -721,6 +721,7 @@ EXCEPTION code=C0000005 addr=000002B8B1006750 module= +0x2B8B1006750   ← ヒ�
 - Skyshim 側で疑わしい箇所: 装備の関数(`EquipItemEx` / `EquipItemById` / `UnequipItemEx`)が、`ActorEquipManager::EquipObject` の後ろの引数を「キューに入れず、その場で適用(`queueEquip = false`、`applyNow = true`)」で呼んでいた。Papyrus のスレッドから 3D の更新をその場で行うことになり、SKSE はこれをしない(SKSE の `EquipItemEx` は `(音, 外さない, false, NULL)`、`UnequipItemEx` は `(true, 着けない, true, false, NULL)`。`skyrimSE\src\skse64\skse64\PapyrusActor.cpp`)。グループの装備はこの経路を通る。
 - 対処: 引数を SKSE と同じ値にした(`src\papyrus\equip_api.cpp`)。あわせて、装備と解除の呼び出しを `EQUIP ...` の行として常に記録する(最初の 30 件)。次に落ちたとき、直前に装備があったかが分かる。
 - 原因として**確定はしていない**(再現の手順が分かっていない)。次に落ちたら、`EQUIP` の行の有無と、`diag.txt` を置いて `DIAG_MENU_EVENT` の並びを見る。
+- 2026-10-03 11:34 の再実行(1.5.97、この PC、`diag.txt` あり、装備の引数を直したビルド): クラフトメニュー → お気に入り(グループの登録 2 回 → グループの装備で `EQUIP EquipItemById` が 2 件)→ 終了。クラッシュなし。再現はしなかったが、1 回だけなので確定ではない。
 ---
 
 ### 問題 22. Skyrim 1.7.104 で、メインスレッドのフック位置が 1.6 系と違う
