@@ -248,7 +248,7 @@ Skyshim は、SKSE と同じ手順で SKSE プラグインを読み込む。SE(1
 - SE: Address Library、SSE Engine Fixes、Bug Fixes SSE、powerofthree's Tweaks、Scrambled Bugs、SSE Display Tweaks、Animation Queue Fix、Actor Limit Fix、Crash Logger
 - LE: SKSE Plugin Preloader、Crash Fixes v12、Bug Fixes、Load Game CTD Fix、Animation Limit Crash Fix LE、Hyperion Suite V5
 
-SE の 9 個のうち 6 個(SSE Engine Fixes、powerofthree's Tweaks、Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs、Crash Logger)は、1.5.97 で、読み込みと、ゲームの中でのセーブとロードまでを確認した(2026-10-04、10.8)。SSE Display Tweaks と Animation Queue Fix は、DLL が無く未確認(10.5)。Address Library はデータだけ。LE の 6 個は、DLL が無く未確認(ゲームのフォルダに、プリローダーの `d3dx9_42.dll` があるだけ)。確認の経過:
+SE の 9 個のうち 7 個(SSE Engine Fixes、powerofthree's Tweaks、Bug Fixes SSE、Actor Limit Fix、Scrambled Bugs、Crash Logger、SSE Display Tweaks)は、1.5.97 で、読み込みと、ゲームの中でのセーブとロードまでを確認した(2026-10-04 の自動の確認(10.8)と、2026-10-05 のユーザーの MO2 からの起動)。Animation Queue Fix は、DLL が無く未確認(10.5)。Address Library はデータだけ。LE の 6 個は、DLL が無く未確認(ゲームのフォルダに、プリローダーの `d3dx9_42.dll` があるだけ)。確認の経過:
 
 - SE(1.5.97): 手元にあった別のプラグイン 4 個(`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll`)を、メインメニューまで読み込めた。
 - SE(1.5.97): 目標のうち powerofthree's Tweaks 1.15.1 を、ソースからビルドして読み込めた(10.5)。プラグインのログに、修正の設置、Papyrus の関数の登録、データの読み込み後の処理が出て、メインメニューまで起動し、正常に終了した。ゲームの中での動作は未確認。
@@ -359,7 +359,7 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 | powerofthree's Tweaks 1.15.1 | `skse\po3-Tweaks` | `SKSEPlugin_Query`(1.5.97 用)または `SKSEPlugin_Version`(AE 用)、`SKSEPlugin_Load` | トランポリン(450 バイト)、Papyrus、メッセージ(`PostLoad`、`PostPostLoad`、`DataLoaded`) | なし(1.5.97 で読み込みを確認) |
 | Bug Fixes SSE 10、Actor Limit Fix、Scrambled Bugs 22(AE 用) | `SKSE64Plugins` の `main`(2024-09-22) | `SKSEPlugin_Version`(AE 用の構成だけ)と `SKSEPlugin_Load`。`SKSEPlugin_Query` は無い | トランポリン(SKSE の領域から確保)、メッセージ(`PostLoad`)。Scrambled Bugs は、セーブへの保存も使う | `main` は、この 3 個については AE 用(下の注)。セーブへの保存は未実装 |
 | Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17(1.5.97 用) | `SKSE64Plugins` のコミット `1183d0b`(2022-03-10) | `SKSEPlugin_Query`(ゲーム 1.5.39 以上を確認)と `SKSEPlugin_Load` | メッセージ、タスク、セーブへの保存(Scrambled Bugs)。トランポリンの機能は使わない | なし。ビルドして、1.5.97 で読み込みと、ゲームの中でのセーブとロードを確認した(10.8) |
-| SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | 機能はそろっているが、未確認。ビルドに要る `sse-build-resources`(説明書にある GitHub のリポジトリ)が「Repository not found」で取得できず、ビルドできない。DLL が要る |
+| SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | なし。ユーザーが MO2 に入れた配布物(0.5.25)で、1.5.97 の MO2 からの起動、メインメニュー、セーブのロードまで確認した(2026-10-05。ログに 8 個の機能の初期化、トランポリンは Skyshim の領域から確保)。ソースからのビルドは、要る `sse-build-resources` が GitHub で「Repository not found」のため、できない |
 | Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし。ビルドして、1.5.97 で読み込みを確認した(`CrashLogger.log` に `installed crash handlers`) |
 | Animation Queue Fix | (ソースなし) | 未確認 | 未確認 | 未確認 |
 | Address Library | (データだけ) | — | — | `mod_se\mods\0000(system)Address Library All in One` に、1.5.x、1.6.x、1.7.104 用がある |
@@ -482,7 +482,8 @@ build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
 - 1.7.104(Steam 版、`build-ae\skyshim_loader.exe "H:\game\steam\steamapps\common\Skyrim Special Edition"`、確認用のプラグインだけ): プリロード、割り込み 7 か所、メッセージ、セーブ(名前 `SkyshimSelfTest`、`.skse` は領域 2 つ)、ロード(名前 `SkyshimSelfTest.ess`、書いた文字列と数が読め、`ResolveFormId` が成功)まで、1.5.97 と同じ結果。終了コード 0。
   - Steam が動いていないと、ゲームは 2 秒ほどで終了し(終了コード 0x35)、Steam を起動する。Steam が起動してから、もう一度実行する。
   - 1 回目は、`coc` のあともセーブとロードが行われなかった(`PLUGIN_SAVE` が出ない)。原因は確かめていない(Steam の起動直後だった)。2 回目は成功した。`SELFTEST state mainMenu=0 player=1 cell=...` の行で、ゲームが始まっていたかを見分ける。
-- 確認していないこと: MO2 からの起動、長く遊んだときの動作、各修正が実際に効いているか、1.7.104 での目標のプラグイン。
+- ユーザーの MO2(「Skyrim Special Edition」、1.5.97、`skyrimSECK`)からの起動(2026-10-05): SkyUI 5.2 SE、Address Library、SSE Engine Fixes 7.0.20、Crash Logger 1.25.0、SSE Display Tweaks 0.5.25、Bug Fixes SSE 6(どれも配布物)。`PLUGINS_LOADED=4 of 5`(残りの 1 つは Crash Logger に付属の `msdia140.dll` で、プラグインではない)。割り込み 8 か所 `PASS`、各プラグインのログに初期化と修正の設置、SkyUI の注入、セーブのロード(`PreLoadGame` → `PostLoadGame`)まで進み、`EXCEPTION` なし。Crash Logger のクラッシュのログも無し。
+- 確認していないこと: 長く遊んだときの動作、各修正が実際に効いているか、1.7.104 での目標のプラグイン。
 
 確認用にソースからビルドした手順(作業用のフォルダに出力し、ソースのフォルダは変えない。バッチファイルに日本語のコメントを書くと、`cmd.exe` が行を取り違えて、次の行の命令が消えるので、英数字だけで書く):
 

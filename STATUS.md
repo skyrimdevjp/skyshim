@@ -489,3 +489,14 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   +0x2B3, +0x34F, +0x77, +0x17, messages 0/1/6/8, task on the main thread, SELFTEST state mainMenu=0 player=1 cell=00009732, PLUGIN_SAVE name=SkyshimSelfTest,
   co-save written (2 sections, 2,426 bytes), PLUGIN_LOAD name=SkyshimSelfTest.ess, records read back, ResolveFormId ok, kPostLoadGame, exit code 0.
   So the name offset 0xBB0 and the 6-argument load body hold on 1.7.104. Target plugins were not tried on 1.7.104.
+
+## User run through MO2 (SE 1.5.97, skyrimSECK) with distributed plugins (2026-10-05)
+- Mods enabled: SkyUI 5.2 SE, Address Library All in One, EngineFixes 7.0.20, CrashLogger 1.25.0 (+ msdia140.dll), SSE Display Tweaks 0.5.25 (2026-08-30 build),
+  Bug Fixes SSE 6 (2022-03-09 binary). Executable = build-se\skyshim_loader.exe.
+- skyshim.log: preload (EngineFixes Initialize called), PLUGIN_DIR dlls=5, all 8 message hooks PASS, PLUGINS_LOADED=4 of 5 (msdia140.dll "not an SKSE plugin"),
+  both trampoline pools used (Display Tweaks), messages PostLoad/PostPostLoad/InputLoaded/DataLoaded to 3 listeners, SkyUI translations + injection,
+  PLUGIN_LOAD Autosave1_..., PreLoadGame, no co-save for that save (no plugin registered serialization -> none written earlier, as designed), PostLoadGame,
+  SkyUI widgets loading. No EXCEPTION, no Crash Logger crash log, no WER event. An autosave written at 07:33 shows the user had played in an earlier launch.
+- Plugin logs: EngineFixes full patch list + DataLoaded fixes ("time to main menu 20608"), SSEDisplayTweaks "8 driver(s) initialized", present hook, framerate
+  limiter, CrashLogger "installed crash handlers", BugFixesSSE "Initialized".
+- SSE Display Tweaks is therefore verified with the user's binary (source cannot be built: helper repo missing). Remaining SE target: Animation Queue Fix (no DLL).
