@@ -500,3 +500,10 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Plugin logs: EngineFixes full patch list + DataLoaded fixes ("time to main menu 20608"), SSEDisplayTweaks "8 driver(s) initialized", present hook, framerate
   limiter, CrashLogger "installed crash handlers", BugFixesSSE "Initialized".
 - SSE Display Tweaks is therefore verified with the user's binary (source cannot be built: helper repo missing). Remaining SE target: Animation Queue Fix (no DLL).
+
+## Can the four plugins be merged into Skyshim? (2026-10-05, BUILD.md 10.9)
+- User asked whether Engine Fixes, Crash Logger, Display Tweaks and Bug Fixes SSE could be integrated into Skyshim from source.
+- Engine Fixes: MIT, ~4.7k lines, po3 CommonLibSSE fork (REX::TOML), tbb/safetyhook/xbyak/boost-regex/toml11 -> possible but days of porting for no functional gain.
+  Crash Logger: GPL-3.0-or-later (COPYING) -> merging would make Skyshim GPL; heavy deps. Display Tweaks: MIT but depends on sse-build-resources (repo gone) and the
+  SKSE64 SDK headers -> not possible. Bug Fixes SSE: no license in the repo -> cannot copy; only a clean re-implementation of its 3 fixes would be possible.
+- Recommendation recorded: keep them as separately loaded DLLs (the host + preload already cover their needs); "bundle" or "build together" if one package is wanted.

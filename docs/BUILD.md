@@ -492,3 +492,21 @@ build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
   `msbuild <名前>.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:PostBuildEventUseInBuild=false /p:VcpkgEnabled=false`。
   `/DFMT_CONSTEVAL=` が無いと、新しいコンパイラでは `error C7595`(書式文字列の検査)で止まる。設定(`<名前>.json`)は DLL と同じフォルダに置く。ログ(`<名前>.log`)も、そこにできる。
 - Crash Logger SSE: `git submodule update --init --recursive` のあと、`set VCPKG_ROOT=E:\work\work_skyrim\src\skse\vcpkg`、`cmake --preset Release-MSVC`、`cmake --build build\release-msvc`。ビルドのフォルダは、ソースのフォルダの中でないと設定でエラーになる(`build*/` は git の対象外)。
+
+### 10.9 プラグインのソースを Skyshim に取り込めるか(2026-10-05 に調べた)
+
+ユーザーの問い: SSE Engine Fixes、Crash Logger、SSE Display Tweaks、Bug Fixes SSE を Skyshim に統合できるか。ソースのライセンス、大きさ、依存を見た結果。
+Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\CommonLibSSE-NG-MIT` だけが MIT)。
+
+| プラグイン | ライセンス | 自前のソース | 依存 | ソースの取り込み |
+|---|---|---|---|---|
+| SSE Engine Fixes 7.0.20 | MIT(aers) | 76 ファイル、約 4,700 行 | powerof3 版の CommonLibSSE(`REX::TOML` など)、tbb(メモリ割り当ての差し替え)、safetyhook、xbyak、boost-regex、toml11、simpleini、spdlog | 法的には可能。技術的には、CommonLib の版の違い(Skyshim の CommonLibSSE-NG に `REX::TOML` は無い)と、tbb などの依存をすべて Skyshim に持ち込む必要がある。数日の作業で、得られるものは DLL を読み込む今の形と同じ |
+| Crash Logger 1.25.0 | GPL-3.0 以降(`COPYING`) | 28 ファイル、約 9,900 行 | CommonLibSSE-NG、zydis / zycore、boost-stacktrace、infoware、DIA SDK(`msdia140.dll`)、directxtk、openvr | 取り込むと、Skyshim 全体を GPL で配ることになる。別の DLL として読み込む今の形なら、ライセンスは混ざらない |
+| SSE Display Tweaks 0.5.25 | MIT(SlavicPotato) | 43 ファイル、約 8,200 行 | SKSE64 の SDK のヘッダー、`sse-build-resources`(`ext/ISKSE.h`、`IConfig`、`ILog`、`IAL`、`Patching`、`JITASM`、`ID3D11` など)、DirectXTK | 不可能。土台の `sse-build-resources` が GitHub で「Repository not found」で手に入らず、ソースの半分が無い。SKSE64 の SDK のヘッダーにも依存する |
+| Bug Fixes SSE 6 | ライセンスの表示なし(KernalsEgg。元は meh321 の .NET Script Framework 版) | 本体 16 ファイル、636 行。ほかに KernalsEgg の `Shared`(ゲームの構造体の定義。約 67,000 行)に依存 | fmt、nlohmann-json | 許諾が無いので、コードを写せない。3 つの修正(魔法効果の条件、移動速度、話術の経験値)を、Skyshim で自前に作り直すなら可能だが、アドレスの特定からやり直す |
+
+結論:
+
+- 4 つとも、ソースを Skyshim の中に取り込む形の統合は、勧めない。Engine Fixes だけが法的・技術的に可能だが、作業に見合う利点が無い。
+- 「1 つにまとめる」なら、別の DLL のまま一緒に配る(MIT の 2 つはそのまま配れる。GPL の Crash Logger はライセンス文と入手先を添える。Bug Fixes SSE は作者の許可が要る)か、Skyshim のビルドで一緒にビルドする(Engine Fixes と Crash Logger は可能。Display Tweaks は土台が無く不可能)。
+- Skyshim は、これらが要る SKSE の機能(プリロードを含む)を持っているので、別の DLL のままで動く。
