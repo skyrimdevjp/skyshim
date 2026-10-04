@@ -507,3 +507,14 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   Crash Logger: GPL-3.0-or-later (COPYING) -> merging would make Skyshim GPL; heavy deps. Display Tweaks: MIT but depends on sse-build-resources (repo gone) and the
   SKSE64 SDK headers -> not possible. Bug Fixes SSE: no license in the repo -> cannot copy; only a clean re-implementation of its 3 fixes would be possible.
 - Recommendation recorded: keep them as separately loaded DLLs (the host + preload already cover their needs); "bundle" or "build together" if one package is wanted.
+
+## Distribution package (2026-10-05)
+- User decided: ship the plugins as separate DLLs together with Skyshim (not merged, BUILD.md 10.9). scripts\make_package.ps1 builds
+  dist\Skyshim-SE-1.5.97-<date>\ (+zip): Skyshim\ (loader, dll), Data\Scripts\ (13 .pex from build-se\Scripts, built with the SE Papyrus compiler),
+  Data\SKSE\Plugins\ (Engine Fixes 7.0.20 x4 files, CrashLogger.dll + msdia140.dll 1.25.0, SSEDisplayTweaks.dll + ini 0.5.25; copied from the user's MO2 mod folders),
+  licenses\ (EngineFixes MIT, CrashLogger GPL-3.0 COPYING + NOTICE with tag v1.25.0 / commit f039ed1 and a source offer, Display Tweaks MIT, CommonLibSSE-NG MIT),
+  README.txt (contents, licenses, not included: Address Library / SkyUI / Bug Fixes SSE / EF Part 2, MO2 install, logs). Skyshim's own license is still undecided
+  (no LICENSE in the repo; README says so). dist\ is gitignored. build_pex.ps1 -Out now resolves relative paths before changing directory.
+- Verified: the packaged loader/dll/plugins (+ test plugin) pass the self-test on 1.5.97 (4 of 5 loaded, start/save/load, exit 0); also EF+DT, EF+CL and DT alone.
+  One earlier package run did not get past `coc` (no SELFTEST state line); not reproduced in 4 later runs. Same flakiness as the first AE attempt; cause unknown.
+- Display Tweaks hooks inside the same function as Skyshim's main-thread pump (ID 35565, at +0x5E3 and +0x366 vs our +0x748); no conflict observed.
