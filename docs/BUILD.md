@@ -510,3 +510,21 @@ Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\C
 - 4 つとも、ソースを Skyshim の中に取り込む形の統合は、勧めない。Engine Fixes だけが法的・技術的に可能だが、作業に見合う利点が無い。
 - 「1 つにまとめる」なら、別の DLL のまま一緒に配る(MIT の 2 つはそのまま配れる。GPL の Crash Logger はライセンス文と入手先を添える。Bug Fixes SSE は作者の許可が要る)か、Skyshim のビルドで一緒にビルドする(Engine Fixes と Crash Logger は可能。Display Tweaks は土台が無く不可能)。
 - Skyshim は、これらが要る SKSE の機能(プリロードを含む)を持っているので、別の DLL のままで動く。
+
+## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
+
+ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。
+
+```
+.\scripts\build_pex.ps1 -Compiler "<Creation Kit>\Papyrus Compiler\PapyrusCompiler.exe" -VanillaSource "<ゲーム>\Data\Source\Scripts" -Out ".\build-se\Scripts"
+.\scripts\make_package.ps1 -Zip
+```
+
+- 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
+- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Engine Fixes の 4 ファイル、Crash Logger の `CrashLogger.dll` と `msdia140.dll`、SSE Display Tweaks の DLL と ini)、`licenses\`、`README.txt`。
+- プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-EngineFixesDir`、`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
+- ライセンス文は、ソースのリポジトリ(`E:\work\work_skyrim\src`)から写す: Engine Fixes の `LICENSE`(MIT)、Crash Logger の `COPYING`(GPL-3.0)、Display Tweaks の `LICENSE`(MIT)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。Crash Logger には、GPL のためにソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` を添える。
+- Skyshim 自身のライセンスは、リポジトリに `LICENSE` を置くと `licenses\Skyshim-LICENSE.txt` として入る。無いときは、`README.txt` に「未定」と書く(配る前に決める)。
+- 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の Part 2(`d3dx9_42.dll`。Skyshim がプリロードするので要らない)。
+- `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所、確認した範囲を書く(スクリプトが生成する)。
+- `scripts\build_pex.ps1` の `-Out` は、相対パスでもよい(2026-10-05 に、作業フォルダを移す前に絶対パスへ直すようにした。それまでは、相対パスだと検証で別の場所を見て止まった)。

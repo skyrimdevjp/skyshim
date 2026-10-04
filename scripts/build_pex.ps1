@@ -35,6 +35,8 @@ function Remove-Comments([string] $path) {
 }
 $here = $PSScriptRoot
 $startDir = Get-Location
+# 出力先は絶対パスにする(この先で作業フォルダを移すので、相対パスだと、コンパイルの出力と検証で別の場所を指す)。
+$Out = [IO.Path]::GetFullPath((Join-Path $startDir $Out))
 $work = Join-Path ([IO.Path]::GetTempPath()) ("skyshim_psc_" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work, $Out | Out-Null
 

@@ -20,3 +20,6 @@ compile_commands.json
 
 # 実行時に作られるログ(ローダーが build 内に書く)
 loader.log
+
+# 配布物(scripts\make_package.ps1 の出力)
+dist/
