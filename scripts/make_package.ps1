@@ -73,7 +73,8 @@ Copy-Item (Need (Join-Path $SourceRoot 'CrashLoggerSSE\COPYING')) (Join-Path $li
 Copy-Item (Need (Join-Path $SourceRoot 'SSEDisplayTweaks\LICENSE')) (Join-Path $lic 'SSEDisplayTweaks-LICENSE.txt')
 Copy-Item (Need (Join-Path $repo 'third_party\CommonLibSSE-NG-MIT\LICENSE')) (Join-Path $lic 'CommonLibSSE-NG-LICENSE.txt')
 $skyshimLicense = Join-Path $repo 'LICENSE'
-$skyshimLicenseNote = if (Test-Path $skyshimLicense) { Copy-Item $skyshimLicense (Join-Path $lic 'Skyshim-LICENSE.txt'); 'licenses\Skyshim-LICENSE.txt を参照' } else { '未定(リポジトリに LICENSE が無い。配る前に決めて、licenses\Skyshim-LICENSE.txt を入れる)' }
+# Skyshim は配布者の独自のソース。オープンソースのライセンスは付けない(リポジトリに LICENSE を置けば、それを入れる)。
+$skyshimLicenseNote = if (Test-Path $skyshimLicense) { Copy-Item $skyshimLicense (Join-Path $lic 'Skyshim-LICENSE.txt'); 'licenses\Skyshim-LICENSE.txt を参照' } else { '配布者の独自のソース(オープンソースのライセンスではない)。使っている CommonLibSSE-NG は MIT ライセンス' }
 
 $crashLoggerCommit = ''
 try { $crashLoggerCommit = (git -C (Join-Path $SourceRoot 'CrashLoggerSSE') rev-list -n 1 v1.25.0 2>$null) } catch {}

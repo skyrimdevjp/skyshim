@@ -524,7 +524,7 @@ Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\C
 - 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Engine Fixes の 4 ファイル、Crash Logger の `CrashLogger.dll` と `msdia140.dll`、SSE Display Tweaks の DLL と ini)、`licenses\`、`README.txt`。
 - プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-EngineFixesDir`、`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
 - ライセンス文は、ソースのリポジトリ(`E:\work\work_skyrim\src`)から写す: Engine Fixes の `LICENSE`(MIT)、Crash Logger の `COPYING`(GPL-3.0)、Display Tweaks の `LICENSE`(MIT)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。Crash Logger には、GPL のためにソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` を添える。
-- Skyshim 自身のライセンスは、リポジトリに `LICENSE` を置くと `licenses\Skyshim-LICENSE.txt` として入る。無いときは、`README.txt` に「未定」と書く(配る前に決める)。
+- Skyshim 自身は、配布者(ユーザー)の独自のソースで、オープンソースのライセンスは付けない(ユーザーの判断、2026-10-05)。`README.txt` にはそう書き、使っている CommonLibSSE-NG の MIT のライセンス文だけを添える。リポジトリに `LICENSE` を置いた場合は、それを `licenses\Skyshim-LICENSE.txt` として入れる。
 - 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の Part 2(`d3dx9_42.dll`。Skyshim がプリロードするので要らない)。
 - `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所、確認した範囲を書く(スクリプトが生成する)。
 - `scripts\build_pex.ps1` の `-Out` は、相対パスでもよい(2026-10-05 に、作業フォルダを移す前に絶対パスへ直すようにした。それまでは、相対パスだと検証で別の場所を見て止まった)。
