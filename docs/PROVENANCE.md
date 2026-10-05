@@ -51,6 +51,21 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
   - 手順と、メッセージを送る場所: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。ユーザーが置いたもの。1.6.1170 用)の `PluginManager.cpp`、`Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h`。アドレスは、Address Library で ID に直して使う(`docs\BUILD.md` の 10.6)。
   - 目標のプラグインのソース(`E:\work\work_skyrim\src` の `EngineFixesSkyrim64`、`skse\po3-Tweaks`、`SKSE64Plugins`、`SSEDisplayTweaks`、`CrashLoggerSSE`。ユーザーが置いたもの): SKSE に何を求めるかの確認と、確認用のビルドだけに使う(`docs\BUILD.md` の 10.5)。
 
+## SSE Engine Fixes の取り込み(`src\enginefixes\`、2026-10-05)
+
+ユーザーの指示(2026-10-05): 「SSE Engine Fixes 7.0.20 と同等の機能を Skyshim に組み込む。ソースは `E:\work\work_skyrim\src\EngineFixesSkyrim64` を参考にする」。
+これまでの「プラグインのコードは写さない」は、SKSE、GPL のもの、ライセンスの表示が無いものの話。Engine Fixes は MIT ライセンスで、著作権表示と許諾文を付ければ取り込める。
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/aers/EngineFixesSkyrim64` のコミット `ab19f32840ca3cf3fe8271c54b6378085e392275`(2025-09-28、`7.0.19-2-gab19f32`、`vcpkg.json` の版は 7.0.20)。手元の `E:\work\work_skyrim\src\EngineFixesSkyrim64`(ユーザーが置いたもの) |
+| ライセンス | MIT(`Copyright 2025 aers`)。ライセンス文を `src\enginefixes\LICENSE` に置いた。配布物にも入れる(`licenses\EngineFixes-LICENSE.txt`) |
+| そのまま写したファイル | `src\fixes\*`、`src\memory\*`、`src\patches\*`、`src\warnings\*`、`src\clean_cosaves.*`(74 ファイル)。変えた所には `// Skyshim:` の注記を付けた |
+| 書き直したファイル | `PCH.h`(共通ヘッダー)、`settings.h` と `settings.cpp`(元は powerof3 版 CommonLibSSE の `REX::TOML`。キーの名前と既定値は元と同じで、読み取りは自前)、`Version.h`、`enginefixes.h` と `enginefixes.cpp`(元の `main.cpp`。SKSE プラグインの公開関数の代わりに、Skyshim から呼ぶ入口にした) |
+| 写したあとで変えた所 | `clean_cosaves.cpp`(boost::regex の代わりに拡張子の比較)、`fixes\double_perk_apply.h`(SKSE のタスクの代わりに Skyshim のメインスレッドの処理)、`patches\save_added_sound_categories.cpp`(SimpleIni の代わりに自前の ini の読み書き)。ほかは、ビルドを通すための最小の修正(`docs\BUILD.md` の 10.11 に一覧) |
+| 対象 | Skyrim SE 1.5.97 だけ。元の AE 側のオフセット(`VAR_NUM` の 2 番目、`#ifdef SKYRIM_AE`)は 1.6.1170 用で、Skyshim の AE 用のビルドの対象(1.7.104)では確かめていないので、AE 用のビルドには入れない |
+| 追加の依存(vcpkg、`vcpkg.json`) | xbyak(BSD-3-Clause)、safetyhook(BSL-1.0)と、それが使う zydis / zycore(MIT)、oneTBB(Apache-2.0。メモリの割り当てと、フォームのキャッシュのハッシュ表)。元が使う boost-regex、simpleini、toml11 は使わない |
+
 ## Skyrim LE 用(2026-10-03 から)
 
 | 参照元 | 場所 | 使い方 |

@@ -13,6 +13,9 @@
 #include "plugins/plugin_host.h"
 #include "plugins/plugin_win.h"
 #include "crash/crash_log.h"
+#if defined(SKYSHIM_ENGINE_FIXES)
+#include "enginefixes/enginefixes.h"
+#endif
 
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
@@ -155,6 +158,64 @@ namespace
 	// 公開関数 Initialize を呼ぶ。SSE Engine Fixes の Part 2(ゲームのフォルダに置く d3dx9_42.dll)と同じ役目。
 	// メモリの割り当て処理を差し替える修正は、ゲームが最初の割り当てをする前に入れる必要があるため、この時点で呼ぶ。
 	// ゲームのフォルダに d3dx9_42.dll があるときは、そちらがプリロードするので、何もしない(Initialize を 2 回呼ばない)。
+	// 取り込んだ SSE Engine Fixes(src/enginefixes。1.5.97 用)が有効か。有効なら、外部の EngineFixes.dll は読み込まない(同じ場所を 2 回書き換えない)。
+	bool g_engineFixes = false;
+	constexpr const wchar_t* kEngineFixesDll = L"EngineFixes.dll";
+
+#if defined(SKYSHIM_ENGINE_FIXES)
+	void EngineFixesMessage(skyshim::plugins::Message a_type)
+	{
+		if (a_type == skyshim::plugins::kDataLoaded) skyshim::enginefixes::OnDataLoaded();
+		else if (a_type == skyshim::plugins::kPostLoadGame) skyshim::enginefixes::OnPostLoadGame();
+	}
+
+	bool FileInPluginDirs(const std::filesystem::path& a_gameDir, const wchar_t* a_name)
+	{
+		std::error_code ec;
+		if (std::filesystem::exists(a_gameDir / L"Data" / L"SKSE" / L"Plugins" / a_name, ec)) return true;
+		wchar_t extra[MAX_PATH]{};
+		return GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH) && std::filesystem::exists(std::filesystem::path(extra) / a_name, ec);
+	}
+#endif
+
+	// 取り込んだ SSE Engine Fixes を入れる。Engine Fixes のプリロードと同じく、ゲームの静的な初期化より前に行う
+	// (メモリの割り当て処理の差し替えは、ゲームが最初の割り当てをする前でなければならない)。
+	// 止める方法: ログのフォルダに noenginefixes.txt を置くか、環境変数 SKYSHIM_NO_ENGINE_FIXES を設定する(そのときは、外部の EngineFixes.dll が今までどおり読み込まれる)。
+	void PreloadEngineFixes()
+	{
+#if defined(SKYSHIM_ENGINE_FIXES)
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noenginefixes.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_ENGINE_FIXES", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("ENGINE_FIXES=off (noenginefixes.txt=%d SKYSHIM_NO_ENGINE_FIXES=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+
+		std::wstring exe;
+		const Ver v = ExeVersion(exe);
+		if (!(v.a == 1 && v.b == 5 && v.c == 97)) { Log("ENGINE_FIXES=off (built-in Engine Fixes supports 1.5.97 only; runtime %u.%u.%u.%u)", v.a, v.b, v.c, v.d); return; }
+		const auto gameDir = std::filesystem::path(exe).parent_path();
+		if (!std::filesystem::exists(gameDir / L"Data" / L"SKSE" / L"Plugins" / L"version-1-5-97-0.bin", ec)) { Log("ENGINE_FIXES=off (Address Library version-1-5-97-0.bin not found)"); return; }
+		// ゲームのフォルダのプリローダー(d3dx9_42.dll)が外部の EngineFixes.dll を読み込む構成では、そちらに任せる。
+		if (skyshim::plugins::win::HasPreloaderDll() && FileInPluginDirs(gameDir, kEngineFixesDll)) {
+			Log("ENGINE_FIXES=off (d3dx9_42.dll in the game folder preloads the external EngineFixes.dll)");
+			return;
+		}
+
+		// Address Library と設定ファイル(Data\SKSE\Plugins\EngineFixes.toml)を、ゲームのフォルダからの相対パスで読む。
+		SetCurrentDirectoryW(gameDir.c_str());
+		try {
+			g_engineFixes = skyshim::enginefixes::Preload(&Log, g_logDir.c_str());
+		} catch (...) {
+			Log("ENGINE_FIXES=FAIL (exception while installing)");
+		}
+		if (g_engineFixes) {
+			skyshim::plugins::AddInternalListener(&EngineFixesMessage);
+			skyshim::plugins::SetSkipped(kEngineFixesDll, "built-in Engine Fixes is active");
+		}
+#else
+		Log("ENGINE_FIXES=off (not built for this runtime)");
+#endif
+	}
+
 	void PreloadPlugins()
 	{
 		if (PluginsDisabled()) return;
@@ -168,6 +229,14 @@ namespace
 		if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) {
 			const auto more = win::ListPreloadDlls(extra);
 			dlls.insert(dlls.end(), more.begin(), more.end());
+		}
+		// 取り込んだ Engine Fixes が有効なら、外部の EngineFixes.dll はプリロードしない。
+		if (g_engineFixes) {
+			std::erase_if(dlls, [](const std::wstring& a_dll) {
+				if (_wcsicmp(a_dll.substr(a_dll.find_last_of(L'\\') + 1).c_str(), kEngineFixesDll) != 0) return false;
+				Log("PLUGIN_PRELOAD file=EngineFixes.dll status=skipped (built-in Engine Fixes is active)");
+				return true;
+			});
 		}
 		if (dlls.empty()) return;
 		if (win::HasPreloaderDll()) {
@@ -264,7 +333,7 @@ namespace
 	int __cdecl Hook_initterm_e(void* a_first, void* a_last)
 	{
 		static bool once = false;
-		if (!once) { once = true; PreloadPlugins(); }
+		if (!once) { once = true; PreloadEngineFixes(); PreloadPlugins(); }
 		return g_origInitTermE(a_first, a_last);
 	}
 

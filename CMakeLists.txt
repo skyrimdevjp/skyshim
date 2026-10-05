@@ -16,6 +16,9 @@ if(SKYSHIM_LE)
 	return()
 endif()
 
+# CommonLib 本体は、Xbyak なしでビルドする(SE 用と AE 用で、同じ設定のまま使う)。取り込んだ SSE Engine Fixes(src/enginefixes)だけが
+# Xbyak を使い、Xbyak のコードを中継メモリ(Trampoline)に置く関数の本体は、そちらの側で持つ(enginefixes.cpp)。
+set(SKSE_SUPPORT_XBYAK OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/CommonLibSSE-NG-MIT CommonLibSSE EXCLUDE_FROM_ALL)
 
 # Engine-independent smoke test (runs without Skyrim).
@@ -29,6 +32,28 @@ add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.c
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
 target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor)
 target_compile_definitions(skyshim PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
+
+# SSE Engine Fixes 7.0.20(aers、MIT)を取り込んだもの(src/enginefixes。出所は docs/PROVENANCE.md)。
+# 1.5.97 用だけ。元の AE 側のオフセットは 1.6.1170 用で、Skyshim の AE 用のビルドの対象(1.7.104)では確かめていないので、入れない。
+if(NOT SKYRIM_SUPPORT_AE)
+	find_package(xbyak CONFIG REQUIRED)
+	find_package(safetyhook CONFIG REQUIRED)
+	find_package(TBB CONFIG REQUIRED)
+	add_library(skyshim_enginefixes STATIC
+		src/enginefixes/enginefixes.cpp src/enginefixes/settings.cpp src/enginefixes/clean_cosaves.cpp
+		src/enginefixes/fixes/fixes.cpp
+		src/enginefixes/memory/allocator.cpp src/enginefixes/memory/memory.cpp
+		src/enginefixes/patches/patches.cpp src/enginefixes/patches/save_added_sound_categories.cpp
+		src/enginefixes/patches/tree_lod_reference_caching.cpp src/enginefixes/patches/waterflow_animation.cpp
+		src/enginefixes/warnings/warnings.cpp)
+	target_include_directories(skyshim_enginefixes PRIVATE src/enginefixes src)
+	target_precompile_headers(skyshim_enginefixes PRIVATE src/enginefixes/PCH.h)
+	target_compile_options(skyshim_enginefixes PRIVATE /utf-8 /permissive- /Zc:preprocessor)
+	target_compile_definitions(skyshim_enginefixes PRIVATE _UNICODE SKSE_SUPPORT_XBYAK=1)
+	target_link_libraries(skyshim_enginefixes PRIVATE CommonLibSSE::CommonLibSSE xbyak::xbyak safetyhook::safetyhook TBB::tbb TBB::tbbmalloc)
+	target_link_libraries(skyshim PRIVATE skyshim_enginefixes)
+	target_compile_definitions(skyshim PRIVATE SKYSHIM_ENGINE_FIXES=1)
+endif()
 
 # プラグインの読み込みとプリロードを確かめるための、最小の SKSE プラグイン。ゲームには入れない。
 # 環境変数 SKYSHIM_PLUGIN_DIR に <ビルドのフォルダ>\test_plugins を指定して起動すると、読み込まれる(docs/BUILD.md の 10.7)。

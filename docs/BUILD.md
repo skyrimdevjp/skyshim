@@ -510,7 +510,7 @@ Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\C
 - 4 つとも、ソースを Skyshim の中に取り込む形の統合は、勧めない。Engine Fixes だけが法的・技術的に可能だが、作業に見合う利点が無い。
 - 「1 つにまとめる」なら、別の DLL のまま一緒に配る(MIT の 2 つはそのまま配れる。GPL の Crash Logger はライセンス文と入手先を添える。Bug Fixes SSE は作者の許可が要る)か、Skyshim のビルドで一緒にビルドする(Engine Fixes と Crash Logger は可能。Display Tweaks は土台が無く不可能)。
 - Skyshim は、これらが要る SKSE の機能(プリロードを含む)を持っているので、別の DLL のままで動く。
-- その後のユーザーの方針(2026-10-05): Crash Logger は同梱せず、同等の記録を Skyshim 自身が書く(10.10)。Engine Fixes と Display Tweaks は、別の DLL のまま一緒に配る(11)。
+- その後のユーザーの方針(2026-10-05): Crash Logger は同梱せず、同等の記録を Skyshim 自身が書く(10.10)。Engine Fixes は、ソースを取り込んで内蔵した(10.11。上の表の「数日の作業」という見込みは外れで、合わない所は少なかった)。Display Tweaks は、別の DLL のまま一緒に配る(11)。
 
 ### 10.10 クラッシュの記録(SE/AE。`crash-<日時>.log`)
 
@@ -527,6 +527,48 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
   確認(2026-10-05、1.5.97。ユーザーが Crash Logger の MOD フォルダに置いた `SkyrimSE.pdb` を `SKYSHIM_PLUGIN_DIR` のフォルダに写して): 経路が `SkyrimSE.exe+0x5B373D Main::Update_1405B2FF0+0x74D` → `Main::MainLoop+0x124` → `WinMain+0x35` → `_scrt_common_main_seh+0x11E` になり、DLL の一覧に `pdb=<パス>\SkyrimSE.pdb` が付いた。MO2 では、その `.pdb` を入れた MOD が有効なら、`Data\SKSE\Plugins` 越しに見える(`CRASH_SYMBOL_DIR=... (SkyrimSE.pdb found)`)。
 - Crash Logger との差(できないこと): `.pdb` の自動のダウンロードは無い。例外の命令の逆アセンブルは無い。
 
+### 10.11 SSE Engine Fixes の内蔵(SE 1.5.97 だけ。`src\enginefixes\`)
+
+ユーザーの方針(2026-10-05): SSE Engine Fixes 7.0.20 と同等の機能を、Skyshim に組み込む。Engine Fixes は MIT ライセンスなので、ソース(`E:\work\work_skyrim\src\EngineFixesSkyrim64`、コミット `ab19f32`)をそのまま取り込んだ(出所と変えた所は `docs\PROVENANCE.md`)。
+10.9 では「数日の作業で、利点が無い」と書いたが、見込みが違っていた: Skyshim の CommonLibSSE-NG のスナップショットに、Engine Fixes が使う書き換えの関数(`REL::Relocation` の `write_call`、`write_branch`、`replace_func`、`write_vfunc`、`write_fill`)がすでにあり、名前が合わない所は 5 か所だけだった。
+
+- 入っているもの: 元と同じ。メモリの割り当ての差し替え 5 個(メモリマネージャ、ScrapHeap、Scaleform、描画パスのキャッシュ、Havok。割り当ては tbbmalloc)、パッチ 14 個、修正 39 個、警告(参照ハンドルの数、テクスチャの読み込み失敗、経路の事前計算)、co-save の掃除。既定値も元と同じ。
+- いつ入れるか: 元の「プリロード」と同じ、ゲームの静的な初期化の前(`_initterm_e` の割り込み。`runtime.cpp` の `PreloadEngineFixes` → `enginefixes::Preload`)。メモリの割り当ての差し替えは、ゲームが最初の割り当てをする前でなければならない。プラグインのプリロード(10.7)より先に行う。
+- `DataLoaded`(セーブ画面のスクリーンショット、木の反射、視差の修正、音量の読み込み、ハンドル数の警告)と `PostLoadGame`(警告)は、プラグイン用のメッセージの割り込み(10.6)から、Skyshim の中の受け口(`plugins::AddInternalListener`)で受ける。プラグインが 1 つも無くても、割り込みを設置して届ける(`PLUGIN_MESSAGE DataLoaded listeners=0 internal=1`)。
+- 設定: `Data\SKSE\Plugins\EngineFixes.toml` と、それを上書きする `EngineFixesCustom.toml`(元と同じ場所、同じキー。無ければ既定値)。読み取りは自前(`settings.cpp`。`[セクション]`、`キー = 値`、`#` のコメントだけに対応)。
+- ログ: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\EngineFixes.log`(元は `SKSE\EngineFixes.log`)。`skyshim.log` には `ENGINE_FIXES=PASS (built-in SSE Engine Fixes 7.0.20; settings files=<読めた数>; log=EngineFixes.log)`。
+- 外部の `EngineFixes.dll` との関係: 内蔵が有効なら、`EngineFixes.dll` はプリロードも読み込みもしない(`PLUGIN_PRELOAD file=EngineFixes.dll status=skipped (built-in Engine Fixes is active)`、`PLUGIN file=EngineFixes.dll status=skipped (...)`)。同じ場所を 2 回書き換えないため。ゲームのフォルダにプリローダー(`d3dx9_42.dll`)と `EngineFixes.dll` の両方があるときは、プリローダーが読み込むので、内蔵は止まる(`ENGINE_FIXES=off (d3dx9_42.dll ...)`)。
+- 止め方: ログのフォルダに `noenginefixes.txt`(中身は空)を置くか、環境変数 `SKYSHIM_NO_ENGINE_FIXES` を設定する(`ENGINE_FIXES=off`。`EngineFixes.dll` があれば、今までどおり読み込む)。`noplugins.txt` とは別で、プラグインを止めても内蔵の Engine Fixes は動く。個々の修正は `EngineFixes.toml` で切り替える。
+- 対象の版: 1.5.97 だけ。AE 用のビルド(1.7.104)には入れていない(`ENGINE_FIXES=off (not built for this runtime)`)。元の AE 側のオフセットは 1.6.1170 用で、1.7.104 の実行ファイルで 1 つずつ確かめる必要がある(書き換えは約 100 か所)。
+- ビルド: `vcpkg.json` に xbyak、safetyhook、tbb を足した(初回の設定のときに vcpkg がビルドする。数分)。`skyshim_enginefixes`(静的ライブラリ。専用のプリコンパイル済みヘッダー `src\enginefixes\PCH.h`)を作り、`skyshim.dll` にリンクする(SE 用だけ。`SKYSHIM_ENGINE_FIXES=1`)。`skyshim.dll` は 0.9 MB から 1.9 MB になる。メモリの残りが少ない PC では、並列の数を減らす(問題 41)。
+
+元との違い(ビルドを通すための修正と、SKSE の代わり。動作は同じ):
+
+| 場所 | 元 | Skyshim |
+|---|---|---|
+| 入口(`main.cpp` → `enginefixes.cpp`) | SKSE プラグインの `Initialize`、`SKSEPlugin_Load`、メッセージの受け口 | `Preload`、`OnDataLoaded`、`OnPostLoadGame`(Skyshim から呼ぶ)。「プリロードされていない」のエラーの箱は無い |
+| 設定(`settings.h`) | `REX::TOML`(powerof3 版 CommonLibSSE) | 自前の読み取り(`settings.cpp`)。キーと既定値は同じ |
+| `fixes\double_perk_apply.h` | `SKSE::GetTaskInterface()->AddTask` | `skyshim::mainthread::Post`(Skyshim のメインスレッドの処理) |
+| `clean_cosaves.cpp` | boost::regex(`.*\.skse$`) | 拡張子の比較 |
+| `patches\save_added_sound_categories.cpp` | SimpleIni | 自前の ini(同じ書式。`[esp の名前]`、`<フォーム ID> = <音量>`) |
+| `fixes\bslightingshaderproperty_shadowmap.h` | `unk0D8`、`properties[0]` | `volumetricShadowUtilityPasses`、`alphaProperty`(CommonLibSSE-NG での名前。同じ位置) |
+| `fixes\texture_load_crash.h` | `NiSourceTexture::unk40`、`BSGraphics::Texture::unk20` | `resourceStream`、+0x20 への 32 ビットの書き込み(幅は、配布物の `EngineFixes.dll` の逆アセンブル `mov dword ptr [rax+20h],1` で確かめた) |
+| `memory\renderpass_cache.h` | `unk20` | `shadowLightCount`(同じ位置。直前に全体を 0 で埋めているので、幅の違いは影響しない) |
+| `warnings\warnings.cpp` | `handleEntryBits & (1 << 26)` | `handleEntryBits.underlying() & (1 << 26)` |
+| Xbyak | CommonLib を `SKSE_SUPPORT_XBYAK` 付きでビルド | CommonLib 本体は Xbyak なしのまま(SE 用と AE 用で同じ設定)。`Trampoline::allocate(Xbyak::CodeGenerator&)` の本体を `enginefixes.cpp` に持つ(CommonLib の同じ関数と同じ内容) |
+| tbb | 独自の vcpkg の port(一部の関数の公開を足したもの。ソースでは使っていない) | vcpkg の標準の tbb 2022.3.0 |
+| ログ | `SKSE\EngineFixes.log` | `Skyshim\EngineFixes.log` |
+
+確認(2026-10-05、1.5.97、ゲームのフォルダからの自動の確認 `SKYSHIM_SELFTEST`):
+
+- 内蔵だけ: `ENGINE_FIXES=PASS`。`Skyshim\EngineFixes.log`(57 行)の「installed ...」の行が、配布物の `EngineFixes.dll` 7.0.20 のログと 1 行も違わない(違うのは、先頭の行、設定ファイルの数の行、`EngineFixes SKSE Load` が無いこと、起動の時間)。ゲームの開始、セーブ、ロードまで通り、終了コード 0。
+- 内蔵 + 目標のプラグイン 5 個(Actor Limit Fix、Bug Fixes SSE、Crash Logger、powerofthree's Tweaks、Scrambled Bugs)+ フォルダにある外部の `EngineFixes.dll`: DLL は `skipped`、`PLUGINS_LOADED=5 of 5`、セーブ(co-save あり)とロードまで通った。
+- 設定ファイル: `bVerboseLogging = true`、`bWaterflowAnimation = false`、`iSaveGameMaxSize = 64`、`bRegularQuicksaves = true` に変えた `EngineFixes.toml` をゲームの `Data\SKSE\Plugins` に置くと、`settings files=1`、ログに `enabled verbose logging` と `installed regular quicksave patch` が出て、水の流れとセーブの大きさのパッチの行が出ない。
+- `SKYSHIM_NO_ENGINE_FIXES=1`: `ENGINE_FIXES=off`。外部の `EngineFixes.dll` が `Initialize called` → `status=loaded`(今までどおり)。
+- クラッシュの記録(10.10)は、内蔵の Engine Fixes を入れた状態でも書かれる。「SKSE プラグイン」の欄に「(Skyshim に内蔵) SSE Engine Fixes 7.0.20」が出る。
+- AE 用のビルド(1.7.104): `ENGINE_FIXES=off (not built for this runtime)`。自動の確認(確認用のプラグイン、セーブとロード)は今までどおり通る。
+- 確かめていないこと: 個々の修正が実際に効いているか(「入った」という記録と、起動・セーブ・ロードだけ)。長時間のプレイ。MO2 からの起動(ユーザーの確認待ち)。
+
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。
@@ -537,12 +579,13 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 ```
 
 - 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
-- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Engine Fixes の 4 ファイル、SSE Display Tweaks の DLL と ini)、`licenses\`、`README.txt`。
+- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Display Tweaks の DLL と ini。SE 用には、内蔵の Engine Fixes の設定ファイル `EngineFixes.toml` と `EngineFixes_SNCT.ini`)、`licenses\`、`README.txt`。
+- SSE Engine Fixes の DLL は入れない(2026-10-05 から。SE 用の `skyshim.dll` に内蔵。10.11)。設定ファイルは、Engine Fixes のリポジトリのもの(`-EngineFixesConfigDir`。既定は `E:\work\work_skyrim\src\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins`)を写す。AE 用には入れない。
 - Crash Logger SSE は、普段は入れない(2026-10-05 から。クラッシュの記録は Skyshim 自身が書く。10.10)。`-WithCrashLogger` を付けると、`CrashLogger.dll` と `msdia140.dll`、GPL の文(`COPYING`)、ソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` が入る。
-- プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-EngineFixesDir`、`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
-- ライセンス文は、ソースのリポジトリ(`E:\work\work_skyrim\src`)から写す: Engine Fixes の `LICENSE`(MIT)、Display Tweaks の `LICENSE`(MIT)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。
+- プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
+- ライセンス文: Engine Fixes の `LICENSE`(MIT。`src\enginefixes\LICENSE`)、Display Tweaks の `LICENSE`(MIT。ソースのリポジトリ `E:\work\work_skyrim\src` から)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。`skyshim.dll` に静的に入っているライブラリの著作権表示は、`build-<版>\vcpkg_installed\x64-windows-static-md\share\<名前>\copyright` を `licenses\<名前>-copyright.txt` として写す(fmt、rsm-binary-io、spdlog。SE 用にはさらに safetyhook、tbb、xbyak、zycore、zydis)。
 - Skyshim 自身は、配布者(ユーザー)の独自のソースで、オープンソースのライセンスは付けない(ユーザーの判断、2026-10-05)。`README.txt` にはそう書き、使っている CommonLibSSE-NG の MIT のライセンス文だけを添える。リポジトリに `LICENSE` を置いた場合は、それを `licenses\Skyshim-LICENSE.txt` として入れる。
-- 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の Part 2(`d3dx9_42.dll`。Skyshim がプリロードするので要らない)。
+- 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の DLL と Part 2(`d3dx9_42.dll`。SE 用は内蔵しているので要らない)。
 - `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所(クラッシュの記録 `crash-<日時>.log` を含む)、確認した範囲を書く(スクリプトが生成する)。
 - `scripts\build_pex.ps1` の `-Out` は、相対パスでもよい(2026-10-05 に、作業フォルダを移す前に絶対パスへ直すようにした。それまでは、相対パスだと検証で別の場所を見て止まった)。
 
@@ -552,3 +595,7 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 
 - 注意: 自動の確認は、まれに `coc` のあとへ進まないことがある(2026-10-04〜05 に約 12 回のうち 2 回。1.7.104 で Steam の起動直後の 1 回と、1.5.97 で配布物を初めて試した 1 回)。
   そのときは `SELFTEST state` の行が出ない(メインスレッドの処理が動いていない。メインメニューが別のダイアログで止まっていたなどが考えられるが、原因は確かめていない)。もう一度実行すると通る。
+- 別の形(2026-10-05、1.7.104 で 1 回): `SELFTEST state mainMenu=0 player=1` は出たのに、セーブが行われなかった(`PLUGIN_SAVE` の行が無く、ロードも起きない)。すぐにもう一度実行すると、セーブとロードまで通った。原因は確かめていない。
+
+確認(2026-10-05、内蔵の Engine Fixes に変えたあとの `dist\Skyshim-SE-1.5.97-20261005`。ローダー、DLL、`Data\SKSE\Plugins` をそのまま使った自動の確認):
+`ENGINE_FIXES=PASS`、`PLUGINS_LOADED=1 of 1`(SSE Display Tweaks)、ゲームの開始、セーブ、ロードまで通り、終了コード 0。

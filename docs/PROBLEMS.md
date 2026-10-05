@@ -1220,6 +1220,26 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - `src\crash\crash_log.cpp`、`src\runtime.cpp`(`CrashLogger`)、`src\engine.cpp`(`InstallCrashDescribers`)。`docs\BUILD.md` の 10.10。
 - 例外の捕まえ方(VEH の中で上のフィルターを戻す)は、Crash Logger SSE の `CrashHandler.cpp` の該当の数行で確かめた。コードは写していない(GPL)。
 
+### 問題 41. ビルドが `fatal error C1060: ヒープの領域を使い果たしました` で止まる(CommonLib を全部作り直すとき)
+
+**症状**
+- CMake の設定を変えたあとのビルド(CommonLib の約 400 ファイルの作り直しと、`RE/Skyrim.h` を取り込む Skyshim のファイル)で、複数のファイルが `C1060` で失敗する。少しのファイルだけを作り直すビルドは通る。
+
+**原因**
+- PC のコミット(確保できるメモリの合計)の残りが少なかった。ページファイルが無く、物理メモリ 128 GB のうち、ほかのアプリ(エディタや開発環境が多数)で約 125 GB が確保ずみで、残りは約 5 GB。
+- Ninja は 16 並列で `cl.exe` を動かす。`RE/Skyrim.h` を取り込むファイルは、1 つで数 GB を使う。Skyshim の側の誤りではない。
+
+**対処**
+- 並列の数を減らす: `cmake --build build-se -j 2`。CommonLib の全部の作り直しでも、10 分ほどで終わった。
+- CommonLib のビルドの設定(`SKSE_SUPPORT_XBYAK` など)を変えると、全部の作り直しになる。Engine Fixes の取り込みでは、CommonLib の設定を変えず、Xbyak 用の関数の本体を取り込んだ側に持たせた(`docs\BUILD.md` の 10.11)。
+
+**教訓**
+- 「ヒープ不足」は、物理メモリの空きではなく、コミットの残りで起きる。`Get-CimInstance Win32_OperatingSystem` の `FreeVirtualMemory` を見る(このときは、物理の空きは 27 GB あった)。
+- 設定の変更で第三者のライブラリが全部作り直しになるなら、変えずに済む方法を先に考える。
+
+**参照元**
+- `CMakeLists.txt`(`SKSE_SUPPORT_XBYAK OFF`)、`src\enginefixes\enginefixes.cpp`(`SKSE::Trampoline::allocate(Xbyak::CodeGenerator&)`)。
+
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
 - 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。1.7.104 は、確認用のプラグインで、プリロード、割り込み、メッセージ、セーブとロード(co-save)が動くことを確認した(2026-10-04)。目標のプラグインは、1.7.104 では試していない。
@@ -1228,3 +1248,4 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - 1.5.97 で、メッセージ用の割り込み 3 か所(`InputLoaded`、`DataLoaded`、`NewGame`)が `PASS` になり、`PostLoad` → `PostPostLoad` → `InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した(`docs\BUILD.md` の 10.6)。
 - LE(1.9.32、`le\plugins\`): 確認用に作ったプラグイン(`tests\le_plugin`)が `status=loaded` になり、`PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded` のメッセージ、Papyrus と Scaleform の登録の機会、`AddTask` のメインスレッドでの実行が、プラグインのログに出た。メッセージ用の割り込み 6 か所は、すべて `PASS`。セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、ゲームの中では未確認。
 - LE の目標の 6 個(Crash Fixes v12 など)は、この PC に DLL が無く、未確認。終了時の例外(問題 38)は、プラグインの読み込みの有無に関係なく出る。
+- 2026-10-05: クラッシュの記録(Crash Logger に当たるもの。問題 40、`docs\BUILD.md` の 10.10)と、SSE Engine Fixes 7.0.20(MIT のソースを取り込んだ。1.5.97 だけ。`docs\BUILD.md` の 10.11)を、Skyshim に内蔵した。内蔵の Engine Fixes は、入れた修正の一覧が `EngineFixes.dll` 7.0.20 のログと同じで、ゲームの開始、セーブ、ロードまで通る。ほかの目標のプラグイン 5 個と一緒でも通る。外部の `EngineFixes.dll` は、内蔵が有効なら読み込まない。個々の修正の効果と、MO2 からの起動は未確認。

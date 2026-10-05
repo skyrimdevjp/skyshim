@@ -85,6 +85,8 @@ namespace skyshim::plugins
 		std::vector<PapyrusCallback>       g_papyrus;
 		RE::BSScript::IVirtualMachine*     g_vm = nullptr;
 		std::set<std::string>              g_notes;
+		std::vector<void (*)(Message)>     g_internal;  // Skyshim の中の受け口(取り込んだ Engine Fixes など)
+		std::vector<std::pair<std::wstring, std::string>> g_skipped;  // 読み込まない DLL のファイル名と、その理由
 
 		void Log(const char* a_fmt, auto... a_args)
 		{
@@ -565,8 +567,19 @@ namespace skyshim::plugins
 			files.insert(files.end(), found.begin(), found.end());
 		}
 
+		// 読み込まないと決めた DLL(同じ機能を Skyshim が持っているもの)を外す。
+		std::erase_if(files, [](const std::wstring& a_file) {
+			const auto name = a_file.substr(a_file.find_last_of(L'\\') + 1);
+			for (const auto& [skip, reason] : g_skipped) {
+				if (_wcsicmp(name.c_str(), skip.c_str()) != 0) continue;
+				Log("PLUGIN file=%s status=skipped (%s)", win::Utf8(name).c_str(), reason.c_str());
+				return true;
+			}
+			return false;
+		});
+
 		// メッセージ用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
-		if (!files.empty()) InstallMessageHooks();
+		if (!files.empty() || !g_internal.empty()) InstallMessageHooks();
 
 		g_loading = true;
 		for (const auto& f : files) LoadOne(f, a_runtime);
@@ -590,15 +603,30 @@ namespace skyshim::plugins
 		for (const auto& p : g_plugins) a_fn(p.file.c_str(), p.info.name ? p.info.name : "-", p.info.version, a_ctx);
 	}
 
+	void AddInternalListener(void (*a_fn)(Message))
+	{
+		std::lock_guard l(g_mutex);
+		g_internal.push_back(a_fn);
+	}
+
+	void SetSkipped(const wchar_t* a_fileName, const char* a_reason)
+	{
+		std::lock_guard l(g_mutex);
+		g_skipped.emplace_back(a_fileName, a_reason);
+	}
+
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen)
 	{
-		std::size_t listeners = 0;
+		std::size_t                    listeners = 0;
+		std::vector<void (*)(Message)> internal;
 		{
 			std::lock_guard l(g_mutex);
-			if (g_listeners.empty()) return;
-			listeners = g_listeners[0].size();
+			internal = g_internal;
+			if (g_listeners.empty() && internal.empty()) return;
+			if (!g_listeners.empty()) listeners = g_listeners[0].size();
 		}
-		Log("PLUGIN_MESSAGE %s listeners=%zu", MessageName(a_type), listeners);
+		Log("PLUGIN_MESSAGE %s listeners=%zu internal=%zu", MessageName(a_type), listeners, internal.size());
+		for (auto* fn : internal) fn(a_type);
 		if (listeners) Msg_Dispatch(0, a_type, a_data, a_dataLen, nullptr);
 	}
 
@@ -613,7 +641,12 @@ namespace skyshim::plugins
 	void NotifyDataLoaded()
 	{
 		static std::atomic_bool done{ false };
-		if (Count() == 0 || done.exchange(true)) return;
+		bool                    anyInternal = false;
+		{
+			std::lock_guard l(g_mutex);
+			anyInternal = !g_internal.empty();
+		}
+		if ((Count() == 0 && !anyInternal) || done.exchange(true)) return;
 		skyshim::mainthread::Post([] {
 			// kDataLoaded は、割り込み(データの読み込みの直後)で送れているときは送らない。
 			if (!g_dataHooked) Dispatch(kDataLoaded, nullptr, 0);

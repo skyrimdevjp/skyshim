@@ -42,6 +42,12 @@ namespace skyshim::plugins
 	// 読み込みに成功したプラグインを、順に a_fn に渡す(クラッシュの記録などに使う)。
 	void ForEachLoaded(void (*a_fn)(const char* a_file, const char* a_name, std::uint32_t a_version, void* a_ctx), void* a_ctx);
 
+	// Skyshim の中の受け口を登録する(取り込んだ Engine Fixes など)。プラグインが 1 つも無くても、メッセージが届く。LoadAll より前に呼ぶ。
+	void AddInternalListener(void (*a_fn)(Message));
+
+	// この名前の DLL を、LoadAll で読み込まない(同じ機能を Skyshim が持っているとき)。a_reason はログに出す。LoadAll より前に呼ぶ。
+	void SetSkipped(const wchar_t* a_fileName, const char* a_reason);
+
 	// 「SKSE」からのメッセージを、登録ずみのプラグインへ送る。
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen);
 

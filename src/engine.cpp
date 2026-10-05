@@ -7,6 +7,9 @@
 #include "scaleform/inject.h"
 #include "plugins/plugin_host.h"
 #include "crash/crash_log.h"
+#if defined(SKYSHIM_ENGINE_FIXES)
+#include "enginefixes/enginefixes.h"
+#endif
 
 #include "RE/Skyrim.h"
 #include "REL/Relocation.h"
@@ -148,6 +151,9 @@ namespace skyshim::engine
 
 		void ListSksePlugins(skyshim::crash::EmitFn a_emit, void* a_ctx)
 		{
+#if defined(SKYSHIM_ENGINE_FIXES)
+			if (skyshim::enginefixes::Active()) a_emit("(Skyshim に内蔵) SSE Engine Fixes 7.0.20", a_ctx);
+#endif
 			struct Ctx { skyshim::crash::EmitFn emit; void* ctx; } c{ a_emit, a_ctx };
 			skyshim::plugins::ForEachLoaded([](const char* a_file, const char* a_name, std::uint32_t a_version, void* a_c) {
 				auto* cc = static_cast<Ctx*>(a_c);

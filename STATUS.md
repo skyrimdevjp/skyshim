@@ -541,3 +541,29 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   {813F85C0-21DB-4E71-B66E-5FD21D409629} age 1) in SKSE\Plugins. crash::AddSymbolDir adds <game>\Data\SKSE\Plugins and SKYSHIM_PLUGIN_DIR to the
   dbghelp search path (skyshim.log: CRASH_SYMBOL_DIR=... (SkyrimSE.pdb found|absent)); the module list in the crash log shows pdb=<path> for modules
   whose PDB loaded. Verified on 1.5.97: call stack shows Main::Update_1405B2FF0+0x74D -> Main::MainLoop+0x124 -> WinMain+0x35.
+
+## Built-in SSE Engine Fixes (2026-10-05)
+- User asked to build SSE Engine Fixes 7.0.20-equivalent functionality into Skyshim, using E:\work\work_skyrim\src\EngineFixesSkyrim64 (MIT,
+  commit ab19f32) as the source. Imported it into src\enginefixes\ (74 files copied verbatim, LICENSE included; PCH.h / settings / Version.h /
+  entry points rewritten). SE 1.5.97 only: the AE-side offsets in the source are for 1.6.1170 and are unverified on 1.7.104, so the AE build
+  does not contain it (ENGINE_FIXES=off (not built for this runtime)). Details: docs\BUILD.md 10.11, docs\PROVENANCE.md.
+- The CommonLibSSE-NG snapshot already has the po3-style REL::Relocation helpers (write_call/write_branch/replace_func/write_vfunc/write_fill),
+  so only five name differences needed fixing (unk0D8 -> volumetricShadowUtilityPasses, properties[0] -> alphaProperty, unk40 -> resourceStream,
+  BSGraphics::Texture::unk20 -> raw 32-bit write at +0x20, BSRenderPass::unk20 -> shadowLightCount, handleEntryBits.underlying()).
+  Replaced: REX::TOML -> own reader (same keys/defaults, Data\SKSE\Plugins\EngineFixes.toml + EngineFixesCustom.toml), SKSE task interface ->
+  skyshim::mainthread::Post, boost::regex -> extension compare, SimpleIni -> small ini store. New vcpkg deps: xbyak, safetyhook (+zydis), tbb.
+  CommonLib itself stays built without SKSE_SUPPORT_XBYAK; Trampoline::allocate(Xbyak::CodeGenerator&) is defined in enginefixes.cpp.
+- Runtime: PreloadEngineFixes() runs from the _initterm_e hook before plugin preload (same point as EF's own preload). DataLoaded / PostLoadGame
+  arrive through plugins::AddInternalListener (message hooks are installed even with zero plugins). When the built-in is active the external
+  EngineFixes.dll is skipped in both preload and load; if d3dx9_42.dll + EngineFixes.dll are in the game folder the built-in stays off.
+  Off switch: noenginefixes.txt in the log folder or SKYSHIM_NO_ENGINE_FIXES. Log: Skyshim\EngineFixes.log.
+- Verified on 1.5.97 (self-test): install lines identical to the released EngineFixes.dll 7.0.20 log (57 lines), start/save/load, exit 0;
+  with the 5 other target plugins (external EF skipped); settings file honoured (verbose, waterflow off, save size 64, regular quicksaves);
+  off switch loads the external DLL; crash log still written and lists the built-in. AE 1.7.104 self-test still passes (one run ignored the
+  save request once; rerun passed - noted as a second flake form in BUILD.md 11).
+- Build note: the first full rebuild died with C1060 (compiler heap) because the machine had ~5 GB of commit left (no pagefile, many apps);
+  `cmake --build <dir> -j 2` works (problem 41).
+- Package: make_package.ps1 no longer bundles EngineFixes.dll; SE package ships EngineFixes.toml + EngineFixes_SNCT.ini (from the EF repo),
+  EngineFixes LICENSE and the vcpkg copyright files of every statically linked library (fmt, spdlog, rsm-binary-io, xbyak, safetyhook, zydis,
+  zycore, tbb). Only SSE Display Tweaks is still bundled as a DLL. dist regenerated and self-tested.
+- Not verified: effect of each individual fix, long play sessions, launch from the user's MO2.
