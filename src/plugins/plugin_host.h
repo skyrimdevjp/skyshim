@@ -39,6 +39,9 @@ namespace skyshim::plugins
 	// 読み込みに成功したプラグインの数。
 	std::size_t Count();
 
+	// 読み込みに成功したプラグインを、順に a_fn に渡す(クラッシュの記録などに使う)。
+	void ForEachLoaded(void (*a_fn)(const char* a_file, const char* a_name, std::uint32_t a_version, void* a_ctx), void* a_ctx);
+
 	// 「SKSE」からのメッセージを、登録ずみのプラグインへ送る。
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen);
 

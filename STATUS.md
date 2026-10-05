@@ -518,3 +518,22 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Verified: the packaged loader/dll/plugins (+ test plugin) pass the self-test on 1.5.97 (4 of 5 loaded, start/save/load, exit 0); also EF+DT, EF+CL and DT alone.
   One earlier package run did not get past `coc` (no SELFTEST state line); not reproduced in 4 later runs. Same flakiness as the first AE attempt; cause unknown.
 - Display Tweaks hooks inside the same function as Skyshim's main-thread pump (ID 35565, at +0x5E3 and +0x366 vs our +0x748); no conflict observed.
+
+## Native crash log (2026-10-05)
+- User asked for Crash Logger 1.25.0-equivalent functionality inside Skyshim instead of bundling the GPL DLL. Added src\crash\crash_log.cpp
+  (Win32 + dbghelp + DXGI only, clean-room; only the "re-assert the top-level filter from the VEH" technique was checked against a few lines of
+  CrashLoggerSSE's CrashHandler.cpp) and engine.cpp describers (InstallCrashDescribers: TESForm -> FormID/type/name/EditorID/source file,
+  TESObjectREFR base object, NiObjectNET name; esp/esm/esl list; SKSE plugin list via plugins::ForEachLoaded).
+- Output: Documents\My Games\Skyrim Special Edition\Skyshim\crash-YYYY-MM-DD-HH-MM-SS.log (UTF-8 BOM): exception code/address (module+offset,
+  symbol if a .pdb sits next to the DLL), access type/address, probable call stack (StackWalk64), registers and 128 stack qwords annotated
+  (module+offset / RTTI class name via COL -> TypeDescriptor -> hierarchy, UnDecorateSymbolName("??_R0" + name + "@8") / string sample),
+  OS/CPU/RAM/GPU, SKSE plugins, game plugins, module list with file versions.
+- Mechanism: SetUnhandledExceptionFilter after LoadPlugins. The game replaces the filter after WinMain (1.5.97: SkyrimSE.exe+0x5B8E70; also on
+  1.7.104), so the VEH in runtime.cpp re-asserts it on every exception and chains to whatever replaced it. The log is written only from the
+  top-level filter: first-chance AVs can be handled (our own old `__try` stack scan was one - problem 40), so the VEH writes only for
+  0xC0000409 / 0xC0000374 which bypass the filter. Fixed Readable() wraparound (register value -1 passed the check and faulted in the writer).
+- Verified with SKYSHIM_SELFTEST=crash (deliberate write to 0x10 on the main thread 15 s after the main menu) on 1.5.97 and 1.7.104:
+  CRASH_FILTER -> CRASH_LOG; the log has the stack, (Main*), (NiCamera*) name "WorldRoot Camera", (std::_Func_impl_no_alloc<...>*), esp and DLL
+  lists. Normal self-test with the 6 target plugins (incl. Crash Logger) still passes; both re-assert the filter, Skyshim's filter chains on.
+- make_package.ps1 no longer bundles Crash Logger by default (-WithCrashLogger restores it with COPYING + NOTICE); README documents
+  crash-<date>.log. dist\Skyshim-SE-1.5.97-20261005 regenerated (EF + Display Tweaks only).

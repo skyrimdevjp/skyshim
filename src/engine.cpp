@@ -6,13 +6,18 @@
 #include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
 #include "plugins/plugin_host.h"
+#include "crash/crash_log.h"
 
 #include "RE/Skyrim.h"
 #include "REL/Relocation.h"
 
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace skyshim::engine
@@ -65,6 +70,11 @@ namespace skyshim::engine
 		{
 			using namespace std::chrono_literals;
 			std::this_thread::sleep_for(15s);
+			// SKYSHIM_SELFTEST=crash のときは、メインメニューでわざとアクセス違反を起こし、crash-*.log が書かれるかを確かめる。
+			if (const char* mode = std::getenv("SKYSHIM_SELFTEST"); mode && _stricmp(mode, "crash") == 0) {
+				skyshim::mainthread::Post([] { skyshim::crash::SelfTestCrash(); });
+				return;
+			}
 			a_log("SELFTEST step=coc");
 			skyshim::mainthread::Post([] { RunConsole("coc Riverwood"); });
 			std::this_thread::sleep_for(45s);
@@ -85,6 +95,76 @@ namespace skyshim::engine
 			std::this_thread::sleep_for(40s);
 			a_log("SELFTEST done");
 		}
+
+		// ---- クラッシュの記録に渡す、ゲームの中身の説明 ----
+		// a_object は、RTTI から見つけた TESForm か NiObjectNET の部分の先頭(それ以外のクラスなら、オブジェクトの先頭)。
+		// 読めないメモリに触っても、呼び出し側(crash_log.cpp)が例外を捕まえる。
+		bool Has(const char* a_list, const char* a_name)
+		{
+			return a_list && std::strstr(a_list, a_name) != nullptr;
+		}
+
+		bool DescribeObject(const void* a_object, const char* a_rtti, const char* a_bases, char* a_out, std::size_t a_size)
+		{
+			if (std::strcmp(a_rtti, "TESForm") == 0 || Has(a_bases, "TESForm")) {
+				const auto* form = static_cast<const RE::TESForm*>(a_object);
+				const auto* name = form->GetName();
+				const auto* edid = form->GetFormEditorID();
+				const auto* file = form->GetFile(0);
+				const auto  fname = file ? file->GetFilename() : std::string_view{};
+				snprintf(a_out, a_size, "FormID %08X %s \"%s\" %s%s%s", form->GetFormID(), RE::FormTypeToString(form->GetFormType()).data(),
+					name ? name : "", edid && *edid ? edid : "", fname.empty() ? "" : " from ", fname.empty() ? "" : fname.data());
+				// TESObjectREFR なら、置かれているベースのフォームも。
+				if (Has(a_bases, "TESObjectREFR") || std::strcmp(a_rtti, "TESObjectREFR") == 0) {
+					const auto* ref = static_cast<const RE::TESObjectREFR*>(form);
+					if (const auto* base = ref->GetBaseObject()) {
+						const std::size_t used = std::strlen(a_out);
+						if (used < a_size) snprintf(a_out + used, a_size - used, " / base %08X %s \"%s\"", base->GetFormID(), RE::FormTypeToString(base->GetFormType()).data(), base->GetName() ? base->GetName() : "");
+					}
+				}
+				return true;
+			}
+			if (std::strcmp(a_rtti, "NiObjectNET") == 0 || Has(a_bases, "NiObjectNET")) {
+				const auto* node = static_cast<const RE::NiObjectNET*>(a_object);
+				snprintf(a_out, a_size, "name \"%s\"", node->name.c_str() ? node->name.c_str() : "");
+				return true;
+			}
+			return false;
+		}
+
+		void ListGamePlugins(skyshim::crash::EmitFn a_emit, void* a_ctx)
+		{
+			auto* dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) { a_emit("(TESDataHandler がまだ無い)", a_ctx); return; }
+			char line[320];
+			for (const auto* file : dh->files) {
+				if (!file || file->GetCompileIndex() == 0xFF) continue;
+				const auto name = file->GetFilename();
+				if (file->GetCompileIndex() == 0xFE) snprintf(line, sizeof(line), "[FE:%03X] %.*s", file->GetSmallFileCompileIndex(), static_cast<int>(name.size()), name.data());
+				else snprintf(line, sizeof(line), "[%02X]     %.*s", file->GetCompileIndex(), static_cast<int>(name.size()), name.data());
+				a_emit(line, a_ctx);
+			}
+		}
+
+		void ListSksePlugins(skyshim::crash::EmitFn a_emit, void* a_ctx)
+		{
+			struct Ctx { skyshim::crash::EmitFn emit; void* ctx; } c{ a_emit, a_ctx };
+			skyshim::plugins::ForEachLoaded([](const char* a_file, const char* a_name, std::uint32_t a_version, void* a_c) {
+				auto* cc = static_cast<Ctx*>(a_c);
+				char  line[320];
+				snprintf(line, sizeof(line), "%s v%u (%s)", a_name, a_version, a_file);
+				cc->emit(line, cc->ctx);
+			}, &c);
+		}
+	}
+
+	void InstallCrashDescribers()
+	{
+		skyshim::crash::Describers d;
+		d.describeObject = &DescribeObject;
+		d.listGamePlugins = &ListGamePlugins;
+		d.listSksePlugins = &ListSksePlugins;
+		skyshim::crash::SetDescribers(d);
 	}
 
 	void WaitForSingletons(LogFn a_log)

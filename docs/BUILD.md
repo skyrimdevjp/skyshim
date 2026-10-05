@@ -510,6 +510,20 @@ Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\C
 - 4 つとも、ソースを Skyshim の中に取り込む形の統合は、勧めない。Engine Fixes だけが法的・技術的に可能だが、作業に見合う利点が無い。
 - 「1 つにまとめる」なら、別の DLL のまま一緒に配る(MIT の 2 つはそのまま配れる。GPL の Crash Logger はライセンス文と入手先を添える。Bug Fixes SSE は作者の許可が要る)か、Skyshim のビルドで一緒にビルドする(Engine Fixes と Crash Logger は可能。Display Tweaks は土台が無く不可能)。
 - Skyshim は、これらが要る SKSE の機能(プリロードを含む)を持っているので、別の DLL のままで動く。
+- その後のユーザーの方針(2026-10-05): Crash Logger は同梱せず、同等の記録を Skyshim 自身が書く(10.10)。Engine Fixes と Display Tweaks は、別の DLL のまま一緒に配る(11)。
+
+### 10.10 クラッシュの記録(SE/AE。`crash-<日時>.log`)
+
+ユーザーの方針(2026-10-05): Crash Logger SSE(GPL)を同梱する代わりに、同等の記録を Skyshim 自身が書く。`src\crash\crash_log.cpp`(Win32 と dbghelp、DXGI だけ。CommonLib は使わない)と、`src\engine.cpp` のゲーム側の説明(`InstallCrashDescribers`: フォームの ID や名前、esp の一覧)。
+Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィルターを戻す)を確かめるために `CrashHandler.cpp` の該当の数行だけを見た。コードは写していない(GPL)。書く項目は、一般的なクラッシュの記録の項目で決めた。
+
+- 場所: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\crash-YYYY-MM-DD-HH-MM-SS.log`(BOM 付き UTF-8)。`skyshim.log` には `CRASH_HANDLER=PASS`(登録)、`CRASH_FILTER code=...`(上のフィルターに届いた)、`CRASH_LOG=<パス>`(書いた)が出る。
+- 中身: 日時、ゲームの版、スレッド / 例外の種類と場所(モジュール+オフセット。DLL と同じフォルダに `.pdb` があれば関数名と行)/ アクセス違反なら読み・書きとアドレス / 呼び出しの経路(`StackWalk64`)/ レジスタ(値の説明つき)/ スタック(RSP から 128 個、値の説明つき)/ 環境(OS、CPU、メモリ、GPU)/ Skyshim が読み込んだ SKSE プラグイン(`plugins::ForEachLoaded`)/ ゲームのプラグイン(esp/esm/esl、`[番号]` または `[FE:番号]`)/ 読み込まれている DLL(範囲、パス、版)。
+- 値の説明(`Describe`): コードの中なら モジュール+オフセット(+関数名)。オブジェクトなら、仮想関数表の手前の RTTI(`RTTICompleteObjectLocator` → `TypeDescriptor`、`ClassHierarchyDescriptor`)からクラス名と基底クラスを読み(`UnDecorateSymbolName` で読める形に)、基底に `TESForm` があれば FormID・種類・名前・EditorID・元の esp(`TESObjectREFR` ならベースのフォームも)、`NiObjectNET` があれば名前を添える。文字列なら、その中身。例: `(Main*)`、`(TESObjectREFR*) FormID 00000014 ...`。ゲーム側の説明は `__try` で囲い、途中で落ちても記録は続く。
+- 捕まえ方: 上のフィルター(`SetUnhandledExceptionFilter`)で書く。ゲームが WinMain のあとでフィルターを置き換える(`SkyrimSE.exe+0x5B8E70`)ので、VEH(`runtime.cpp` の `CrashLogger`)が例外のたびに戻し、置き換えたフィルターは自分のあとに呼ぶ(問題 40)。1 回目の例外(VEH)では書かない(ゲームの `__try` に捕まえられて続く例外と区別できない)。例外は /GS の破損(0xC0000409)とヒープの破損(0xC0000374)で、上のフィルターを通らないので VEH で書く。記録は 1 プロセスで最大 2 回。書いている最中の例外は `__except` で捕まえ、`CRASH_LOG=FAIL` を出す。
+- 確認: `SKYSHIM_SELFTEST=crash` で起動すると、メインメニューの 15 秒後に、メインスレッドでわざと 0x10 へ書いてクラッシュする(`SELFTEST step=crash`)。1.5.97 と 1.7.104 で、`CRASH_FILTER code=C0000005` → `CRASH_LOG=...` が出て、記録に経路(`skyshim.dll+... → SkyrimSE.exe+0x5B373D → ... → BaseThreadInitThunk`)、レジスタとスタックの説明(`(Main*)`、`(NiCamera*) name "WorldRoot Camera"`、`(std::_Func_impl_no_alloc<...>*)` など)、環境、esp の一覧、DLL の一覧が入ることを確認した(2026-10-05)。1.7.104 でも、ゲームが上のフィルターを置き換える(`CRASH_HANDLER re-asserted`)。
+- Crash Logger SSE を一緒に入れても動く(6 個のプラグインとの自動の確認で、`CRASH_HANDLER re-asserted ... replaced by <CrashLogger.dll の中>` が出て、セーブとロードまで通った)。両方が上のフィルターを戻し合うので、どちらが書くかは最後に戻した方(Skyshim のフィルターは前のフィルターにも渡すので、Skyshim が先なら両方書く)。
+- Crash Logger との差(できないこと): `.pdb` の自動のダウンロードは無い(DLL と同じフォルダの `.pdb` だけ)。ゲーム本体の関数名(Address Library の ID)は出さない。例外の命令の逆アセンブルは無い。
 
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
@@ -521,12 +535,13 @@ Skyshim 自身のリポジトリには、まだ LICENSE が無い(`third_party\C
 ```
 
 - 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
-- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Engine Fixes の 4 ファイル、Crash Logger の `CrashLogger.dll` と `msdia140.dll`、SSE Display Tweaks の DLL と ini)、`licenses\`、`README.txt`。
+- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Engine Fixes の 4 ファイル、SSE Display Tweaks の DLL と ini)、`licenses\`、`README.txt`。
+- Crash Logger SSE は、普段は入れない(2026-10-05 から。クラッシュの記録は Skyshim 自身が書く。10.10)。`-WithCrashLogger` を付けると、`CrashLogger.dll` と `msdia140.dll`、GPL の文(`COPYING`)、ソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` が入る。
 - プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-EngineFixesDir`、`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
-- ライセンス文は、ソースのリポジトリ(`E:\work\work_skyrim\src`)から写す: Engine Fixes の `LICENSE`(MIT)、Crash Logger の `COPYING`(GPL-3.0)、Display Tweaks の `LICENSE`(MIT)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。Crash Logger には、GPL のためにソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` を添える。
+- ライセンス文は、ソースのリポジトリ(`E:\work\work_skyrim\src`)から写す: Engine Fixes の `LICENSE`(MIT)、Display Tweaks の `LICENSE`(MIT)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。
 - Skyshim 自身は、配布者(ユーザー)の独自のソースで、オープンソースのライセンスは付けない(ユーザーの判断、2026-10-05)。`README.txt` にはそう書き、使っている CommonLibSSE-NG の MIT のライセンス文だけを添える。リポジトリに `LICENSE` を置いた場合は、それを `licenses\Skyshim-LICENSE.txt` として入れる。
 - 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の Part 2(`d3dx9_42.dll`。Skyshim がプリロードするので要らない)。
-- `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所、確認した範囲を書く(スクリプトが生成する)。
+- `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所(クラッシュの記録 `crash-<日時>.log` を含む)、確認した範囲を書く(スクリプトが生成する)。
 - `scripts\build_pex.ps1` の `-Out` は、相対パスでもよい(2026-10-05 に、作業フォルダを移す前に絶対パスへ直すようにした。それまでは、相対パスだと検証で別の場所を見て止まった)。
 
 確認(2026-10-05、1.5.97、`dist\Skyshim-SE-1.5.97-20261005` のローダーと DLL とプラグインをそのまま使い、確認用のプラグインを足して自動の確認):

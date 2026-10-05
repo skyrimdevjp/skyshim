@@ -584,6 +584,12 @@ namespace skyshim::plugins
 		return g_plugins.size();
 	}
 
+	void ForEachLoaded(void (*a_fn)(const char*, const char*, std::uint32_t, void*), void* a_ctx)
+	{
+		// クラッシュの最中にも呼ばれるので、ロックは取らない(読み込みは起動時に終わっていて、その後は変わらない)。
+		for (const auto& p : g_plugins) a_fn(p.file.c_str(), p.info.name ? p.info.name : "-", p.info.version, a_ctx);
+	}
+
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen)
 	{
 		std::size_t listeners = 0;

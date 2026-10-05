@@ -1192,6 +1192,34 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 **参照元**
 - `src\plugins\plugin_win.cpp`(`AllocNear`)。Windows の `VirtualQuery` の説明(`MEMORY_BASIC_INFORMATION` の `BaseAddress` と `RegionSize`)。
 
+### 問題 40. クラッシュの記録(`crash-*.log`)が書かれない(上のフィルターをゲームが置き換える)。直したあと、自分の読み取りが「例外」として記録される
+
+**症状**
+- `SKYSHIM_SELFTEST=crash` でわざとクラッシュさせても、`skyshim.log` に `CRASH_LOG=` が出ず、`crash-*.log` ができない(終了コード 0xC0000005)。登録の `CRASH_HANDLER=PASS` は出ている。
+- VEH(1 回目の例外)で書くようにしたあと、1 つのクラッシュで `crash-*.log` が 2 回書かれ(同じ名前で上書き)、中身が Skyshim 自身の VEH の中の読み取りの例外(`skyshim.dll+0x4820`)になっていた。
+- さらに、書いている最中に `skyshim.dll` の中でアクセス違反(`CRASH_LOG=FAIL`)。
+
+**原因**
+1. `SetUnhandledExceptionFilter` で登録したフィルターを、ゲームが WinMain のあとで置き換える(`SkyrimSE.exe+0x5B8E70`。Skyshim の登録は WinMain の前、プラグインの読み込みの直後)。置き換えられると上のフィルターは呼ばれず、Windows の既定の処理でプロセスが終わる。
+2. VEH(`runtime.cpp` の `CrashLogger`)のスタックの走査が `__try { v = stack[i]; } __except` でスタックの上端を越えて読み、その読み取りのアクセス違反が「1 回目の例外」として VEH 自身に届いていた。`__except` で捕まえて続く例外なので、クラッシュではないが、1 回目の例外の時点では区別できない。
+3. `Readable(アドレス, 8)` が、アドレス + 8 が折り返す値(レジスタの -1 = 0xFFFFFFFFFFFFFFFF)で、`while (p < end)` が 1 回も回らずに true を返していた。`VirtualQuery` に通らない値が、読める扱いになった。
+
+**修正**
+1. VEH から例外のたびに `SetUnhandledExceptionFilter(自分のフィルター)` を呼び直し、置き換えられていたら、置き換えたフィルターを「前のフィルター」として覚えて、自分のあとに呼ぶ(`CRASH_HANDLER re-asserted (top-level filter had been replaced by <アドレス>)` を、相手が変わったときに 1 回出す)。
+2. スタックの走査は、`__try` ではなく `VirtualQuery`(`win::IsReadable`)で読めるかを調べてから読む。
+3. `Readable` で、末尾が折り返す値と、ユーザー空間(0x00007FFFFFFFFFFF)の外を先に弾く。
+- 記録は、上のフィルターに来た例外(どの `__try` にも捕まえられなかったもの)だけ書く。例外は、上のフィルターを通らない /GS の破損(0xC0000409)とヒープの破損(0xC0000374)で、これは VEH で書く。
+- 結果(1.5.97、2026-10-05): `CRASH_HANDLER re-asserted ... replaced by 00007FF691718E70` → `CRASH_FILTER code=C0000005` → `CRASH_LOG=...crash-2026-10-05-13-20-57.log`。記録に、経路、レジスタとスタックの説明(`(Main*)` など)、環境、esp と DLL の一覧が入った。Crash Logger SSE を一緒に入れた 6 個のプラグインの自動の確認も、セーブとロードまで通った(`docs\BUILD.md` の 10.10)。
+
+**教訓**
+- 上のフィルターは、あとから登録した者が勝つ。ゲームも登録するので、登録したままにはならない。VEH で毎回戻す。
+- 例外の記録を書く処理は、自分が例外を起こさないように書く(`__try` で読んで捕まえる、は VEH には「例外」に見える)。
+- 範囲の判定は、折り返し(オーバーフロー)を先に弾く。
+
+**参照元**
+- `src\crash\crash_log.cpp`、`src\runtime.cpp`(`CrashLogger`)、`src\engine.cpp`(`InstallCrashDescribers`)。`docs\BUILD.md` の 10.10。
+- 例外の捕まえ方(VEH の中で上のフィルターを戻す)は、Crash Logger SSE の `CrashHandler.cpp` の該当の数行で確かめた。コードは写していない(GPL)。
+
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
 - 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。1.7.104 は、確認用のプラグインで、プリロード、割り込み、メッセージ、セーブとロード(co-save)が動くことを確認した(2026-10-04)。目標のプラグインは、1.7.104 では試していない。

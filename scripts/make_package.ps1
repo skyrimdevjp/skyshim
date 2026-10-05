@@ -1,10 +1,12 @@
 ﻿# Skyshim の配布物を作る。Skyshim(ローダーと DLL、スクリプト)と、別の DLL のまま一緒に配る SKSE プラグイン
-# (SSE Engine Fixes、Crash Logger、SSE Display Tweaks)を、ライセンス文と説明書(README.txt)と一緒に、1 つのフォルダにまとめる。
+# (SSE Engine Fixes、SSE Display Tweaks)を、ライセンス文と説明書(README.txt)と一緒に、1 つのフォルダにまとめる。
+# クラッシュの記録は Skyshim 自身が書く(crash-<日時>.log)ので、Crash Logger SSE(GPL)は普段は入れない(-WithCrashLogger で入れられる)。
 #
 # 使い方(PowerShell。このファイルは BOM 付き UTF-8 で保存する):
 #   .\scripts\make_package.ps1                      # SE(1.5.97)用。build-se の成果物と、MO2 の MOD フォルダの DLL を使う
 #   .\scripts\make_package.ps1 -Edition AE -EngineFixesDir <AE 用の EngineFixes.dll があるフォルダ>
 #   .\scripts\make_package.ps1 -Zip                 # できたフォルダを .zip にもする
+#   .\scripts\make_package.ps1 -WithCrashLogger     # Crash Logger SSE も入れる(GPL の文とソースの入手先を添える)
 #
 # 出力: dist\Skyshim-<版>-<日付>\(git の対象外)。中身は README.txt に書く。
 # 入れないもの: Address Library(別途入れてもらう)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)。
@@ -16,6 +18,7 @@ param(
     [string] $DisplayTweaksDir = 'E:\work\work_skyrim\mod_se\mods\0000(CDT)SSE Display Tweaks\SKSE\Plugins',
     [string] $SourceRoot = 'E:\work\work_skyrim\src',
     [string] $DisplayTweaksVersion = '0.5.25',   # DLL に版の情報が無いので、ログ(SSEDisplayTweaks version ...)の値を書く
+    [switch] $WithCrashLogger,
     [switch] $Zip
 )
 
@@ -62,20 +65,21 @@ $pex | Copy-Item -Destination (Join-Path $dst 'Data\Scripts') -Force
 $plugDir = Join-Path $dst 'Data\SKSE\Plugins'
 $plugins = @()
 foreach ($f in 'EngineFixes.dll', 'EngineFixes.toml', 'EngineFixes_preload.txt', 'EngineFixes_SNCT.ini') { $plugins += CopyTo (Join-Path $EngineFixesDir $f) $plugDir }
-foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir }
+if ($WithCrashLogger) { foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir } }
 foreach ($f in 'SSEDisplayTweaks.dll', 'SSEDisplayTweaks.ini') { $plugins += CopyTo (Join-Path $DisplayTweaksDir $f) $plugDir }
 
 # ---- ライセンス文 ----
 $lic = Join-Path $dst 'licenses'
 New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item (Need (Join-Path $SourceRoot 'EngineFixesSkyrim64\LICENSE')) (Join-Path $lic 'EngineFixes-LICENSE.txt')
-Copy-Item (Need (Join-Path $SourceRoot 'CrashLoggerSSE\COPYING')) (Join-Path $lic 'CrashLogger-COPYING.txt')
+if ($WithCrashLogger) { Copy-Item (Need (Join-Path $SourceRoot 'CrashLoggerSSE\COPYING')) (Join-Path $lic 'CrashLogger-COPYING.txt') }
 Copy-Item (Need (Join-Path $SourceRoot 'SSEDisplayTweaks\LICENSE')) (Join-Path $lic 'SSEDisplayTweaks-LICENSE.txt')
 Copy-Item (Need (Join-Path $repo 'third_party\CommonLibSSE-NG-MIT\LICENSE')) (Join-Path $lic 'CommonLibSSE-NG-LICENSE.txt')
 $skyshimLicense = Join-Path $repo 'LICENSE'
 # Skyshim は配布者の独自のソース。オープンソースのライセンスは付けない(リポジトリに LICENSE を置けば、それを入れる)。
 $skyshimLicenseNote = if (Test-Path $skyshimLicense) { Copy-Item $skyshimLicense (Join-Path $lic 'Skyshim-LICENSE.txt'); 'licenses\Skyshim-LICENSE.txt を参照' } else { '配布者の独自のソース(オープンソースのライセンスではない)。使っている CommonLibSSE-NG は MIT ライセンス' }
 
+if ($WithCrashLogger) {
 $crashLoggerCommit = ''
 try { $crashLoggerCommit = (git -C (Join-Path $SourceRoot 'CrashLoggerSSE') rev-list -n 1 v1.25.0 2>$null) } catch {}
 $notice = @"
@@ -89,6 +93,7 @@ Crash Logger SSE は GNU General Public License バージョン 3 以降で配�
 msdia140.dll は、Microsoft の Debug Interface Access SDK の再配布可能ファイルで、Crash Logger SSE の配布物に含まれているものです。
 "@
 [IO.File]::WriteAllText((Join-Path $lic 'CrashLogger-NOTICE.txt'), $notice, $utf8bom)
+}
 
 # ---- README ----
 $lines = @()
@@ -109,7 +114,7 @@ $lines += 'Data\SKSE\Plugins\'
 foreach ($f in $plugins) { $lines += '  ' + (Describe $f) }
 $lines += ''
 $lines += '  SSE Engine Fixes(作者: aers)      MIT ライセンス      licenses\EngineFixes-LICENSE.txt'
-$lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt'
+if ($WithCrashLogger) { $lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt' }
 $lines += '  SSE Display Tweaks(作者: SlavicPotato) MIT ライセンス licenses\SSEDisplayTweaks-LICENSE.txt'
 $lines += '  Skyshim が使う CommonLibSSE-NG       MIT ライセンス      licenses\CommonLibSSE-NG-LICENSE.txt'
 $lines += ('  Skyshim 自身のライセンス: {0}' -f $skyshimLicenseNote)
@@ -121,6 +126,7 @@ $lines += '      Data\SKSE\Plugins\version-1-5-97-0.bin(1.5.97 用)または ver
 $lines += '  - SkyUI(任意。Skyshim は SkyUI が SKSE に求める機能を持っている)'
 $lines += '  - Bug Fixes SSE(ライセンスの表示が無く、作者の許可なしには同梱できない。入れる場合は、自分で Data\SKSE\Plugins に置く)'
 $lines += '  - SSE Engine Fixes の「Part 2」(d3dx9_42.dll)は要らない。Skyshim が同じ役目(プリロード)をする。'
+if (-not $WithCrashLogger) { $lines += '  - Crash Logger SSE は要らない。Skyshim がクラッシュの記録(下の crash-<日時>.log)を書く。入れても動く。' }
 $lines += ''
 $lines += '■ 入れ方(Mod Organizer 2)'
 $lines += ''
@@ -135,11 +141,13 @@ $lines += ''
 $lines += '  - Skyshim のログ: <ドキュメント>\My Games\Skyrim Special Edition\Skyshim\skyshim.log'
 $lines += '      PLUGIN file=... status=loaded の行が、読み込んだプラグイン。PLUGINS_LOADED=<成功> of <全体>。'
 $lines += '  - 各プラグインのログ: <ドキュメント>\My Games\Skyrim Special Edition\SKSE\'
+$lines += '  - クラッシュしたとき: <ドキュメント>\My Games\Skyrim Special Edition\Skyshim\crash-<日時>.log'
+$lines += '      例外の種類と場所、呼び出しの経路、レジスタとスタックの値(フォームの ID や名前、クラス名)、読み込まれている DLL と esp の一覧。'
 $lines += '  - プラグインを読み込まずに起動したいとき: Skyshim のログのフォルダに noplugins.txt(中身は空)を置く。'
 $lines += ''
 $lines += '■ 確認した範囲'
 $lines += ''
-$lines += ('  - Skyrim Special Edition {0} で、この 3 つのプラグインと SkyUI を入れて、起動、ゲームの開始、セーブ、ロードまで。' -f $game)
+$lines += ('  - Skyrim Special Edition {0} で、この {1} つのプラグインと SkyUI を入れて、起動、ゲームの開始、セーブ、ロードまで。' -f $game, $(if ($WithCrashLogger) { 3 } else { 2 }))
 $lines += '  - 各修正が実際に効いているかは、確認していない。'
 [IO.File]::WriteAllText((Join-Path $dst 'README.txt'), ($lines -join "`r`n") + "`r`n", $utf8bom)
 

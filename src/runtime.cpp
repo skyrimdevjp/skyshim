@@ -12,6 +12,7 @@
 #include "engine.h"
 #include "plugins/plugin_host.h"
 #include "plugins/plugin_win.h"
+#include "crash/crash_log.h"
 
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
@@ -55,6 +56,8 @@ namespace
 	LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* a_ep)
 	{
 		const DWORD code = a_ep->ExceptionRecord->ExceptionCode;
+		// 詳しい記録(crash-*.log)は src/crash が書く(致命的な種類だけ)。以下は、skyshim.log への短い記録。
+		skyshim::crash::OnFirstChance(a_ep);
 		if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
 			code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION) return EXCEPTION_CONTINUE_SEARCH;
 		auto addr = reinterpret_cast<const void*>(a_ep->ExceptionRecord->ExceptionAddress);
@@ -74,8 +77,9 @@ namespace
 		const auto* stack = reinterpret_cast<const std::uintptr_t*>(a_ep->ContextRecord->Rsp);
 		int logged = 0;
 		for (int i = 0; i < 256 && logged < 24; ++i) {
-			std::uintptr_t v = 0;
-			__try { v = stack[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+			// スタックの上端を越えたら止める(__try で読むと、その読み取り自体が「最初の例外」として VEH に届き、クラッシュの記録と混ざる)。
+			if (!skyshim::plugins::win::IsReadable(&stack[i], sizeof(std::uintptr_t))) break;
+			const std::uintptr_t v = stack[i];
 			if (v >= game && v < game + gi.SizeOfImage) { Log("  STACK[%d] SkyrimSE.exe+0x%llX", i, static_cast<unsigned long long>(v - game)); ++logged; }
 			else if (v >= self && v < self + si.SizeOfImage) { Log("  STACK[%d] skyshim.dll+0x%llX", i, static_cast<unsigned long long>(v - self)); ++logged; }
 		}
@@ -227,6 +231,13 @@ namespace
 		SetCurrentDirectoryW(gameDir.c_str());
 		if (!skyshim::engine::Phase3Init(&Log)) return;
 		LoadPlugins(v, gameDir);
+		// クラッシュの記録(crash-<日時>.log)。プラグインのあとに登録し、プラグインが登録した受け口があれば、そちらにも渡す。
+		{
+			char ver[64];
+			sprintf_s(ver, "%u.%u.%u.%u", v.a, v.b, v.c, v.d);
+			skyshim::crash::Install(&Log, g_logDir.c_str(), ver);
+			skyshim::engine::InstallCrashDescribers();
+		}
 		// Singletons are created later by the game; poll on a worker thread (main thread must not block).
 		std::thread([] { skyshim::engine::WaitForSingletons(&Log); }).detach();
 	}
