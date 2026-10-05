@@ -612,3 +612,15 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   test script showed lowest free commit 0 MB in the failing SE Riverwood + 4 plugins run too, which settles problem 43 as real exhaustion.
 - Crash log now writes the memory lines first. Self-test destination cell is configurable. SE (1.5.97) and LE still build; SE self-test
   passes in the small cell after these changes.
+
+## Crash Logger logs, wide-cell checks (2026-10-05 evening)
+- User asked why Crash Logger's own logs were never available. Cause: skyshim.dll lived under a non-ASCII folder (独自SKSE); Crash
+  Logger 1.25.0 aborts its report with "print_exception: bad conversion" (136 bytes). From an ASCII path it wrote a full 502-line
+  report. skyshim.log now warns when skyshim.dll's path is non-ASCII; README tells users to use an ASCII path. skyshim.pdb is now
+  produced (/Zi + /DEBUG) so both crash logs resolve Skyshim frames. Problem 46.
+- Memory freed by the user (50-60 GB commit). 1.5.97 Riverwood with both built-ins + 6 external plugins incl. Animation Queue Fix
+  1.0.2 (found in the user's MO2 mods; earlier notes saying "no DLL" were wrong): start/save/co-save/load/exit OK -> all 9 SE targets
+  run together. Problem 43 concluded as memory exhaustion.
+- 1.7.104 Riverwood crashed every time with the built-in Engine Fixes, in rendering (a BSTriShape called as a shader). Bisected to
+  RenderPassCache (BSRenderPass layout); now held back on 1.7.104 too (27 held). After that, Riverwood start/save/load/exit passed twice.
+  Problem 47. Crash self-test now falls back to the test thread when the main loop is paused.

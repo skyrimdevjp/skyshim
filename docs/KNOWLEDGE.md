@@ -25,7 +25,7 @@
 | SKSE と同じ時点のメッセージ(9 種類) | 実装・確認 | 実装・確認(確認用のプラグイン) | 実装。セーブ・ロード・ニューゲーム・削除は、ゲームの中では未確認 |
 | co-save(`.skse`) | 実装・確認 | 実装・確認(確認用のプラグイン) | **未実装** |
 | クラッシュの記録(`crash-<日時>.log`) | 内蔵・確認 | 内蔵・確認 | 無し(`skyshim.log` の 1 行の記録だけ) |
-| SSE Engine Fixes 7.0.20 の内蔵 | 全部(メモリ 5、パッチ 14、修正 39) | **一部だけ**(メモリ 5、パッチ 6、修正 18。26 個は止めている) | 無し |
+| SSE Engine Fixes 7.0.20 の内蔵 | 全部(メモリ 5、パッチ 14、修正 39) | **一部だけ**(メモリ 4、パッチ 6、修正 18。27 個は止めている) | 無し |
 | Bug Fixes SSE の内蔵 | 4 つとも | 4 つとも | 無し |
 | 配布物(`scripts\make_package.ps1`) | 作成・確認ずみ | スクリプトは対応。作っていない・試していない | 無し |
 | ビルド | 通る | 通る | 通る |
@@ -44,7 +44,7 @@
 | Scrambled Bugs 17 | 外部の DLL で動く(同上。co-save の関数が呼ばれることも確認) |
 | Actor Limit Fix 5 | 外部の DLL で動く(同上) |
 | SSE Display Tweaks 0.5.25 | 外部の DLL で動く(配布物の DLL。ユーザーの MO2 と自動の確認)。ソースはビルドできない(土台の `sse-build-resources` が手に入らない) |
-| Animation Queue Fix | **未確認**。ソースも DLL も無い |
+| Animation Queue Fix 1.0.2 | 外部の DLL で動く(ユーザーの MO2 の MOD にあった。2026-10-05 夜、Riverwood + ほかのプラグインと一緒に確認)。この文書の最初の版で「DLL が無い」と書いたのは誤り |
 
 ### LE(1.9.32)
 
@@ -60,7 +60,7 @@
 |---|---|---|
 | 問題 21 | セーブのロードの直後に、ゲーム本体の中でクラッシュ(`TESObjectREFR::GetObstacle`、ロード後の古い参照) | 原因は未特定。再発したら、クラッシュの記録の経路を見る |
 | 問題 38 | LE で、ゲームを終了すると `EXCEPTION code=C0000005 addr=0055E05F`(`TESIdleForm` のデストラクター)。終了コードが `0xC0000005` になる | 原因は未確定。SkyUI なしでも出る。Skyshim なしでも出るかは切り分けていない(割り込みを設置しない起動の方法が要る)。遊んでいる間の動作には影響しない |
-| 問題 45 | 1.7.104 で、Engine Fixes の DoublePerkApply がロードのあとで落ちる。CommonLibSSE-NG の AE 用の構造体の配置が、1.7.104 と合わない | 対処として、構造体のメンバーを読む修正 **26 個を 1.7.104 では入れていない**。1 つずつ配置を確かめる作業が残っている(4.3) |
+| 問題 45 | 1.7.104 で、Engine Fixes の DoublePerkApply がロードのあとで落ちる。CommonLibSSE-NG の AE 用の構造体の配置が、1.7.104 と合わない | 対処として、構造体のメンバーを読む修正 26 個と RenderPassCache(問題 47)の **計 27 個を 1.7.104 では入れていない**。1 つずつ配置を確かめる作業が残っている(4.3) |
 | (番号なし) | 1.7.104 で、自動の確認のセーブの要求が行われないことがある(4 回のうち 2 回。`SELFTEST state` は出るのに `PLUGIN_SAVE` が出ない) | 原因は未確認。Skyshim の変更が原因とは言えていない |
 | (番号なし) | 1.7.104 で、ロード後の終了時に、ゲーム自身の終了処理(`exit` → 静的なオブジェクトの後始末 → 顔のモデルの解放)でアクセス違反が出た(`SkyrimSE.exe+0x435DBE`、ほか 1 回) | 経路に Skyshim のコードは無い。内蔵の Engine Fixes の SafeExit が入っていれば、この終了処理を通らないので出ない。Engine Fixes を止めると、また出るはず |
 | 問題 43 | 自動の確認の最中に、ゲームのコードの中でアクセス違反(メッシュの複製、テクスチャの読み込みの失敗) | **この PC のメモリ不足**(コミットの残りが 0)と測って確かめた。最初の 1 回だけは記録が無く断定できない。内蔵の Engine Fixes のメモリの割り当てが、使用量を増やしている可能性は調べていない(4.4) |
@@ -83,13 +83,14 @@
 - LE の co-save は未実装。
 - Papyrus の関数は、SkyUI が使う分だけ(SKSE の全部ではない。目標の範囲の外)。
 
-### 4.3 AE(1.7.104)の Engine Fixes で止めている 26 個
+### 4.3 AE(1.7.104)の Engine Fixes で止めている 27 個
 
 `skyshim.log` の `ENGINE_FIXES held back on 1.7.104 (...)` に出る。`src\enginefixes\enginefixes.cpp` の `HoldBackUnverified` の一覧。
 
 - 修正(21): ArcheryDownwardAiming、BGSKeywordFormLoadCrash、BSLightingShaderForceAlphaTest、BSLightingShaderPropertyShadowMap、CalendarSkipping、CellInit、ClimateLoad、ConjurationEnchantAbsorbs、DoublePerkApply、ESLCELLLoadBug、GetKeywordItemCount、MusicOverlap、NiControllerNoTarget、NullProcessCrash、PerkFragmentIsRunning、PrecomputedPaths、RemovedSpellBook、SavedHavokDataLoadInit、TextureLoadCrash、TorchLandscape、WeaponBlockScaling
 - パッチ(4): DisableSnowFlag、FormCaching、SaveAddedSoundCategories、TreeLodReferenceCaching
 - 警告(1): 参照ハンドルの数の警告
+- メモリ(1): RenderPassCache(2026-10-05 夜に追加。Riverwood で描画の中で落ちた。問題 47)
 - 止めている理由: 書き換え先の命令は 1.7.104 で確かめてあるが、C++ の側で CommonLib の構造体(Actor、PlayerCharacter、TESDataHandler、TESFile、描画まわりなど)のメンバーを読む。その配置を 1.7.104 で確かめていない。落ちると分かっているのは DoublePerkApply だけで、ほかは「確かめていないので入れない」。実際には動くものも多いはず。
 - 外すやり方: 修正ごとに、その修正が読むメンバーの位置を、1.7.104 のゲーム自身のコード(同じメンバーを読む関数の逆アセンブル)と突き合わせる。合っていれば一覧から外す。合わなければ、位置を直すか、その版用の読み方を足す。
 
@@ -118,7 +119,7 @@
 
 - **広いセル(Riverwood)での確認**(メモリ不足。小さい試験用のセル `qasmoke` では、開始・セーブ・ロード・終了まで通った)。
 - 内蔵の Engine Fixes のうち入れている分(メモリ 5、修正 18、パッチ 6)の、個々の効果と長時間の動作。
-- 止めている 26 個(4.3)。
+- 止めている 27 個(4.3)。
 - 内蔵の Bug Fixes SSE の効果そのもの。
 - **目標のプラグイン(外部の DLL)**。1.7.104 用の DLL が無く、1 つも試していない。プラグインを読み込む仕組みは、確認用のプラグインで確認しただけ。
 - AE 用の配布物(作っていない)。
@@ -204,7 +205,7 @@
 | `SKYSHIM_SELFTEST`(`1` / `crash`) | 自動の確認 / わざとクラッシュさせる確認 |
 | `SKYSHIM_SELFTEST_CELL` | 自動の確認の行き先のセル(既定は Riverwood) |
 | `SKYSHIM_DUMP_IMAGE=<ファイル>` | 展開ずみの実行ファイルのメモリを書き出す(書き換え先を調べる用) |
-| `SKYSHIM_ENGINE_FIXES_UNVERIFIED` | 1.7.104 で止めている 26 個も入れる(調査用。落ちうる) |
+| `SKYSHIM_ENGINE_FIXES_UNVERIFIED` | 1.7.104 で止めている 27 個も入れる(調査用。落ちうる) |
 
 - ログのフォルダ: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\`(SE と AE で共通。LE は `My Games\Skyrim\Skyshim\`)。
   - `skyshim.log`: `ENGINE_FIXES=`、`BUG_FIXES=`、`PLUGIN file=... status=...`、`PLUGINS_LOADED=`、`CRASH_LOG=`、`EXCEPTION ...`
@@ -238,7 +239,7 @@
 
 1. **メモリを空けてから**(アプリを閉じる、またはページファイルを置く)、広いセルでの自動の確認をやり直す: 1.5.97(内蔵 2 つ + 目標のプラグイン)、1.7.104(内蔵 2 つ)。
 2. ユーザーの MO2 での確認: 1.5.97 で内蔵 2 つを入れた状態(`skyshim.log` の `ENGINE_FIXES=PASS`、`BUG_FIXES=PASS`、`PLUGIN file=EngineFixes.dll status=skipped`)。そのあと長めに遊ぶ。
-3. 1.7.104 で止めている 26 個の、構造体の配置の確認(4.3)。効果の大きいものから: FormCaching、BSLightingShaderPropertyShadowMap、PrecomputedPaths、ESLCELLLoadBug、CellInit、CalendarSkipping、DoublePerkApply。
+3. 1.7.104 で止めている 27 個の、構造体の配置の確認(4.3)。効果の大きいものから: FormCaching、BSLightingShaderPropertyShadowMap、PrecomputedPaths、ESLCELLLoadBug、CellInit、CalendarSkipping、DoublePerkApply。
 4. 1.7.104 の「セーブの要求が行われない」の原因を調べる。
 5. Animation Queue Fix(ソースか DLL が手に入れば)。
 6. LE: 目標のプラグイン(DLL が手に入れば)、co-save、問題 38 の切り分け。
@@ -252,3 +253,16 @@
   - `docs\BUILD.md` の 10.9 の表: Engine Fixes の取り込みを「数日の作業」としているが、実際は合わない所が少なかった(同じ節の末尾に追記あり)。
   - `docs\PROBLEMS.md` の 6 章(現在の状態と残っている課題)は 2026-10-03 時点。その後の分は、8 章の末尾と、この文書にある。
   - `docs\PROBLEMS.md` で、問題 45 が問題 44 より前に置かれている(番号の順になっていない)。
+
+---
+
+## 12. 追記(2026-10-05 夜。「Crash Logger を入れていたのに、そのログが見られないのか」のあと)
+
+- **Crash Logger の記録が残らなかった理由(問題 46)**: Skyshim を日本語を含むフォルダ(`独自SKSE`)に置いていたため。Crash Logger 1.25.0 は、読み込まれている DLL のパスに ASCII 以外の文字があると、記録の途中で `bad conversion` になり、136 バイトしか書かない。同じ DLL を ASCII のフォルダに置くと、Crash Logger は 502 行の完全な記録を書いた。
+  - 対処: **Skyshim のフォルダは ASCII だけのパスに置く**。日本語のパスに置かれていると、`skyshim.log` に `WARNING: ... non-ASCII ...` が出る。Skyshim 自身の `crash-*.log` は影響を受けない。
+  - `skyshim.pdb` を作るようにした。DLL の隣に置くと、両方の記録に Skyshim の関数名と行番号が付く。
+- **メモリを空けてもらったので、保留していた広いセルの確認を行った**:
+  - 1.5.97: Riverwood + 内蔵 2 つ + 外部のプラグイン 6 個(Actor Limit Fix、**Animation Queue Fix**、Crash Logger、po3 Tweaks、Scrambled Bugs、SSE Display Tweaks)で、開始・セーブ(co-save)・ロード・終了まで通った。**SE の目標の 9 個が、すべて同時に動くことを確認した**(Address Library はデータ)。問題 43 はメモリ不足と結論。
+  - 1.7.104: 内蔵の Engine Fixes の **RenderPassCache で、Riverwood に入ると毎回落ちた(問題 47)**。小さいセルでは出ていなかった。1.7.104 ではこれも止めた(止めるのは 27 個)。そのあと、Riverwood で開始・セーブ・ロード・終了が 2 回とも通った。
+- 5 章から外れたもの: 1.7.104 の広いセル(内蔵 2 つ + 確認用のプラグイン)、1.5.97 の広いセル + 目標のプラグイン全部、Animation Queue Fix。
+- まだ残るもの: 1.7.104 での外部の目標プラグイン(1.7.104 用の DLL が無い)、止めている 27 個の配置の確認、個々の修正の効果、MO2 での確認、配布物を ASCII のパスに置いた状態での確認。

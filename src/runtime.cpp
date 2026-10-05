@@ -478,6 +478,15 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 		OpenLog();
 		AddVectoredExceptionHandler(1, CrashLogger);
 		Log("DllMain attach; IAT hook %s", HookIAT() ? "installed" : "FAILED");
+		// Crash Logger SSE 1.25.0 は、読み込まれている DLL のパスに ASCII 以外の文字(日本語のフォルダ名など)があると、
+		// クラッシュの記録の途中で「bad conversion」になり、136 バイトの記録しか書けない(問題 46)。その場所に置かれていたら、知らせる。
+		{
+			wchar_t self[MAX_PATH]{};
+			GetModuleFileNameW(h, self, MAX_PATH);
+			bool nonAscii = false;
+			for (const wchar_t* p = self; *p; ++p) nonAscii |= (*p > 0x7F);
+			if (nonAscii) Log("WARNING: skyshim.dll is in a folder whose path has non-ASCII characters. Crash Logger SSE cannot write its crash logs then (it stops at 'bad conversion'); move the Skyshim folder to an ASCII-only path. Skyshim's own crash-*.log is not affected.");
+		}
 	}
 	return TRUE;
 }

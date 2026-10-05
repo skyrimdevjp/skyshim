@@ -99,7 +99,12 @@ namespace skyshim::engine
 			std::this_thread::sleep_for(15s);
 			// SKYSHIM_SELFTEST=crash のときは、メインメニューでわざとアクセス違反を起こし、crash-*.log が書かれるかを確かめる。
 			if (const char* mode = std::getenv("SKYSHIM_SELFTEST"); mode && _stricmp(mode, "crash") == 0) {
-				skyshim::mainthread::Post([] { skyshim::crash::SelfTestCrash(); });
+				// メインスレッドで起こす。ゲームのウィンドウが非アクティブでメインループが止まっているときは、20 秒待ってから、このスレッドで起こす
+				// (クラッシュの記録が書かれるかの確認は、どのスレッドでもできる)。
+				if (!RunOnMain(a_log, "crash", 20, [] { skyshim::crash::SelfTestCrash(); })) {
+					a_log("SELFTEST step=crash on the self-test thread (the main loop is not running)");
+					skyshim::crash::SelfTestCrash();
+				}
 				return;
 			}
 			// 行き先のセルは、環境変数 SKYSHIM_SELFTEST_CELL で変えられる(既定は Riverwood。メモリの少ない PC では、小さいセル qasmoke など)。

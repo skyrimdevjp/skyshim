@@ -183,6 +183,8 @@ $lines += '■ 入れ方(Mod Organizer 2)'
 $lines += ''
 $lines += '  1. Data\ フォルダの中身を、1 つの MOD として入れる(Scripts と SKSE\Plugins が MOD の直下に来る)。'
 $lines += '  2. Skyshim\ フォルダを、好きな場所に置く(ゲームのフォルダの中でなくてよい)。'
+$lines += '     ただし、パスに日本語などの ASCII 以外の文字を含まない場所にする(例: E:\Games\Skyshim)。日本語を含むと、'
+$lines += '     Crash Logger SSE がクラッシュの記録を書けなくなる(「bad conversion」で止まる)。Skyshim 自身の記録は影響を受けない。'
 $lines += '  3. MO2 の「実行ファイル」に skyshim_loader.exe を登録する。'
 $lines += ('     バイナリ = Skyshim\skyshim_loader.exe、開始フォルダ = ゲームのフォルダ(SkyrimSE.exe がある場所)、引数 = ゲームのフォルダのパス(例: "E:\Games\Skyrim Special Edition")' )
 $lines += '  4. Address Library を入れて有効にし、skyshim_loader.exe で起動する。skse64_loader.exe は使わない。'

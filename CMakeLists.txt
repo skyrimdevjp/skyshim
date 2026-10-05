@@ -30,7 +30,9 @@ add_executable(skyshim_loader src/bootstrap/loader_main.cpp)
 # Runtime DLL: bootstrap hook + engine access (CommonLib).
 add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp)
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
-target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor)
+target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
+# skyshim.pdb を作る(最適化はそのまま)。DLL の隣に置くと、クラッシュの記録の skyshim.dll の行に、関数名と行番号が付く。
+target_link_options(skyshim PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 target_compile_definitions(skyshim PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
 
 # SSE Engine Fixes 7.0.20(aers、MIT)を取り込んだもの(src/enginefixes。出所は docs/PROVENANCE.md)。
@@ -47,7 +49,7 @@ add_library(skyshim_enginefixes STATIC
 	src/enginefixes/warnings/warnings.cpp)
 target_include_directories(skyshim_enginefixes PRIVATE src/enginefixes src)
 target_precompile_headers(skyshim_enginefixes PRIVATE src/enginefixes/PCH.h)
-target_compile_options(skyshim_enginefixes PRIVATE /utf-8 /permissive- /Zc:preprocessor)
+target_compile_options(skyshim_enginefixes PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 target_compile_definitions(skyshim_enginefixes PRIVATE _UNICODE SKSE_SUPPORT_XBYAK=1 $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
 target_link_libraries(skyshim_enginefixes PRIVATE CommonLibSSE::CommonLibSSE xbyak::xbyak safetyhook::safetyhook TBB::tbb TBB::tbbmalloc)
 target_link_libraries(skyshim PRIVATE skyshim_enginefixes)

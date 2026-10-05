@@ -77,6 +77,8 @@ namespace skyshim::enginefixes
 				{ &Settings::Patches::bSaveAddedSoundCategories, "SaveAddedSoundCategories" },
 				{ &Settings::Patches::bTreeLodReferenceCaching, "TreeLodReferenceCaching" },
 				{ &Settings::Warnings::bRefHandleLimit, "RefHandleLimit (warning)" },
+				// 描画パス(BSRenderPass)を自前で確保・初期化する。1.7.104 の Riverwood で、描画の中で図形をシェーダーとして呼んで落ちた(問題 47)。
+				{ &Settings::MemoryManager::bOverrideRenderPassCache, "RenderPassCache (memory)" },
 			};
 			std::string names;
 			for (const auto& held : list) {

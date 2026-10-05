@@ -1274,6 +1274,7 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - 確定はしていない(その回の記録には、コミットの残りを出していなかった)。Engine Fixes のメモリの割り当ての差し替え(内蔵したばかり)が関係する可能性も、否定できていない。
 - 追記(同じ日、あとの確認): 実行中のメモリを測ると、メモリ不足が実際に起きていた。1.5.97、内蔵 2 つとプラグイン 4 個、Riverwood の回で、ゲームの確保量の最大が 3,644 MB、システムのコミットの残りの最小が **0 MB**。この回は、テクスチャの読み込みの失敗(メモリ不足)が 7 件出て、ゲームのコードの中でアクセス違反が続いた(同じ症状)。1.7.104 は、メインメニューだけで 2.3 GB、小さいセルで 2.8 GB を確保し、残りが 0.1〜0.6 GB になった。起動の前の残りは、どの回も 3〜4.5 GB。
   小さいセル(`SKYSHIM_SELFTEST_CELL=qasmoke`)でプラグイン無しなら、残りが 2 GB 以上あり、通る。この PC では、ほかのアプリを閉じる(またはページファイルを置く)までは、広いセルでの確認はできない。
+- 追記(同じ日の夜): ユーザーがメモリを空けたあと(コミットの残り 50〜60 GB)、1.5.97 の Riverwood + 内蔵 2 つ + 外部のプラグイン 6 個(Actor Limit Fix、Animation Queue Fix、Crash Logger、po3 Tweaks、Scrambled Bugs、SSE Display Tweaks)で、開始・セーブ・ロード・終了まで通った(ゲームの確保量の最大 4.0 GB)。この件はメモリ不足と結論する。
 
 **対処**
 - クラッシュの記録の「環境」に、コミットの残りと上限、このプロセスの確保量を出すようにした(`コミット: 残り <n> MB / 上限 <n> MB`。残りが 2 GB 未満なら、その旨を添える)。次に起きたら、ここを見る。
@@ -1328,3 +1329,52 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - 2026-10-05: Bug Fixes SSE 6 を、作者の許可を得て(ユーザーが確認)Skyshim に内蔵した(1.5.97 だけ。`docs\BUILD.md` の 10.12)。書き換えた命令列は、配布物の `BugFixesSSE.dll` 6 が書くものと同じ(ゲームのメモリを読んで比べた)。内蔵の Engine Fixes、ほかの目標のプラグイン 4 個と一緒に、ゲームの開始、セーブ、ロードまで通る。修正の効果そのものは未確認。
 - 2026-10-05: AE 用のビルド(1.7.104)にも、Engine Fixes(書き換え先を 1.7.104 で確かめて 11 か所を直し、構造体の配置を確かめていない 26 個は入れない。問題 45)と Bug Fixes SSE(4 つとも)を内蔵した。小さい試験用のセルで、ゲームの開始、セーブ、ロード、終了(終了コード 0)まで通った。広いセルでの確認は、この PC のメモリ不足でできていない(問題 43)。`docs\BUILD.md` の 10.13。
 - 1.7.104 で見たこと(2026-10-05。Skyshim の変更が原因とは言えないもの): (1) 自動の確認で、セーブの要求が行われないことがある(4 回のうち 2 回。`SELFTEST state` は出るのに `PLUGIN_SAVE` が出ない。原因は未確認)。(2) ゲームをロードしたあとの終了時に、ゲーム自身の終了処理(`exit` → 静的なオブジェクトの後始末 → 顔のモデルの解放)でアクセス違反が 1 回(`SkyrimSE.exe+0x435DBE`。経路に Skyshim のコードは無い。1.5.97 では、内蔵の Engine Fixes の SafeExit がこの種の終了処理を通らないようにしている)。
+
+### 問題 46. Crash Logger を入れていたのに、Crash Logger のクラッシュの記録が残っていない(136 バイトで止まる)
+
+**症状**
+- Crash Logger SSE 1.25.0 を入れた状態でクラッシュしても、`SKSE\crash-*.log` が無いか、次の 136 バイトだけになる。
+  ```
+  CRASH TIME: ...
+  Skyrim SSE v1.5.97
+  CrashLoggerSSE v1-25-0-0 ...
+  	print_exception:	bad conversion
+  ```
+- Crash Logger 自身のログ(`CrashLogger.log`)には `installed crash handlers` まで出ていて、読み込みも例外の受け取りも動いている。
+
+**原因**
+- **Skyshim(`skyshim.dll`)が、日本語を含むフォルダ(`E:\work\work_skyrim\独自SKSE\skyshim\build-se\`)に置かれていた。** Crash Logger は記録を書くときに、読み込まれている DLL のパスを文字列に変換する。ASCII 以外の文字があると変換に失敗(`bad conversion`)し、そこで記録を書くのをやめる。
+- 確かめ方(2026-10-05): 同じ `skyshim.dll` を ASCII だけのフォルダに写して起動し、同じ方法(`SKYSHIM_SELFTEST=crash`)でクラッシュさせると、Crash Logger は 24,869 バイト・502 行の完全な記録を書いた(例外の場所、`skyshim.dll` の `.pdb` から関数名と行、命令の解析、レジスタ、スタック、モジュールの一覧)。日本語のフォルダのままだと、2 回とも 136 バイト。
+- `msdia140.dll` が Crash Logger と同じフォルダに無いとき(`SKYSHIM_PLUGIN_DIR` で別のフォルダから読ませたとき)は、`Failed to manually load msdia140.dll` も出る。
+- 今日の前半のクラッシュ(問題 43 など)で Crash Logger の記録が無かったのも、同じ理由(Skyshim は日本語のフォルダにあった)。Skyshim 自身の記録(`Skyshim\crash-*.log`)は影響を受けず、書かれていた。
+
+**対処**
+- Skyshim のフォルダ(`skyshim_loader.exe` と `skyshim.dll`)は、**パスに ASCII 以外の文字が無い場所に置く**。配布物の README と `docs\BUILD.md` に書いた。
+- `skyshim.dll` が日本語などを含むパスにあるときは、`skyshim.log` の先頭に `WARNING: skyshim.dll is in a folder whose path has non-ASCII characters. Crash Logger SSE cannot write its crash logs then ...` を出す(`runtime.cpp` の `DllMain`)。
+- `skyshim.dll` の `.pdb`(`skyshim.pdb`)を作るようにした(`/Zi` と `/DEBUG`。最適化はそのまま)。DLL の隣にあると、Skyshim と Crash Logger の両方の記録で、`skyshim.dll` の行に関数名と行番号が付く。
+
+**教訓**
+- 「ログが無い」ときは、そのツール自身のログ(`CrashLogger.log`)と、書きかけの記録の中身を見る。
+- 作業用のフォルダ名(`独自SKSE`)が、ほかのプログラムに影響することがある。配布物は ASCII のパスで試す。
+
+**参照元**
+- `src\runtime.cpp`(`DllMain` の警告)、`CMakeLists.txt`(`/Zi`、`/DEBUG`)。Crash Logger の記録 `SKSE\crash-2026-10-05-19-32-33.log`(ASCII のパス)と `crash-2026-10-05-19-29-06.log`(日本語のパス)。
+
+### 問題 47. 1.7.104 で、Engine Fixes の RenderPassCache を入れると、Riverwood で描画の中で落ちる
+
+**症状**
+- AE 用のビルド(1.7.104)に内蔵の Engine Fixes を入れて Riverwood に入ると、毎回(3 回とも)描画の処理の中でアクセス違反。経路は `SkyrimSE.exe+0x15603C2/+0x15603CD` ← `+0x155E052` ← `+0x15207E8` ← ...。2 回は、図形(`BSTriShape`。`"MountainTrimSlab:1"`、`"Block (0, 0)"`)のアドレスを「実行」しようとしていた(シェーダーのはずの所に図形が入っている)。
+- 前回は小さいセルでしか確かめておらず、メモリ不足で Riverwood を試せなかったため、見つからなかった。メモリを空けた状態(コミットの残り 50 GB 以上)でも起きるので、メモリ不足ではない。
+
+**切り分け**
+- 内蔵の Engine Fixes を止める → Riverwood で開始・セーブ・ロードまで通る。Bug Fixes を止める → 落ちる。Engine Fixes のうち `bOverrideRenderPassCache` だけを止める(`EngineFixesCustom.toml`)→ 通る。
+- RenderPassCache は、描画パス(`BSRenderPass`)の確保・解放・光源の設定を、Engine Fixes の自前の関数に置き換える。中で `RE::BSRenderPass` のメンバーを書く。1.7.104 では、その配置が CommonLib の AE 用の定義と合っていないと考えられる(問題 45 と同じ種類)。配置の違いそのものは、まだ確かめていない。
+
+**対処**
+- 1.7.104 では RenderPassCache も入れない(`HoldBackUnverified` の一覧に追加。止めるのは 27 個になった)。この状態で、1.7.104 の Riverwood での開始・セーブ・ロード・終了が 2 回とも通った(終了コード 0)。
+
+**教訓**
+- 小さいセルで通っても、描画やメモリの修正は、広いセルで試すまで「確かめた」と言わない。
+
+**参照元**
+- `src\enginefixes\enginefixes.cpp`(`HoldBackUnverified`)、`src\enginefixes\memory\renderpass_cache.h`。クラッシュの記録 `crash-2026-10-05-20-08-23.log`、`-20-08-54.log`、`-20-11-51.log`。
