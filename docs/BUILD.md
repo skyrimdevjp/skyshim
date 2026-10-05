@@ -569,6 +569,37 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 - AE 用のビルド(1.7.104): `ENGINE_FIXES=off (not built for this runtime)`。自動の確認(確認用のプラグイン、セーブとロード)は今までどおり通る。
 - 確かめていないこと: 個々の修正が実際に効いているか(「入った」という記録と、起動・セーブ・ロードだけ)。長時間のプレイ。MO2 からの起動(ユーザーの確認待ち)。
 
+### 10.12 Bug Fixes SSE 6 の内蔵(SE 1.5.97 だけ。`src\bugfixes\`)
+
+ユーザーの方針(2026-10-05): Bug Fixes SSE 6 も Skyshim に組み込む。ソース(KernalsEgg/SKSE64Plugins の 1.5.97 用、コミット `1183d0b`)にはライセンスの表示が無いので、ユーザーが作者に確認し、「組み込んでよい」との返事を得た(`docs\PROVENANCE.md`)。
+
+入っている修正(元と同じ 4 つ。書き換え先の ID、オフセット、書き換える前に確かめるバイト列、置くコードは、元と同じ):
+
+| 修正(設定のキー) | 場所 | 内容 |
+|---|---|---|
+| `magicEffectConditions` | `ActiveEffect::UpdateConditions`(ID 33287)の先頭を、自前の関数への jmp に置き換える | 効果ごとの空き領域(+0x8C)に、前回の条件の更新からの時間を持たせる(経過時間の小数の誤差で、条件の更新が飛ばされないようにする) |
+| `movementSpeed` | `Actor::UpdateMovementSpeed`(ID 36991)+0xA8 | 移動の種類の比較を、先頭の 8 バイトだけでなく、全部の項目について行う(162 バイトのコードを中継メモリに置き、call で呼ぶ) |
+| `speechExperience.enchantedItems` | 売買の処理(ID 50007)+0xD1 と +0x1BE の call | 呼び出し先を `InventoryEntryData::GetValue`(ID 15757。エンチャントを含む価値)に変える |
+| `speechExperience.itemStacks` | 同じ 2 か所 | 価値に個数(`[rsp+D0]`)を掛けるコード(41 バイト)を中継メモリに置く。`enchantedItems` のあとに入れる |
+
+- 元との違い:
+  - ゲームの構造体は、作者の共通ライブラリ(Shared)の代わりに CommonLibSSE-NG のものを使う。配置が同じことを確かめた(`ActiveEffect` の +0x34〜+0x8C、`MagicTarget` の仮想関数 2 と 7、`TESCondition::IsTrue` は同じ ID 29074)。
+  - 設定ファイル `Data\SKSE\Plugins\BugFixesSSE.json` が無いときは、4 つとも有効(元は、設定ファイルが無いと何も入れない。配布物の設定ファイルは 4 つとも true)。あれば、その値に従う(`/* */` のコメントに対応した自前の読み取り)。
+  - ログは `skyshim.log` の `BUG_FIXES=PASS (built-in Bug Fixes SSE 6; magicEffectConditions=1 movementSpeed=1 enchantedItems=1 itemStacks=1; ...)` の 1 行(元は `SKSE\BugFixesSSE.log`)。書き換える前の命令が想定と違えば、その修正は入れず、`BUG_FIXES unexpected pattern at SkyrimSE.exe+0x...` を出す(元と同じ判定)。
+- いつ入れるか: SKSE がプラグインを読み込むのと同じ時点(`RuntimeInit` の、Address Library の確認のあと、プラグインの読み込みの直前。`runtime.cpp` の `InstallBugFixes`)。
+- 外部の `BugFixesSSE.dll`: 内蔵が有効なら読み込まない(`PLUGIN file=BugFixesSSE.dll status=skipped (built-in Bug Fixes SSE is active)`)。
+- 止め方: ログのフォルダに `nobugfixes.txt`(中身は空)、または環境変数 `SKYSHIM_NO_BUG_FIXES`(`BUG_FIXES=off`。`BugFixesSSE.dll` があれば、今までどおり読み込む)。個々の修正は `BugFixesSSE.json` で切り替える。
+- 対象の版: 1.5.97 だけ(取り込んだソースが 1.5.97 用)。AE 用のビルドでは `BUG_FIXES=off (not built for this runtime)`。
+
+確認(2026-10-05、1.5.97):
+
+- 書き換えの中身: 診断(`SKYSHIM_DIAG=1` で出る `BUG_FIXES_DIAG`。4 つの書き換え先の命令列を、ゲームのメモリから読んで出す)で、内蔵が書いたものと、配布物の `BugFixesSSE.dll` 6(ユーザーの MO2 の MOD フォルダのもの。`SKYSHIM_NO_BUG_FIXES=1` で読み込ませた)が書いたものを比べた。違いは、移動速度の call の相対アドレス(コードを置いた場所が違うため)だけ。置かれた 162 バイトと 41 バイト × 2、その中の呼び出し先(`SkyrimSE.exe+0x1D66E0`)、`UpdateConditions` の先頭(`FF25 00000000`)は同じ。
+- 自動の確認: 内蔵の Engine Fixes と Bug Fixes だけ / ほかの目標のプラグイン 4 個(Actor Limit Fix、Crash Logger、po3 Tweaks、Scrambled Bugs)と一緒 / 配布物(SSE Display Tweaks と一緒)で、ゲームの開始、セーブ、ロードまで通った。プラグインのフォルダにある `BugFixesSSE.dll` と `EngineFixes.dll` は `skipped`。
+- 設定ファイル: `movementSpeed` と `itemStacks` を false にすると、`movementSpeed=0 ... itemStacks=0` になり、移動速度の場所は元の命令のまま、売買の call は `GetValue` を直接呼ぶ(`BUG_FIXES_DIAG speechExperience buy calls SkyrimSE.exe+0x1D66E0`)。
+- クラッシュの記録の「SKSE プラグイン」の欄に「(Skyshim に内蔵) Bug Fixes SSE 6」が出る。
+- 確かめていないこと: 修正の効果そのもの(魔法効果の条件の更新、移動速度の更新、売買での話術の経験値)。ゲームの中での操作が要る。
+- 1 回だけ、内蔵の 2 つとプラグイン 4 個の組み合わせで、`coc` の最中にクラッシュした(背景のスレッドでのメッシュの複製。問題 43)。Bug Fixes の書き換え先とは関係の無い場所で、同じ組み合わせの再実行は 2 回通った。PC のコミットの残りが少なかった(約 4 GB)ことによるメモリ不足の疑いがあるが、確定していない。
+
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。
@@ -580,12 +611,13 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 
 - 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
 - 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Display Tweaks の DLL と ini。SE 用には、内蔵の Engine Fixes の設定ファイル `EngineFixes.toml` と `EngineFixes_SNCT.ini`)、`licenses\`、`README.txt`。
+- Bug Fixes SSE も、SE 用の `skyshim.dll` に内蔵した(2026-10-05、作者の許可を得て。10.12)。DLL は入れず、設定ファイル `BugFixesSSE.json`(作者のリポジトリの 1.5.97 用のコミット `1183d0b` のものを、`git show` で取り出す)だけを入れる。
 - SSE Engine Fixes の DLL は入れない(2026-10-05 から。SE 用の `skyshim.dll` に内蔵。10.11)。設定ファイルは、Engine Fixes のリポジトリのもの(`-EngineFixesConfigDir`。既定は `E:\work\work_skyrim\src\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins`)を写す。AE 用には入れない。
 - Crash Logger SSE は、普段は入れない(2026-10-05 から。クラッシュの記録は Skyshim 自身が書く。10.10)。`-WithCrashLogger` を付けると、`CrashLogger.dll` と `msdia140.dll`、GPL の文(`COPYING`)、ソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` が入る。
 - プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
 - ライセンス文: Engine Fixes の `LICENSE`(MIT。`src\enginefixes\LICENSE`)、Display Tweaks の `LICENSE`(MIT。ソースのリポジトリ `E:\work\work_skyrim\src` から)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。`skyshim.dll` に静的に入っているライブラリの著作権表示は、`build-<版>\vcpkg_installed\x64-windows-static-md\share\<名前>\copyright` を `licenses\<名前>-copyright.txt` として写す(fmt、rsm-binary-io、spdlog。SE 用にはさらに safetyhook、tbb、xbyak、zycore、zydis)。
 - Skyshim 自身は、配布者(ユーザー)の独自のソースで、オープンソースのライセンスは付けない(ユーザーの判断、2026-10-05)。`README.txt` にはそう書き、使っている CommonLibSSE-NG の MIT のライセンス文だけを添える。リポジトリに `LICENSE` を置いた場合は、それを `licenses\Skyshim-LICENSE.txt` として入れる。
-- 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)、SSE Engine Fixes の DLL と Part 2(`d3dx9_42.dll`。SE 用は内蔵しているので要らない)。
+- 入れないもの: Address Library(必須だが別途)、SkyUI、Bug Fixes SSE の DLL と、SSE Engine Fixes の DLL と Part 2(`d3dx9_42.dll`)。どちらも、SE 用は内蔵しているので要らない。
 - `README.txt` には、中身と版、ライセンス、入っていないもの、MO2 での入れ方、ログの場所(クラッシュの記録 `crash-<日時>.log` を含む)、確認した範囲を書く(スクリプトが生成する)。
 - `scripts\build_pex.ps1` の `-Out` は、相対パスでもよい(2026-10-05 に、作業フォルダを移す前に絶対パスへ直すようにした。それまでは、相対パスだと検証で別の場所を見て止まった)。
 
@@ -596,6 +628,9 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 - 注意: 自動の確認は、まれに `coc` のあとへ進まないことがある(2026-10-04〜05 に約 12 回のうち 2 回。1.7.104 で Steam の起動直後の 1 回と、1.5.97 で配布物を初めて試した 1 回)。
   そのときは `SELFTEST state` の行が出ない(メインスレッドの処理が動いていない。メインメニューが別のダイアログで止まっていたなどが考えられるが、原因は確かめていない)。もう一度実行すると通る。
 - 別の形(2026-10-05、1.7.104 で 1 回): `SELFTEST state mainMenu=0 player=1` は出たのに、セーブが行われなかった(`PLUGIN_SAVE` の行が無く、ロードも起きない)。すぐにもう一度実行すると、セーブとロードまで通った。原因は確かめていない。
+- 「進まない」の原因が分かった(2026-10-05、問題 42): ゲームは、ウィンドウが非アクティブの間、メインループの更新を止める。メインスレッドに回した処理(`coc`、セーブ、ロード)が動かないまま、決まった秒数だけ待って「done」まで進んでいた。PC をほかの作業に使っていると起きる。
+  いまは、各段階が実行されたことを確かめてから次へ進む(`SELFTEST step=<名前> foreground=<0|1>`)。60 秒たっても実行されなければ `SELFTEST step=<名前> NOT EXECUTED ...` を出して止め、最後の行が `SELFTEST done INCOMPLETE ...` になる。この行が出たら、確認は通っていない。ゲームのウィンドウを前面にして、もう一度実行する。
+  (`foreground=0` でも最後まで進むことがある。起動してから一度もアクティブになっていないときは、止まらないらしい。未確認。)
 
 確認(2026-10-05、内蔵の Engine Fixes に変えたあとの `dist\Skyshim-SE-1.5.97-20261005`。ローダー、DLL、`Data\SKSE\Plugins` をそのまま使った自動の確認):
 `ENGINE_FIXES=PASS`、`PLUGINS_LOADED=1 of 1`(SSE Display Tweaks)、ゲームの開始、セーブ、ロードまで通り、終了コード 0。

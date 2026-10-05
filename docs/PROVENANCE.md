@@ -66,6 +66,17 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | 対象 | Skyrim SE 1.5.97 だけ。元の AE 側のオフセット(`VAR_NUM` の 2 番目、`#ifdef SKYRIM_AE`)は 1.6.1170 用で、Skyshim の AE 用のビルドの対象(1.7.104)では確かめていないので、AE 用のビルドには入れない |
 | 追加の依存(vcpkg、`vcpkg.json`) | xbyak(BSD-3-Clause)、safetyhook(BSL-1.0)と、それが使う zydis / zycore(MIT)、oneTBB(Apache-2.0。メモリの割り当てと、フォームのキャッシュのハッシュ表)。元が使う boost-regex、simpleini、toml11 は使わない |
 
+## Bug Fixes SSE 6 の取り込み(`src\bugfixes\`、2026-10-05)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/KernalsEgg/SKSE64Plugins` の `BugFixesSSE`、1.5.97 用のコミット `1183d0baafd4ca50737f20716b1364b76d915b26`(2022-03-10。プラグインの版は 6)。手元の `E:\work\work_skyrim\src\SKSE64Plugins`(ユーザーが置いたもの。`main` は AE 用なので、このコミットを `git archive` で取り出して読んだ) |
+| ライセンス | リポジトリにライセンスの表示が無い(そのままでは写せない)。**ユーザーが作者(KernalsEgg)に確認し、「組み込んでよい」との返事を得た**(2026-10-05 に、ユーザーから聞いた。やり取りの文面は、このリポジトリには無い。ユーザーの手元に残しておくこと) |
+| 取り込み方 | 4 つの修正(`SourceFiles\Fixes\*.cpp`)と、それが使う作者の共通ライブラリ(`Shared`)の一部(中継メモリ、書き換え、`ActiveEffect::ShouldDisplace`、`FindAppropriateDisplaceEffect`、`MagicTarget::VisitActiveEffects`)を、`src\bugfixes\bugfixes.cpp` の 1 ファイルに書き直した。書き換え先の ID とオフセット、書き換える前に確かめるバイト列、置くコードのバイト列、処理の流れは元のまま。ゲームの構造体は、`Shared`(約 67,000 行)を持ち込まず、CommonLibSSE-NG のものを使う |
+| 元との違い | 設定ファイル(`BugFixesSSE.json`)が無いときの既定値(元は全部無効、Skyshim は全部有効)、設定の読み取り(nlohmann::json の代わりに自前)、ログ(`skyshim.log` の 1 行)。`docs\BUILD.md` の 10.12 |
+| 確認 | 書き換えた命令列が、配布物の `BugFixesSSE.dll` 6 が書くものと同じことを、ゲームのメモリを読んで比べた(`docs\BUILD.md` の 10.12) |
+| 配布物での表示 | `README.txt` に「Bug Fixes SSE(作者: KernalsEgg。skyshim.dll に内蔵)作者の許可を得て取り込んだもの」と書く。設定ファイル `BugFixesSSE.json`(作者のリポジトリのもの)を入れる |
+
 ## Skyrim LE 用(2026-10-03 から)
 
 | 参照元 | 場所 | 使い方 |

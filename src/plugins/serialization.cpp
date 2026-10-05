@@ -371,7 +371,14 @@ namespace skyshim::plugins::serialization
 
 	void Save()
 	{
-		if (g_savePath.empty() || !AnyPlugin()) return;
+		if (g_savePath.empty()) return;
+		if (!AnyPlugin()) {
+			// 保存するプラグインが無いときは、.skse を作らない。同じ名前の古い .skse が残っていたら消す
+			// (セーブを上書きしたのに、前のセーブの .skse が残って、あとでプラグインが古い中身を読むのを防ぐ)。
+			std::error_code ec;
+			if (std::filesystem::remove(g_savePath, ec)) Log("PLUGIN_COSAVE_SAVE=none (removed the stale %s; no plugin saves data)", g_savePath.filename().string().c_str());
+			return;
+		}
 		g_file = _wfopen(g_savePath.c_str(), L"wb");
 		if (!g_file) {
 			Log("PLUGIN_COSAVE_SAVE=FAIL (cannot create %s)", g_savePath.string().c_str());

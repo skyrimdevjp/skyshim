@@ -13,6 +13,7 @@
 #include "plugins/plugin_host.h"
 #include "plugins/plugin_win.h"
 #include "crash/crash_log.h"
+#include "bugfixes/bugfixes.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -265,6 +266,18 @@ namespace
 		}
 	}
 
+	// 取り込んだ Bug Fixes SSE 6(src/bugfixes。1.5.97 用。作者の許可を得て取り込んだもの)を入れる。SKSE がプラグインを読み込むのと同じ時点で、
+	// ほかのプラグインより先に行う。有効なら、外部の BugFixesSSE.dll は読み込まない(同じ場所を 2 回書き換えない)。
+	// 止める方法: ログのフォルダに nobugfixes.txt を置くか、環境変数 SKYSHIM_NO_BUG_FIXES を設定する(そのときは、外部の BugFixesSSE.dll が今までどおり読み込まれる)。
+	void InstallBugFixes()
+	{
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"nobugfixes.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_BUG_FIXES", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("BUG_FIXES=off (nobugfixes.txt=%d SKYSHIM_NO_BUG_FIXES=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+		if (skyshim::bugfixes::Install(&Log)) skyshim::plugins::SetSkipped(L"BugFixesSSE.dll", "built-in Bug Fixes SSE is active");
+	}
+
 	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
 	{
 		if (PluginsDisabled()) return;
@@ -299,7 +312,9 @@ namespace
 		// CommonLib reads Data/SKSE/Plugins/<db> relative to the current directory.
 		SetCurrentDirectoryW(gameDir.c_str());
 		if (!skyshim::engine::Phase3Init(&Log)) return;
+		InstallBugFixes();
 		LoadPlugins(v, gameDir);
+		if (skyshim::engine::Diag()) skyshim::bugfixes::DumpState(&Log);  // 書き換え先の命令列(内蔵のものと、外部の DLL のものの見比べ用)
 		// クラッシュの記録(crash-<日時>.log)。プラグインのあとに登録し、プラグインが登録した受け口があれば、そちらにも渡す。
 		{
 			char ver[64];
@@ -404,6 +419,15 @@ namespace
 		}
 		return false;
 	}
+}
+
+bool skyshim::engine::GameInForeground()
+{
+	DWORD      pid = 0;
+	const HWND window = GetForegroundWindow();
+	if (!window) return false;
+	GetWindowThreadProcessId(window, &pid);
+	return pid == GetCurrentProcessId();
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)

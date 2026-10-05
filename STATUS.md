@@ -567,3 +567,28 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   EngineFixes LICENSE and the vcpkg copyright files of every statically linked library (fmt, spdlog, rsm-binary-io, xbyak, safetyhook, zydis,
   zycore, tbb). Only SSE Display Tweaks is still bundled as a DLL. dist regenerated and self-tested.
 - Not verified: effect of each individual fix, long play sessions, launch from the user's MO2.
+
+## Built-in Bug Fixes SSE 6 (2026-10-05)
+- User reported that the author (KernalsEgg) gave permission to integrate Bug Fixes SSE 6 (the repo has no license). Ported the four fixes of
+  the 1.5.97 source (KernalsEgg/SKSE64Plugins commit 1183d0b) into src\bugfixes\bugfixes.cpp, using CommonLibSSE-NG structs instead of the
+  author's 67k-line Shared library (layouts verified equal). IDs, offsets, guard patterns and injected byte sequences are unchanged:
+  magicEffectConditions (ActiveEffect::UpdateConditions ID 33287 replaced by an absolute jump to our reimplementation), movementSpeed
+  (ID 36991+0xA8, 162-byte compare stub), speechExperience.enchantedItems / itemStacks (ID 50007+0xD1 / +0x1BE, GetValue ID 15757, 41-byte stubs).
+  SE 1.5.97 only; AE build logs BUG_FIXES=off (not built for this runtime). Details: docs\BUILD.md 10.12, docs\PROVENANCE.md.
+- Differences: settings file Data\SKSE\Plugins\BugFixesSSE.json is optional (absent -> all four on; original installs nothing without it);
+  own comment-tolerant reader; log is one BUG_FIXES=... line in skyshim.log. Installed in RuntimeInit right before plugin loading; when active
+  the external BugFixesSSE.dll is skipped. Off switch: nobugfixes.txt / SKYSHIM_NO_BUG_FIXES.
+- Verified on 1.5.97: with SKYSHIM_DIAG=1 the new BUG_FIXES_DIAG lines (bytes read back from game memory) are identical for the built-in and
+  for the released BugFixesSSE.dll 6 except the rel32 of the movement-speed call (stub lives elsewhere). Self-tests pass: built-ins only,
+  with the 4 other target plugins (BugFixesSSE.dll / EngineFixes.dll skipped), and the regenerated package (Display Tweaks). Settings file
+  honoured. Effects of the fixes themselves (needs gameplay) not verified.
+- Self-test flake explained (problem 42): the game stops its main loop while its window is inactive, so posted tasks never ran and the test
+  still printed "done". SelfTest now waits for each step (RunOnMain), logs foreground=0/1, and ends with "SELFTEST done INCOMPLETE" when a
+  step did not run. The helper script also no longer matches lines from the previous run's log.
+- One crash during these runs (problem 43, undetermined): background loader thread cloning a mesh (BSFadeNode::CreateClone -> NiTObjectArray,
+  null read) with both built-ins + 4 plugins; two reruns passed. Free system commit was ~4 GB (no pagefile, other apps hold ~125 GB), so a
+  failed allocation is suspected. The crash log now prints commit remaining/limit and the process's private bytes.
+- Co-save fix (problem 44): overwriting a save when no plugin saves data now deletes a stale same-named .skse.
+- AE 1.7.104 observations (not attributable to Skyshim changes): the save request was not carried out in 2 of 4 self-test runs (state line
+  present, no PLUGIN_SAVE); one exit-time AV inside the game's own atexit destructors (face model release) after loading a save.
+- Package: SE package now ships BugFixesSSE.json and credits the author; EngineFixes.dll / BugFixesSSE.dll are not bundled (built in).

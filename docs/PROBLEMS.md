@@ -1240,6 +1240,60 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 **参照元**
 - `CMakeLists.txt`(`SKSE_SUPPORT_XBYAK OFF`)、`src\enginefixes\enginefixes.cpp`(`SKSE::Trampoline::allocate(Xbyak::CodeGenerator&)`)。
 
+### 問題 42. 自動の確認(`SKYSHIM_SELFTEST`)が、何もせずに「done」まで進むことがある
+
+**症状**
+- `SELFTEST step=coc`、`step=save`、`step=load`、`SELFTEST done` は出るのに、`SELFTEST state ...` と `PLUGIN_SAVE` が出ない(ゲームが始まっておらず、セーブもロードもしていない)。2026-10-04〜05 に、約 20 回のうち 4 回ほど。もう一度実行すると通ることが多い。
+- 「done」の行だけを見ると、通ったように見える。
+
+**原因**
+- ゲームは、ウィンドウが非アクティブの間、メインループの更新を止める。自動の確認は、`coc`、セーブ、ロードをメインスレッドに回し、決まった秒数だけ待って次へ進んでいたので、回した処理が 1 つも動かないまま終わっていた。PC をほかの作業に使っていて、ゲームのウィンドウが背面に回ると起きる。
+- 確かめ方: 各段階で、処理が実行されたかと、ゲームのウィンドウが最前面か(`foreground`)を記録した。実行されなかった回は `foreground=0` だった。ただし、`foreground=0` でも最後まで進む回がある(起動してから一度もアクティブになっていないときは、止まらないらしい。ここは未確認)。
+
+**修正**
+- `src\engine.cpp` の `RunOnMain`: 各段階を、メインスレッドで実行されたことを確かめてから次へ進める。60 秒たっても実行されなければ、`SELFTEST step=<名前> NOT EXECUTED in 60 s (...)` を出して止め、最後の行を `SELFTEST done INCOMPLETE (...)` にする。
+- 確認用のスクリプトで、前の回のログの行を今回のものと読み違えていた所も直した(ログの更新時刻が、今回の起動より後かを見る)。
+
+**教訓**
+- 「決まった秒数だけ待つ」確認は、途中が動いていなくても最後まで進む。段階ごとに、行われたことを確かめる。
+- 「まれに失敗する」を再実行で済ませない。失敗した回に何が出ていないかを見ると、原因が分かる。
+
+**参照元**
+- `src\engine.cpp`(`SelfTest`、`RunOnMain`)、`src\runtime.cpp`(`GameInForeground`)。`docs\BUILD.md` の 10.8 と 11。
+
+### 問題 43. 自動の確認の最中に、背景のスレッドでのメッシュの複製でクラッシュした(1 回。原因は未確定)
+
+**症状**
+- 1.5.97、内蔵の Engine Fixes と Bug Fixes、プラグイン 4 個(Actor Limit Fix、Crash Logger、po3 Tweaks、Scrambled Bugs)で、`coc Riverwood` の最中に `EXCEPTION code=C0000005 addr=SkyrimSE.exe+0x27C94B`(アドレス 0 の読み取り)。
+- クラッシュの記録の経路(`SkyrimSE.pdb` で名前に直した): `BackgroundProcessThread` → `QueuedReference` → `TESObjectREFR::Load3D` → `TESBoundObject::Clone3D` → `NiObject::Clone` → `BSFadeNode::CreateClone` → `NiNode::CopyChildTransformsAndCollision` → `NiTObjectArray` の関数 +0x12B。複製していたのは `FXSplashSmallParticles`(水しぶき。`BGSMovableStatic`)。
+- 同じ組み合わせの再実行は、2 回とも通った。
+
+**分かっていること**
+- Bug Fixes の書き換え先(魔法効果の条件、移動速度、売買)とは関係の無い場所。書き換えた命令列は、配布物の `BugFixesSSE.dll` のものと同じ(`docs\BUILD.md` の 10.12)。経路に Skyshim のコードは無い。
+- そのときの PC は、コミット(確保できるメモリの合計)の残りが約 4 GB だった(ページファイルなし、ほかのアプリで約 125 GB が確保ずみ。問題 41 と同じ状況)。ゲーム自身が 2.5〜4 GB を確保する。割り当てが失敗して null が返り、それを読んで落ちた、という疑いがある。配列の拡張(メモリの割り当て)の中での、アドレス 0 の読み取りであることと合う。
+- 確定はしていない(その回の記録には、コミットの残りを出していなかった)。Engine Fixes のメモリの割り当ての差し替え(内蔵したばかり)が関係する可能性も、否定できていない。
+
+**対処**
+- クラッシュの記録の「環境」に、コミットの残りと上限、このプロセスの確保量を出すようにした(`コミット: 残り <n> MB / 上限 <n> MB`。残りが 2 GB 未満なら、その旨を添える)。次に起きたら、ここを見る。
+- この PC でゲームを動かして確認するときは、コミットの残りを見る(`Get-CimInstance Win32_OperatingSystem` の `FreeVirtualMemory`)。
+
+**参照元**
+- `src\crash\crash_log.cpp`(`WriteSystem`)。クラッシュの記録 `crash-2026-10-05-15-06-57.log`(ユーザーのドキュメントのフォルダ)。
+
+### 問題 44. セーブを上書きしたとき、前のセーブの `.skse`(co-save)が残る
+
+**症状**
+- プラグインを入れた状態で `SkyshimSelfTest` にセーブし(`.skse` ができる)、そのあとプラグイン無しで同じ名前に上書きセーブすると、`.ess` は新しくなるのに `.skse` は前のものが残る。次のロードで `PLUGIN_COSAVE_LOAD=PASS ... (sections=1)` と、古い `.skse` を読む。
+
+**原因**
+- 保存するプラグインが無いときは `.skse` を書かない、としていたが、同じ名前の古い `.skse` を消していなかった。あとでプラグインを入れると、別のセーブの時点の中身を読むことになる。
+
+**修正**
+- `src\plugins\serialization.cpp` の `Save`: 保存するプラグインが無いときは、同じ名前の `.skse` があれば消す(`PLUGIN_COSAVE_SAVE=none (removed the stale ...)`)。
+
+**参照元**
+- `src\plugins\serialization.cpp`(`Save`)。SKSE は、セーブのたびに `.skse` を書き直す。
+
 **SKSE プラグインの確認した範囲(2026-10-03)**
 - 1.5.97(ゲームのフォルダからの直接の起動、`SKYSHIM_PLUGIN_DIR` で指定)で、`BackportedESLSupport.dll`、`hide_remote_desktop.dll`、`PapyrusUtil.dll`、`po3_ConsolePlusPlus.dll` の 4 個が `status=loaded` になり、メインメニューまで起動して、正常に終了した(終了コード 0)。各プラグインのログにも、初期化と割り込みの設置が出ている。
 - 目標の 9 個(SSE Engine Fixes など)は、この PC に DLL が無い。ソース(`E:\work\work_skyrim\src`)から、powerofthree's Tweaks 1.15.1 だけをビルドして、1.5.97 で読み込めることを確認した(`status=loaded`、プラグインのログに修正の設置と Papyrus の関数の登録、メインメニューまで起動、終了コード 0)。1.7.104 は、確認用のプラグインで、プリロード、割り込み、メッセージ、セーブとロード(co-save)が動くことを確認した(2026-10-04)。目標のプラグインは、1.7.104 では試していない。
@@ -1249,3 +1303,5 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - LE(1.9.32、`le\plugins\`): 確認用に作ったプラグイン(`tests\le_plugin`)が `status=loaded` になり、`PostLoad`、`PostPostLoad`、`InputLoaded`、`DataLoaded` のメッセージ、Papyrus と Scaleform の登録の機会、`AddTask` のメインスレッドでの実行が、プラグインのログに出た。メッセージ用の割り込み 6 か所は、すべて `PASS`。セーブ、ロード、ニューゲーム、セーブの削除のメッセージは、ゲームの中では未確認。
 - LE の目標の 6 個(Crash Fixes v12 など)は、この PC に DLL が無く、未確認。終了時の例外(問題 38)は、プラグインの読み込みの有無に関係なく出る。
 - 2026-10-05: クラッシュの記録(Crash Logger に当たるもの。問題 40、`docs\BUILD.md` の 10.10)と、SSE Engine Fixes 7.0.20(MIT のソースを取り込んだ。1.5.97 だけ。`docs\BUILD.md` の 10.11)を、Skyshim に内蔵した。内蔵の Engine Fixes は、入れた修正の一覧が `EngineFixes.dll` 7.0.20 のログと同じで、ゲームの開始、セーブ、ロードまで通る。ほかの目標のプラグイン 5 個と一緒でも通る。外部の `EngineFixes.dll` は、内蔵が有効なら読み込まない。個々の修正の効果と、MO2 からの起動は未確認。
+- 2026-10-05: Bug Fixes SSE 6 を、作者の許可を得て(ユーザーが確認)Skyshim に内蔵した(1.5.97 だけ。`docs\BUILD.md` の 10.12)。書き換えた命令列は、配布物の `BugFixesSSE.dll` 6 が書くものと同じ(ゲームのメモリを読んで比べた)。内蔵の Engine Fixes、ほかの目標のプラグイン 4 個と一緒に、ゲームの開始、セーブ、ロードまで通る。修正の効果そのものは未確認。
+- 1.7.104 で見たこと(2026-10-05。Skyshim の変更が原因とは言えないもの): (1) 自動の確認で、セーブの要求が行われないことがある(4 回のうち 2 回。`SELFTEST state` は出るのに `PLUGIN_SAVE` が出ない。原因は未確認)。(2) ゲームをロードしたあとの終了時に、ゲーム自身の終了処理(`exit` → 静的なオブジェクトの後始末 → 顔のモデルの解放)でアクセス違反が 1 回(`SkyrimSE.exe+0x435DBE`。経路に Skyshim のコードは無い。1.5.97 では、内蔵の Engine Fixes の SafeExit がこの種の終了処理を通らないようにしている)。

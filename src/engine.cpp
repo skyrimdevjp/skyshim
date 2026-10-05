@@ -7,6 +7,7 @@
 #include "scaleform/inject.h"
 #include "plugins/plugin_host.h"
 #include "crash/crash_log.h"
+#include "bugfixes/bugfixes.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -14,11 +15,14 @@
 #include "RE/Skyrim.h"
 #include "REL/Relocation.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -69,6 +73,26 @@ namespace skyshim::engine
 		// 自動の確認(環境変数 SKYSHIM_SELFTEST を設定して起動したときだけ動く)。人が操作しなくても、セーブとロードの処理を通す。
 		// メインメニューから、コンソールの命令でゲームを始め(coc)、「SkyshimSelfTest」という名前でセーブし、そのセーブをロードする。
 		// プラグインへのメッセージと co-save(.skse)の確認に使う(docs\BUILD.md の 10.8)。できたセーブは、確認のあとで消す。
+		// メインスレッドで a_fn を実行し、実行されるまで待つ(最大 a_seconds 秒)。実行されなければ false。
+		// ゲームは、ウィンドウが背面にある間、メインループの更新を止める(メインスレッドに回した処理が動かない)。
+		// 以前は、決まった秒数だけ待って次へ進んでいたので、背面のときは何もせずに「done」まで進んでいた(まれに確認が進まない、の正体)。
+		bool RunOnMain(LogFn a_log, const char* a_step, int a_seconds, std::function<void()> a_fn)
+		{
+			using namespace std::chrono_literals;
+			auto done = std::make_shared<std::atomic_bool>(false);
+			a_log("SELFTEST step=%s foreground=%d", a_step, GameInForeground() ? 1 : 0);
+			skyshim::mainthread::Post([done, fn = std::move(a_fn)] {
+				fn();
+				done->store(true);
+			});
+			for (int i = 0; i < a_seconds * 10; ++i) {
+				if (done->load()) return true;
+				std::this_thread::sleep_for(100ms);
+			}
+			a_log("SELFTEST step=%s NOT EXECUTED in %d s (the main loop is not running; foreground=%d - the game pauses while its window is in the background)", a_step, a_seconds, GameInForeground() ? 1 : 0);
+			return false;
+		}
+
 		void SelfTest(LogFn a_log)
 		{
 			using namespace std::chrono_literals;
@@ -78,25 +102,27 @@ namespace skyshim::engine
 				skyshim::mainthread::Post([] { skyshim::crash::SelfTestCrash(); });
 				return;
 			}
-			a_log("SELFTEST step=coc");
-			skyshim::mainthread::Post([] { RunConsole("coc Riverwood"); });
-			std::this_thread::sleep_for(45s);
-			a_log("SELFTEST step=save");
-			skyshim::mainthread::Post([a_log] {
-				// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
-				auto*       ui = RE::UI::GetSingleton();
-				auto*       player = RE::PlayerCharacter::GetSingleton();
-				const auto* cell = player ? player->GetParentCell() : nullptr;
-				a_log("SELFTEST state mainMenu=%d player=%d cell=%08X", (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) ? 1 : 0, player ? 1 : 0, cell ? cell->GetFormID() : 0);
-				if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");
-			});
-			std::this_thread::sleep_for(15s);
-			a_log("SELFTEST step=load");
-			skyshim::mainthread::Post([] {
-				if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Load("SkyshimSelfTest", false);
-			});
-			std::this_thread::sleep_for(40s);
-			a_log("SELFTEST done");
+			bool ok = RunOnMain(a_log, "coc", 60, [] { RunConsole("coc Riverwood"); });
+			if (ok) {
+				std::this_thread::sleep_for(45s);
+				ok = RunOnMain(a_log, "save", 60, [a_log] {
+					// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
+					auto*       ui = RE::UI::GetSingleton();
+					auto*       player = RE::PlayerCharacter::GetSingleton();
+					const auto* cell = player ? player->GetParentCell() : nullptr;
+					a_log("SELFTEST state mainMenu=%d player=%d cell=%08X", (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) ? 1 : 0, player ? 1 : 0, cell ? cell->GetFormID() : 0);
+					if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");
+				});
+			}
+			if (ok) {
+				std::this_thread::sleep_for(15s);
+				ok = RunOnMain(a_log, "load", 60, [] {
+					if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Load("SkyshimSelfTest", false);
+				});
+			}
+			if (ok) std::this_thread::sleep_for(40s);
+			// 途中で止まったときは INCOMPLETE を付ける(「done」だけを見て、通ったと読み違えないように)。
+			a_log(ok ? "SELFTEST done" : "SELFTEST done INCOMPLETE (a step was not executed; rerun with the game window in the foreground)");
 		}
 
 		// ---- クラッシュの記録に渡す、ゲームの中身の説明 ----
@@ -154,6 +180,7 @@ namespace skyshim::engine
 #if defined(SKYSHIM_ENGINE_FIXES)
 			if (skyshim::enginefixes::Active()) a_emit("(Skyshim に内蔵) SSE Engine Fixes 7.0.20", a_ctx);
 #endif
+			if (skyshim::bugfixes::Active()) a_emit("(Skyshim に内蔵) Bug Fixes SSE 6", a_ctx);
 			struct Ctx { skyshim::crash::EmitFn emit; void* ctx; } c{ a_emit, a_ctx };
 			skyshim::plugins::ForEachLoaded([](const char* a_file, const char* a_name, std::uint32_t a_version, void* a_c) {
 				auto* cc = static_cast<Ctx*>(a_c);

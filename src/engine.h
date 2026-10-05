@@ -8,6 +8,8 @@ namespace skyshim::engine
 	using LogFn = void (*)(const char*, ...);
 
 	void LogCall(const char* a_name);      // logs "PAPYRUS_CALL <name>" via the runtime logger
+	// ゲームのウィンドウが最前面にあるか(runtime.cpp)。背面の間、ゲームはメインループの更新を止める。自動の確認が、止まった理由を記録するのに使う。
+	bool GameInForeground();
 	// 診断行(DIAG_*、UI_INVOKE、CM_DIAG など)を出すか。普段は出さない。runtime.cpp が、ログのフォルダの diag.txt か、
 	// 環境変数 SKYSHIM_DIAG で決める(問題の調査のとき、同じ行を再び出せるように残してある)。
 	void SetDiag(bool a_on);

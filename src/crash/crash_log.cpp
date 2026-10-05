@@ -347,7 +347,14 @@ namespace skyshim::crash
 			// メモリ
 			MEMORYSTATUSEX ms{};
 			ms.dwLength = sizeof(ms);
-			if (GlobalMemoryStatusEx(&ms)) W("  メモリ: 物理 %llu / %llu MB、このプロセスの仮想空間の空き %llu MB", (ms.ullTotalPhys - ms.ullAvailPhys) >> 20, ms.ullTotalPhys >> 20, ms.ullAvailVirtual >> 20);
+			if (GlobalMemoryStatusEx(&ms)) {
+				W("  メモリ: 物理 %llu / %llu MB、このプロセスの仮想空間の空き %llu MB", (ms.ullTotalPhys - ms.ullAvailPhys) >> 20, ms.ullTotalPhys >> 20, ms.ullAvailVirtual >> 20);
+				// コミット(確保できるメモリの合計)。残りが少ないと、物理メモリが空いていても割り当てが失敗し、ゲームは null を読んで落ちる。
+				W("  コミット: 残り %llu MB / 上限 %llu MB%s", ms.ullAvailPageFile >> 20, ms.ullTotalPageFile >> 20, (ms.ullAvailPageFile >> 20) < 2048 ? "  ← 残りが 2 GB 未満(メモリ不足の可能性)" : "");
+			}
+			PROCESS_MEMORY_COUNTERS_EX pmc{};
+			pmc.cb = sizeof(pmc);
+			if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) W("  このプロセス: 確保 %llu MB、使用中の物理 %llu MB", static_cast<unsigned long long>(pmc.PrivateUsage) >> 20, static_cast<unsigned long long>(pmc.WorkingSetSize) >> 20);
 			// GPU
 			IDXGIFactory1* factory = nullptr;
 			if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory) {

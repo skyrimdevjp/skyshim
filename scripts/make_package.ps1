@@ -1,6 +1,7 @@
 ﻿# Skyshim の配布物を作る。Skyshim(ローダーと DLL、スクリプト)と、別の DLL のまま一緒に配る SKSE プラグイン
 # (SSE Display Tweaks)を、ライセンス文と説明書(README.txt)と一緒に、1 つのフォルダにまとめる。
 # SSE Engine Fixes は、SE(1.5.97)用の Skyshim に内蔵している(src\enginefixes)ので、DLL は入れない。設定ファイル(EngineFixes.toml)だけ入れる。
+# Bug Fixes SSE 6 も、作者の許可を得て SE 用の Skyshim に内蔵している(src\bugfixes)。設定ファイル(BugFixesSSE.json)だけ入れる。
 # クラッシュの記録は Skyshim 自身が書く(crash-<日時>.log)ので、Crash Logger SSE(GPL)は普段は入れない(-WithCrashLogger で入れられる)。
 #
 # 使い方(PowerShell。このファイルは BOM 付き UTF-8 で保存する):
@@ -10,7 +11,7 @@
 #   .\scripts\make_package.ps1 -WithCrashLogger     # Crash Logger SSE も入れる(GPL の文とソースの入手先を添える)
 #
 # 出力: dist\Skyshim-<版>-<日付>\(git の対象外)。中身は README.txt に書く。
-# 入れないもの: Address Library(別途入れてもらう)、SkyUI、Bug Fixes SSE(ライセンスの表示が無く、作者の許可が要る)。
+# 入れないもの: Address Library(別途入れてもらう)、SkyUI。
 param(
     [ValidateSet('SE', 'AE')] [string] $Edition = 'SE',
     [string] $OutRoot = '',
@@ -68,6 +69,14 @@ $plugins = @()
 $builtInEngineFixes = ($Edition -eq 'SE')
 # 内蔵の Engine Fixes の設定ファイル(DLL と EngineFixes_preload.txt は要らない)。
 if ($builtInEngineFixes) { foreach ($f in 'EngineFixes.toml', 'EngineFixes_SNCT.ini') { $plugins += CopyTo (Join-Path $EngineFixesConfigDir $f) $plugDir } }
+# 内蔵の Bug Fixes SSE の設定ファイル(作者のリポジトリの、1.5.97 用のコミット 1183d0b のもの)。
+if ($builtInEngineFixes) {
+    $bfText = (git -C (Need (Join-Path $SourceRoot 'SKSE64Plugins')) show '1183d0b:BugFixesSSE/BugFixesSSE.json') -join "`r`n"
+    if ([string]::IsNullOrWhiteSpace($bfText)) { throw 'BugFixesSSE.json を取り出せない(SKSE64Plugins のコミット 1183d0b)' }
+    $bfJson = Join-Path $plugDir 'BugFixesSSE.json'
+    [IO.File]::WriteAllText($bfJson, $bfText + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
+    $plugins += Get-Item $bfJson
+}
 if ($WithCrashLogger) { foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir } }
 foreach ($f in 'SSEDisplayTweaks.dll', 'SSEDisplayTweaks.ini') { $plugins += CopyTo (Join-Path $DisplayTweaksDir $f) $plugDir }
 
@@ -121,6 +130,7 @@ foreach ($f in $skyshim) { $lines += '  ' + (Describe $f) }
 $lines += ('  Skyshim は、SKSE を使わずに SkyUI と SKSE プラグインを動かすための実行環境です。ゲームの版は {0} だけに対応します。' -f $game)
 if ($builtInEngineFixes) {
     $lines += '  SSE Engine Fixes 7.0.20(作者: aers、MIT ライセンス)と同じ修正を、skyshim.dll の中に持っています(EngineFixes.dll は要りません)。'
+    $lines += '  Bug Fixes SSE 6(作者: KernalsEgg)と同じ修正も、作者の許可を得て、skyshim.dll の中に持っています(BugFixesSSE.dll は要りません)。'
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)も、skyshim.dll が書きます。'
 } else {
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)は、skyshim.dll が書きます。SSE Engine Fixes の内蔵は、1.5.97 用だけです(この版には入っていません)。'
@@ -135,8 +145,10 @@ $lines += ''
 if ($builtInEngineFixes) {
     $lines += '  EngineFixes.toml は、内蔵の Engine Fixes の設定ファイル(Engine Fixes のものと同じ書式・同じキー。無ければ既定値)。'
     $lines += '  EngineFixes_SNCT.ini は、MOD が足したサウンドの種類の音量の保存先(最初は空)。'
+    $lines += '  BugFixesSSE.json は、内蔵の Bug Fixes SSE の設定ファイル(Bug Fixes SSE のものと同じ。無ければ 4 つの修正がすべて有効)。'
     $lines += ''
     $lines += '  SSE Engine Fixes(作者: aers。skyshim.dll に内蔵) MIT ライセンス licenses\EngineFixes-LICENSE.txt'
+    $lines += '  Bug Fixes SSE(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)'
 }
 if ($WithCrashLogger) { $lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt' }
 $lines += '  SSE Display Tweaks(作者: SlavicPotato) MIT ライセンス licenses\SSEDisplayTweaks-LICENSE.txt'
@@ -149,7 +161,11 @@ $lines += ''
 $lines += '  - Address Library for SKSE Plugins(必須。Skyshim と各プラグインが、ゲームの中の場所を知るのに使う)'
 $lines += '      Data\SKSE\Plugins\version-1-5-97-0.bin(1.5.97 用)または versionlib-1-7-104-0.bin(1.7.104 用)'
 $lines += '  - SkyUI(任意。Skyshim は SkyUI が SKSE に求める機能を持っている)'
-$lines += '  - Bug Fixes SSE(ライセンスの表示が無く、作者の許可なしには同梱できない。入れる場合は、自分で Data\SKSE\Plugins に置く)'
+if ($builtInEngineFixes) {
+    $lines += '  - Bug Fixes SSE(BugFixesSSE.dll)は要らない。同じ修正を Skyshim が内蔵している。BugFixesSSE.dll が入っていても、読み込まない。'
+} else {
+    $lines += '  - Bug Fixes SSE(この版では内蔵していない。1.7.104 で動く BugFixesSSE.dll があれば、自分で Data\SKSE\Plugins に置く)'
+}
 if ($builtInEngineFixes) {
     $lines += '  - SSE Engine Fixes(EngineFixes.dll と「Part 2」の d3dx9_42.dll)は要らない。同じ修正を Skyshim が内蔵している。'
     $lines += '      EngineFixes.dll が Data\SKSE\Plugins に入っていても、読み込まない(同じ場所を 2 回書き換えないため)。'
@@ -181,12 +197,14 @@ if ($builtInEngineFixes) {
     $lines += '      skyshim.log には ENGINE_FIXES=PASS(有効)か ENGINE_FIXES=off(理由つき)が出る。'
     $lines += '  - 内蔵の Engine Fixes を止めたいとき: Skyshim のログのフォルダに noenginefixes.txt(中身は空)を置く(そのときは、EngineFixes.dll があれば、それが読み込まれる)。'
     $lines += '      個々の修正は、Data\SKSE\Plugins\EngineFixes.toml で切り替える。'
+    $lines += '  - 内蔵の Bug Fixes SSE: skyshim.log に BUG_FIXES=PASS(入った修正が 1/0 で並ぶ)か BUG_FIXES=off(理由つき)が出る。'
+    $lines += '      止めたいときは、Skyshim のログのフォルダに nobugfixes.txt(中身は空)を置く。個々の修正は、Data\SKSE\Plugins\BugFixesSSE.json で切り替える。'
 }
 $lines += ''
 $lines += '■ 確認した範囲'
 $lines += ''
 if ($builtInEngineFixes) {
-    $lines += ('  - Skyrim Special Edition {0} で、内蔵の Engine Fixes(入れた修正の一覧が、EngineFixes.dll 7.0.20 のログと同じ)と、同梱のプラグインで、起動、ゲームの開始、セーブ、ロードまで。' -f $game)
+    $lines += ('  - Skyrim Special Edition {0} で、内蔵の Engine Fixes(入れた修正の一覧が、EngineFixes.dll 7.0.20 のログと同じ)、内蔵の Bug Fixes SSE(書き換えた命令列が、BugFixesSSE.dll 6 が書くものと同じ)と、同梱のプラグインで、起動、ゲームの開始、セーブ、ロードまで。' -f $game)
 } else {
     $lines += ('  - Skyrim Special Edition {0} で、起動、ゲームの開始、セーブ、ロードまで(確認用のプラグインで)。同梱のプラグインは、この版では確認していない。' -f $game)
 }
