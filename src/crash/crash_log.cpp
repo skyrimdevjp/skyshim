@@ -30,6 +30,7 @@ namespace skyshim::crash
 		volatile long                g_busy = 0;
 		std::FILE*                   g_file = nullptr;
 		bool                         g_symbols = false;
+		std::wstring                 g_symbolDirs;  // AddSymbolDir で足した .pdb の置き場所(';' 区切り)。起動時に作り、あとは変えない
 
 		struct Module
 		{
@@ -134,8 +135,9 @@ namespace skyshim::crash
 		void InitSymbols(const std::vector<Module>& a_mods)
 		{
 			SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
-			// 検索パス: 各 DLL のフォルダ(DLL と同じフォルダの .pdb を見つけるため)。
-			std::wstring path;
+			// 検索パス: AddSymbolDir のフォルダ(Data\SKSE\Plugins の SkyrimSE.pdb など)と、各 DLL のフォルダ(DLL と同じフォルダの .pdb)。
+			// .pdb は、実行ファイルの Debug Directory の GUID と Age が一致するものだけが読まれる(dbghelp の既定)。
+			std::wstring path = g_symbolDirs;
 			for (const auto& m : a_mods) {
 				std::wstring dir(m.path, m.Name() - m.path);
 				if (dir.empty()) continue;
@@ -455,10 +457,18 @@ namespace skyshim::crash
 			W("ゲームのプラグイン(esp/esm/esl):");
 			if (g_describers.listGamePlugins) g_describers.listGamePlugins(&Emit, nullptr);
 			W("");
-			W("読み込まれている DLL:");
+			W("読み込まれている DLL(.pdb が読めたものは、そのパスも):");
 			for (const auto& m : mods) {
-				W("  0x%016llX-0x%016llX %s %s", static_cast<unsigned long long>(m.base), static_cast<unsigned long long>(m.base + m.size), Narrow(m.path).c_str(), FileVersion(m.path).c_str());
+				std::string pdb;
+				if (g_symbols) {
+					IMAGEHLP_MODULEW64 info{};
+					info.SizeOfStruct = sizeof(info);
+					if (SymGetModuleInfoW64(GetCurrentProcess(), m.base, &info) && info.SymType == SymPdb && info.LoadedPdbName[0]) pdb = " pdb=" + Narrow(info.LoadedPdbName);
+				}
+				W("  0x%016llX-0x%016llX %s %s%s", static_cast<unsigned long long>(m.base), static_cast<unsigned long long>(m.base + m.size), Narrow(m.path).c_str(), FileVersion(m.path).c_str(), pdb.c_str());
 			}
+			W("");
+			W("記号(.pdb)を探したフォルダ: %s", g_symbolDirs.empty() ? "(なし)" : Narrow(g_symbolDirs.c_str()).c_str());
 
 			std::fclose(g_file);
 			g_file = nullptr;
@@ -543,6 +553,19 @@ namespace skyshim::crash
 	}
 
 	void SetDescribers(const Describers& a_describers) { g_describers = a_describers; }
+
+	void AddSymbolDir(const wchar_t* a_dir)
+	{
+		if (!a_dir || !*a_dir) return;
+		const DWORD attr = GetFileAttributesW(a_dir);
+		if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return;
+		if (g_symbolDirs.find(a_dir) != std::wstring::npos) return;
+		if (!g_symbolDirs.empty()) g_symbolDirs += L';';
+		g_symbolDirs += a_dir;
+		// SkyrimSE.pdb がそこに有るかも記録しておく(クラッシュしたときに読めるかの目安)。
+		std::wstring pdb = std::wstring(a_dir) + L"\\SkyrimSE.pdb";
+		if (g_log) g_log("CRASH_SYMBOL_DIR=%s (SkyrimSE.pdb %s)", Narrow(a_dir).c_str(), GetFileAttributesW(pdb.c_str()) != INVALID_FILE_ATTRIBUTES ? "found" : "absent");
+	}
 
 	void SelfTestCrash()
 	{

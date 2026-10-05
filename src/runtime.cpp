@@ -237,6 +237,10 @@ namespace
 			sprintf_s(ver, "%u.%u.%u.%u", v.a, v.b, v.c, v.d);
 			skyshim::crash::Install(&Log, g_logDir.c_str(), ver);
 			skyshim::engine::InstallCrashDescribers();
+			// .pdb の置き場所(Crash Logger と同じ Data\SKSE\Plugins。SkyrimSE.pdb を置くと、経路にゲーム本体の関数名が付く)。
+			skyshim::crash::AddSymbolDir((gameDir / "Data" / "SKSE" / "Plugins").c_str());
+			wchar_t extra[MAX_PATH]{};
+			if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) skyshim::crash::AddSymbolDir(extra);
 		}
 		// Singletons are created later by the game; poll on a worker thread (main thread must not block).
 		std::thread([] { skyshim::engine::WaitForSingletons(&Log); }).detach();

@@ -26,6 +26,10 @@ namespace skyshim::crash
 	// 処理されなかった例外を受ける関数を登録する。a_logDir はクラッシュの記録を置くフォルダ、a_version はゲームの版の文字列。
 	void Install(LogFn a_log, const wchar_t* a_logDir, const char* a_version);
 
+	// .pdb を探すフォルダを足す(ゲームの Data\SKSE\Plugins など。Crash Logger と同じ置き場所)。無いフォルダは無視する。
+	// ゲーム本体の SkyrimSE.pdb(実行ファイルと同じ GUID で作られたもの)を置くと、記録の経路に関数名が付く。
+	void AddSymbolDir(const wchar_t* a_dir);
+
 	// ベクター例外ハンドラー(runtime.cpp の VEH)から、すべての例外について呼ぶ。致命的な種類(アクセス違反など)なら、その場で
 	// crash-*.log を書く(x64 では、巻き戻しに失敗したときや、ゲームや他の DLL が SetUnhandledExceptionFilter を上書きしたとき、
 	// 上のフィルターまで届かないため)。a_ep は EXCEPTION_POINTERS*。

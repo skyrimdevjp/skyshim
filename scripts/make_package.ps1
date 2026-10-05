@@ -143,6 +143,7 @@ $lines += '      PLUGIN file=... status=loaded の行が、読み込んだプラ
 $lines += '  - 各プラグインのログ: <ドキュメント>\My Games\Skyrim Special Edition\SKSE\'
 $lines += '  - クラッシュしたとき: <ドキュメント>\My Games\Skyrim Special Edition\Skyshim\crash-<日時>.log'
 $lines += '      例外の種類と場所、呼び出しの経路、レジスタとスタックの値(フォームの ID や名前、クラス名)、読み込まれている DLL と esp の一覧。'
+$lines += '      経路にゲーム本体の関数名を出すには、Crash Logger 用に配られている SkyrimSE.pdb(実行ファイルと同じ GUID のもの)を Data\SKSE\Plugins に置く。'
 $lines += '  - プラグインを読み込まずに起動したいとき: Skyshim のログのフォルダに noplugins.txt(中身は空)を置く。'
 $lines += ''
 $lines += '■ 確認した範囲'

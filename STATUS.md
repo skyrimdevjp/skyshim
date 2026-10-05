@@ -537,3 +537,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   lists. Normal self-test with the 6 target plugins (incl. Crash Logger) still passes; both re-assert the filter, Skyshim's filter chains on.
 - make_package.ps1 no longer bundles Crash Logger by default (-WithCrashLogger restores it with COPYING + NOTICE); README documents
   crash-<date>.log. dist\Skyshim-SE-1.5.97-20261005 regenerated (EF + Display Tweaks only).
+- Game symbols (2026-10-05): the user placed SkyrimSE.pdb (55 MB, Crash Logger-style PDB with the exe's Debug Directory GUID
+  {813F85C0-21DB-4E71-B66E-5FD21D409629} age 1) in SKSE\Plugins. crash::AddSymbolDir adds <game>\Data\SKSE\Plugins and SKYSHIM_PLUGIN_DIR to the
+  dbghelp search path (skyshim.log: CRASH_SYMBOL_DIR=... (SkyrimSE.pdb found|absent)); the module list in the crash log shows pdb=<path> for modules
+  whose PDB loaded. Verified on 1.5.97: call stack shows Main::Update_1405B2FF0+0x74D -> Main::MainLoop+0x124 -> WinMain+0x35.
