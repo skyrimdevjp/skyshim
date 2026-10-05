@@ -26,6 +26,9 @@ namespace Settings
 
         [[nodiscard]] T GetValue() const { return _value; }
 
+        // Skyshim: 設定ファイルの値にかかわらず、実行環境の側で止めるときに使う(1.7.104 で未確認の修正)。
+        void SetValue(T a_value) { _value = a_value; }
+
     private:
         T _value;
     };

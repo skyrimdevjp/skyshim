@@ -71,7 +71,8 @@ namespace Patches::WaterflowAnimation::detail
                     jmp(ptr[rip + retnLabel]);
 
                     L(retnLabel);
-                    dq(a_addr + 0xE);
+                    // Skyshim: AE では置き換える 2 命令が 8 + 7 = 15 バイト(2 つ目に REX が付く)。元は SE と同じ 0xE で、2 つ目の命令の最後のバイトへ戻っていた。
+                    dq(a_addr + VAR_NUM(0xE, 0xF));
 
                     L(timerLabel);
                     dq(SKSE::stl::unrestricted_cast<std::uintptr_t>(&g_Timer));

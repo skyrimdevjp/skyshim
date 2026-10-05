@@ -67,8 +67,13 @@ using namespace std::literals;
 
 #include "Version.h"
 
-// 元は SKYRIM_AE の有無で 1.5.97 用と 1.6.1170 用を切り替える。Skyshim では 1.5.97 用だけをビルドする
-// (Skyshim の AE 用のビルドの対象は 1.7.104 で、1.6.1170 用のオフセットが合うかを確かめていないため)。
+// 元は SKYRIM_AE の有無で 1.5.97 用と 1.6.1170 用を切り替える。Skyshim の AE 用のビルドの対象は 1.7.104 なので、
+// AE 側の ID とオフセットは、1.7.104 の実行ファイルで 1 か所ずつ確かめ、違っていた所は 1.7.104 用に直してある
+// (「Skyshim: AE 側は 1.7.104 用」の注記。確かめ方は docs/BUILD.md の 10.13、道具は tools/ef_verify)。
+#if defined(SKYRIM_SUPPORT_AE) && !defined(SKYRIM_AE)
+#    define SKYRIM_AE
+#endif
+
 #ifdef SKYRIM_AE
 #    define VAR_NUM(se, ae) ae
 #else

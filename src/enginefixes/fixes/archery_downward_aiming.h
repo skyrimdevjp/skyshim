@@ -24,7 +24,7 @@ namespace Fixes::ArcheryDownwardAiming
 
     inline void Install()
     {
-        REL::Relocation target{ RELOCATION_ID(42852, 44027), VAR_NUM(0x3E9, 0x434) };
+        REL::Relocation target{ RELOCATION_ID(42852, 44027), VAR_NUM(0x3E9, 0x445) };  // Skyshim: AE 側は 1.7.104 用(元は 1.6.1170 用の 0x434)
         detail::Projectile::_Move = target.write_call<5>(detail::Projectile::Move);
 
         logger::info("installed archery downward aiming fix"sv);

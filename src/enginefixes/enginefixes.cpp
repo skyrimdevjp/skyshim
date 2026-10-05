@@ -36,6 +36,59 @@ namespace skyshim::enginefixes
 
 		std::chrono::high_resolution_clock::time_point start;
 
+#ifdef SKYRIM_AE
+		// 1.7.104 では入れない修正(設定ファイルで有効でも止める)。
+		// 書き換え先の命令は 1.7.104 の実行ファイルで確かめてあるが、これらは C++ の側で CommonLibSSE-NG の構造体(Actor、PlayerCharacter、
+		// TESDataHandler、TESFile など)のメンバーを読む。その配置は AE の古い版のもので、1.7.104 と合わないものがある
+		// (例: PlayerCharacter の追加パークの配列。1.7.104 のゲーム自身のコードは +0x4C0 を使うが、CommonLib の配置はそこを指さず、DoublePerkApply がロードのあとで落ちた)。
+		// 配置を 1.7.104 で確かめたものから、この一覧から外す(docs/BUILD.md の 10.13)。環境変数 SKYSHIM_ENGINE_FIXES_UNVERIFIED を設定すると、止めない(調査用)。
+		std::string HoldBackUnverified()
+		{
+			if (std::getenv("SKYSHIM_ENGINE_FIXES_UNVERIFIED")) return {};
+			struct Held
+			{
+				Settings::Bool* setting;
+				const char*     name;
+			};
+			const Held list[] = {
+				{ &Settings::Fixes::bArcheryDownwardAiming, "ArcheryDownwardAiming" },
+				{ &Settings::Fixes::bBGSKeywordFormLoadCrash, "BGSKeywordFormLoadCrash" },
+				{ &Settings::Fixes::bBSLightingShaderForceAlphaTest, "BSLightingShaderForceAlphaTest" },
+				{ &Settings::Fixes::bBSLightingShaderPropertyShadowMap, "BSLightingShaderPropertyShadowMap" },
+				{ &Settings::Fixes::bCalendarSkipping, "CalendarSkipping" },
+				{ &Settings::Fixes::bCellInit, "CellInit" },
+				{ &Settings::Fixes::bClimateLoad, "ClimateLoad" },
+				{ &Settings::Fixes::bConjurationEnchantAbsorbs, "ConjurationEnchantAbsorbs" },
+				{ &Settings::Fixes::bDoublePerkApply, "DoublePerkApply" },
+				{ &Settings::Fixes::bESLCELLLoadBug, "ESLCELLLoadBug" },
+				{ &Settings::Fixes::bGetKeywordItemCount, "GetKeywordItemCount" },
+				{ &Settings::Fixes::bMusicOverlap, "MusicOverlap" },
+				{ &Settings::Fixes::bNiControllerNoTarget, "NiControllerNoTarget" },
+				{ &Settings::Fixes::bNullProcessCrash, "NullProcessCrash" },
+				{ &Settings::Fixes::bPerkFragmentIsRunning, "PerkFragmentIsRunning" },
+				{ &Settings::Fixes::bPrecomputedPaths, "PrecomputedPaths" },
+				{ &Settings::Fixes::bRemovedSpellBook, "RemovedSpellBook" },
+				{ &Settings::Fixes::bSavedHavokDataLoadInit, "SavedHavokDataLoadInit" },
+				{ &Settings::Fixes::bTextureLoadCrash, "TextureLoadCrash" },
+				{ &Settings::Fixes::bTorchLandscape, "TorchLandscape" },
+				{ &Settings::Fixes::bWeaponBlockScaling, "WeaponBlockScaling" },
+				{ &Settings::Patches::bDisableSnowFlag, "DisableSnowFlag" },
+				{ &Settings::Patches::bFormCaching, "FormCaching" },
+				{ &Settings::Patches::bSaveAddedSoundCategories, "SaveAddedSoundCategories" },
+				{ &Settings::Patches::bTreeLodReferenceCaching, "TreeLodReferenceCaching" },
+				{ &Settings::Warnings::bRefHandleLimit, "RefHandleLimit (warning)" },
+			};
+			std::string names;
+			for (const auto& held : list) {
+				if (!held.setting->GetValue()) continue;
+				held.setting->SetValue(false);
+				if (!names.empty()) names += ", ";
+				names += held.name;
+			}
+			return names;
+		}
+#endif
+
 		bool OpenLog(const wchar_t* a_logDir)
 		{
 			try {
@@ -69,11 +122,11 @@ namespace skyshim::enginefixes
 
 		logger::info("EngineFixes v{}.{}.{} PreLoad (built into Skyshim)"sv, Version::MAJOR, Version::MINOR, Version::PATCH);
 
-		// 1.5.97 用のオフセットだけを持っている。
+		// SE 用のビルドは 1.5.97、AE 用のビルドは 1.7.104 のオフセットだけを持っている(ほかの版では入れない)。
 		const auto ver = REL::Module::get().version();
-		if (ver != SKSE::RUNTIME_SSE_1_5_97) {
+		if (ver != VAR_NUM(SKSE::RUNTIME_SSE_1_5_97, REL::Version(1, 7, 104, 0))) {
 			logger::error("Unsupported runtime version {}"sv, ver.string());
-			if (a_log) a_log("ENGINE_FIXES=off (built-in Engine Fixes supports 1.5.97 only)");
+			if (a_log) a_log("ENGINE_FIXES=off (built-in Engine Fixes supports %s only)", VAR_NUM("1.5.97", "1.7.104"));
 			return false;
 		}
 
@@ -89,6 +142,14 @@ namespace skyshim::enginefixes
 			logger::trace("enabled verbose logging"sv);
 		}
 		logger::info("settings: {} file(s) read (Data/SKSE/Plugins/EngineFixes.toml, EngineFixesCustom.toml)"sv, files);
+
+#ifdef SKYRIM_AE
+		const std::string held = HoldBackUnverified();
+		if (!held.empty()) {
+			logger::warn("held back on 1.7.104 (they use CommonLibSSE-NG structure layouts that have not been verified on this runtime): {}"sv, held);
+			if (a_log) a_log("ENGINE_FIXES held back on 1.7.104 (structure layouts not verified): %s", held.c_str());
+		}
+#endif
 
 		Memory::Install();
 		Patches::Install();

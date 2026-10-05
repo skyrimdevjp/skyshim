@@ -94,7 +94,7 @@ namespace Fixes::MemoryAccessErrors
             Patch patch;
             patch.ready();
 
-            REL::Relocation target{ RELOCATION_ID(101499, 108496), VAR_NUM(0x1AFD, 0x1BED) };
+            REL::Relocation target{ RELOCATION_ID(101499, 108496), VAR_NUM(0x1AFD, 0x1BFD) };  // Skyshim: AE 側は 1.7.104 用(元は 1.6.1170 用の 0x1BED)
             target.write(std::span{ patch.getCode<const std::byte*>(), patch.getSize() });
         }
     }

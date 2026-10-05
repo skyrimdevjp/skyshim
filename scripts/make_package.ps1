@@ -66,7 +66,7 @@ $pex | Copy-Item -Destination (Join-Path $dst 'Data\Scripts') -Force
 # ---- 一緒に配る SKSE プラグイン ----
 $plugDir = Join-Path $dst 'Data\SKSE\Plugins'
 $plugins = @()
-$builtInEngineFixes = ($Edition -eq 'SE')
+$builtInEngineFixes = $true   # SE(1.5.97)用も AE(1.7.104)用も、Engine Fixes と Bug Fixes SSE を内蔵している。AE は、Engine Fixes の一部を入れていない(docs\BUILD.md の 10.13)
 # 内蔵の Engine Fixes の設定ファイル(DLL と EngineFixes_preload.txt は要らない)。
 if ($builtInEngineFixes) { foreach ($f in 'EngineFixes.toml', 'EngineFixes_SNCT.ini') { $plugins += CopyTo (Join-Path $EngineFixesConfigDir $f) $plugDir } }
 # 内蔵の Bug Fixes SSE の設定ファイル(作者のリポジトリの、1.5.97 用のコミット 1183d0b のもの)。
@@ -130,7 +130,11 @@ foreach ($f in $skyshim) { $lines += '  ' + (Describe $f) }
 $lines += ('  Skyshim は、SKSE を使わずに SkyUI と SKSE プラグインを動かすための実行環境です。ゲームの版は {0} だけに対応します。' -f $game)
 if ($builtInEngineFixes) {
     $lines += '  SSE Engine Fixes 7.0.20(作者: aers、MIT ライセンス)と同じ修正を、skyshim.dll の中に持っています(EngineFixes.dll は要りません)。'
-    $lines += '  Bug Fixes SSE 6(作者: KernalsEgg)と同じ修正も、作者の許可を得て、skyshim.dll の中に持っています(BugFixesSSE.dll は要りません)。'
+    $lines += '  Bug Fixes SSE(作者: KernalsEgg)と同じ修正も、作者の許可を得て、skyshim.dll の中に持っています(BugFixesSSE.dll は要りません)。'
+    if ($Edition -eq 'AE') {
+        $lines += '  1.7.104 用では、Engine Fixes の修正のうち、ゲームの構造体の配置を 1.7.104 で確かめられていないもの(約 25 個)を入れていません。'
+        $lines += '  入れなかったものは、skyshim.log の「ENGINE_FIXES held back on 1.7.104」の行に並びます(メモリの割り当ての差し替えと、命令の書き換えだけの修正は入っています)。'
+    }
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)も、skyshim.dll が書きます。'
 } else {
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)は、skyshim.dll が書きます。SSE Engine Fixes の内蔵は、1.5.97 用だけです(この版には入っていません)。'
@@ -204,7 +208,12 @@ $lines += ''
 $lines += '■ 確認した範囲'
 $lines += ''
 if ($builtInEngineFixes) {
-    $lines += ('  - Skyrim Special Edition {0} で、内蔵の Engine Fixes(入れた修正の一覧が、EngineFixes.dll 7.0.20 のログと同じ)、内蔵の Bug Fixes SSE(書き換えた命令列が、BugFixesSSE.dll 6 が書くものと同じ)と、同梱のプラグインで、起動、ゲームの開始、セーブ、ロードまで。' -f $game)
+    if ($Edition -eq 'AE') {
+        $lines += ('  - Skyrim Special Edition {0} で、内蔵の Engine Fixes(確かめた分だけ)と Bug Fixes SSE を入れて、起動、小さい試験用のセルでのゲームの開始、セーブ、ロード、終了まで。' -f $game)
+        $lines += '    広いセル(Riverwood)での確認と、同梱のプラグインとの組み合わせは、この版では確認できていない。'
+    } else {
+        $lines += ('  - Skyrim Special Edition {0} で、内蔵の Engine Fixes(入れた修正の一覧が、EngineFixes.dll 7.0.20 のログと同じ)、内蔵の Bug Fixes SSE(書き換えた命令列が、BugFixesSSE.dll 6 が書くものと同じ)と、同梱のプラグインで、起動、ゲームの開始、セーブ、ロードまで。' -f $game)
+    }
 } else {
     $lines += ('  - Skyrim Special Edition {0} で、起動、ゲームの開始、セーブ、ロードまで(確認用のプラグインで)。同梱のプラグインは、この版では確認していない。' -f $game)
 }

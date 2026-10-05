@@ -592,3 +592,23 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - AE 1.7.104 observations (not attributable to Skyshim changes): the save request was not carried out in 2 of 4 self-test runs (state line
   present, no PLUGIN_SAVE); one exit-time AV inside the game's own atexit destructors (face model release) after loading a save.
 - Package: SE package now ships BugFixesSSE.json and credits the author; EngineFixes.dll / BugFixesSSE.dll are not bundled (built in).
+
+## Engine Fixes and Bug Fixes in the AE build (1.7.104) (2026-10-05)
+- User asked to put both into the AE build. Verified every Engine Fixes AE patch site against the unpacked 1.7.104 image
+  (new diagnostic SKYSHIM_DUMP_IMAGE dumps the image from the running game; tools\ef_verify\*.py read the 1.6.1170 / 1.7.104 Address
+  Libraries - 1.7.104 is "format 5": 96-byte header + uint32 table indexed by id - compare function extents, .pdata lengths, expected bytes,
+  call targets). ~120 of 131 sites are valid as-is; 11 were re-derived for 1.7.104 (archery 44027+0x445, ambient specular 107300+0x1293,
+  parallax 107300+0xB7F, calendar 40445+0x268, global time BookMenu 51049+0xC3E, shadow light 108496+0x1BFD, tree reflections id 527785,
+  vertical look 33119/50770 +0x99, scaleform 82323+0x16C, waterflow shader return +0xF (upstream returns into the middle of an instruction)).
+- Structure layouts: enabling everything crashed after a load in DoublePerkApply (PlayerCharacter::addedPerks: the game uses +0x4C0 on
+  1.7.104, CommonLibSSE-NG's AE layout does not). So on 1.7.104 the 26 fixes that read CommonLib struct members are held back until each
+  layout is verified (HoldBackUnverified in enginefixes.cpp; SKYSHIM_ENGINE_FIXES_UNVERIFIED lifts it for investigation). Installed on
+  1.7.104: the 5 memory patches, the byte-patch / stub-only fixes, and 6 patches. BUILD.md 10.13, PROBLEMS 45.
+- Bug Fixes SSE on 1.7.104: same 4 fixes with the author's AE ids/offsets (34062, 38019+0xA6, 50951, 15995); guard patterns all match and
+  the game's own EvaluateConditions uses the same ActiveEffect offsets.
+- Verified on 1.7.104: startup, 29 install lines, self-test in a small cell (SKYSHIM_SELFTEST_CELL=qasmoke) incl. save/co-save/load, exit 0
+  (SafeExit removes the exit-time AV seen earlier). NOT verified: large cells - this PC had 3-4.5 GB of commit left; 1.7.104 commits 2.3 GB
+  at the main menu and 2.8 GB in the small cell, Riverwood runs out (texture loads fail with out-of-memory, then AVs). Memory sampling in the
+  test script showed lowest free commit 0 MB in the failing SE Riverwood + 4 plugins run too, which settles problem 43 as real exhaustion.
+- Crash log now writes the memory lines first. Self-test destination cell is configurable. SE (1.5.97) and LE still build; SE self-test
+  passes in the small cell after these changes.

@@ -102,7 +102,11 @@ namespace skyshim::engine
 				skyshim::mainthread::Post([] { skyshim::crash::SelfTestCrash(); });
 				return;
 			}
-			bool ok = RunOnMain(a_log, "coc", 60, [] { RunConsole("coc Riverwood"); });
+			// 行き先のセルは、環境変数 SKYSHIM_SELFTEST_CELL で変えられる(既定は Riverwood。メモリの少ない PC では、小さいセル qasmoke など)。
+			std::string cell = "Riverwood";
+			if (const char* c = std::getenv("SKYSHIM_SELFTEST_CELL"); c && *c) cell = c;
+			a_log("SELFTEST cell=%s", cell.c_str());
+			bool ok = RunOnMain(a_log, "coc", 60, [cell] { RunConsole(("coc " + cell).c_str()); });
 			if (ok) {
 				std::this_thread::sleep_for(45s);
 				ok = RunOnMain(a_log, "save", 60, [a_log] {
@@ -180,7 +184,7 @@ namespace skyshim::engine
 #if defined(SKYSHIM_ENGINE_FIXES)
 			if (skyshim::enginefixes::Active()) a_emit("(Skyshim に内蔵) SSE Engine Fixes 7.0.20", a_ctx);
 #endif
-			if (skyshim::bugfixes::Active()) a_emit("(Skyshim に内蔵) Bug Fixes SSE 6", a_ctx);
+			if (skyshim::bugfixes::Active()) a_emit("(Skyshim に内蔵) Bug Fixes SSE", a_ctx);
 			struct Ctx { skyshim::crash::EmitFn emit; void* ctx; } c{ a_emit, a_ctx };
 			skyshim::plugins::ForEachLoaded([](const char* a_file, const char* a_name, std::uint32_t a_version, void* a_c) {
 				auto* cc = static_cast<Ctx*>(a_c);

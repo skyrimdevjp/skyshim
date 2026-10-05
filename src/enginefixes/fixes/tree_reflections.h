@@ -44,7 +44,7 @@ namespace Fixes::TreeReflections
             return;
         }
 
-        REL::Relocation target{ RELOCATION_ID(100771, 107551), VAR_NUM(0x37, 0x35) };
+        REL::Relocation target{ RELOCATION_ID(100771, 527785), VAR_NUM(0x37, 0x35) };  // Skyshim: 1.7.104 の Address Library では、この関数の ID が 527785(元は 1.6.1170 用の 107551。関数は同じ)
         detail::Patch   p(target.address());
         p.ready();
 

@@ -539,7 +539,7 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 - ログ: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\EngineFixes.log`(元は `SKSE\EngineFixes.log`)。`skyshim.log` には `ENGINE_FIXES=PASS (built-in SSE Engine Fixes 7.0.20; settings files=<読めた数>; log=EngineFixes.log)`。
 - 外部の `EngineFixes.dll` との関係: 内蔵が有効なら、`EngineFixes.dll` はプリロードも読み込みもしない(`PLUGIN_PRELOAD file=EngineFixes.dll status=skipped (built-in Engine Fixes is active)`、`PLUGIN file=EngineFixes.dll status=skipped (...)`)。同じ場所を 2 回書き換えないため。ゲームのフォルダにプリローダー(`d3dx9_42.dll`)と `EngineFixes.dll` の両方があるときは、プリローダーが読み込むので、内蔵は止まる(`ENGINE_FIXES=off (d3dx9_42.dll ...)`)。
 - 止め方: ログのフォルダに `noenginefixes.txt`(中身は空)を置くか、環境変数 `SKYSHIM_NO_ENGINE_FIXES` を設定する(`ENGINE_FIXES=off`。`EngineFixes.dll` があれば、今までどおり読み込む)。`noplugins.txt` とは別で、プラグインを止めても内蔵の Engine Fixes は動く。個々の修正は `EngineFixes.toml` で切り替える。
-- 対象の版: 1.5.97 だけ。AE 用のビルド(1.7.104)には入れていない(`ENGINE_FIXES=off (not built for this runtime)`)。元の AE 側のオフセットは 1.6.1170 用で、1.7.104 の実行ファイルで 1 つずつ確かめる必要がある(書き換えは約 100 か所)。
+- 対象の版: SE 用のビルドは 1.5.97(全部の修正)。AE 用のビルドは 1.7.104(2026-10-05 に追加。書き換え先を 1.7.104 で確かめて直し、構造体の配置を確かめていない修正は入れていない。10.13)。
 - ビルド: `vcpkg.json` に xbyak、safetyhook、tbb を足した(初回の設定のときに vcpkg がビルドする。数分)。`skyshim_enginefixes`(静的ライブラリ。専用のプリコンパイル済みヘッダー `src\enginefixes\PCH.h`)を作り、`skyshim.dll` にリンクする(SE 用だけ。`SKYSHIM_ENGINE_FIXES=1`)。`skyshim.dll` は 0.9 MB から 1.9 MB になる。メモリの残りが少ない PC では、並列の数を減らす(問題 41)。
 
 元との違い(ビルドを通すための修正と、SKSE の代わり。動作は同じ):
@@ -589,7 +589,7 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 - いつ入れるか: SKSE がプラグインを読み込むのと同じ時点(`RuntimeInit` の、Address Library の確認のあと、プラグインの読み込みの直前。`runtime.cpp` の `InstallBugFixes`)。
 - 外部の `BugFixesSSE.dll`: 内蔵が有効なら読み込まない(`PLUGIN file=BugFixesSSE.dll status=skipped (built-in Bug Fixes SSE is active)`)。
 - 止め方: ログのフォルダに `nobugfixes.txt`(中身は空)、または環境変数 `SKYSHIM_NO_BUG_FIXES`(`BUG_FIXES=off`。`BugFixesSSE.dll` があれば、今までどおり読み込む)。個々の修正は `BugFixesSSE.json` で切り替える。
-- 対象の版: 1.5.97 だけ(取り込んだソースが 1.5.97 用)。AE 用のビルドでは `BUG_FIXES=off (not built for this runtime)`。
+- 対象の版: SE 用のビルドは 1.5.97(版 6 のソース)。AE 用のビルドは 1.7.104(2026-10-05 に追加。作者の AE 用のソースの ID とオフセット。10.13)。
 
 確認(2026-10-05、1.5.97):
 
@@ -599,6 +599,48 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 - クラッシュの記録の「SKSE プラグイン」の欄に「(Skyshim に内蔵) Bug Fixes SSE 6」が出る。
 - 確かめていないこと: 修正の効果そのもの(魔法効果の条件の更新、移動速度の更新、売買での話術の経験値)。ゲームの中での操作が要る。
 - 1 回だけ、内蔵の 2 つとプラグイン 4 個の組み合わせで、`coc` の最中にクラッシュした(背景のスレッドでのメッシュの複製。問題 43)。Bug Fixes の書き換え先とは関係の無い場所で、同じ組み合わせの再実行は 2 回通った。PC のコミットの残りが少なかった(約 4 GB)ことによるメモリ不足の疑いがあるが、確定していない。
+
+### 10.13 AE 用のビルド(1.7.104)への Engine Fixes と Bug Fixes SSE の内蔵
+
+ユーザーの指示(2026-10-05): AE 用のビルドにも、Engine Fixes と Bug Fixes SSE を入れる。Engine Fixes の AE 側の ID とオフセットは 1.6.1170 用なので、1.7.104 の実行ファイルで 1 か所ずつ確かめた。
+
+確かめ方(道具は `tools\ef_verify\`。Python 3 と、Visual Studio に付属の `llvm-objdump.exe` を使う):
+
+1. 展開ずみの実行ファイルを取る。Steam 版の `SkyrimSE.exe` は、ディスクの上ではコードが暗号化されている(`.bind` セクション)。環境変数 `SKYSHIM_DUMP_IMAGE=<ファイル>` を付けて起動すると、Skyshim が、コードを書き換える前のメモリ(先頭から `SizeOfImage` ぶん)をそのファイルに書く(`DUMP_IMAGE=PASS`。ファイルの中の位置 = RVA)。
+2. Address Library を読む(`addrlib.py`)。1.6.1170 は形式 2(差分で詰めた ID とオフセットの組)。1.7.104 は形式 5(96 バイトのヘッダーのあと、ID を添字にした 32 ビットのオフセットの表。ヘッダーを 100 バイトと数えると、ID が 1 つずれる)。
+3. `ef_sites.py`: Engine Fixes の書き換え先 131 か所について、(a) 関数の広がり(次の既知のアドレスまでの距離)が 1.6.1170 と 1.7.104 で同じか、(b) その場所の命令が、パッチが置き換えるはずの命令か(call なら `E8`、スタブなら元の命令のバイト列、1 バイトの書き換えなら元のバイト)を見る。
+4. `ef_sites2.py`: 関数をまるごと置き換える・埋めるパッチについて、大きさが 1.7.104 の `.pdata`(例外処理用の関数の表。つながった断片を合わせた長さ)と同じか。call を差し替えるパッチについて、呼び出し先が 1.5.97 と 1.7.104 で対応する関数か(同じ場所から呼ぶ先が同じ、SE の ID と AE の ID の並びが合う、CommonLib に同じ組がある)。
+5. 合わなかった所は、`find.py`(バイト列や呼び出し先を関数の中で探す)と `dis.py`(逆アセンブル)で、1.5.97 の同じ場所と見比べて、1.7.104 での位置を決めた。
+
+結果: 131 か所のうち約 120 か所は、1.6.1170 用の値のまま 1.7.104 でも合う。次の 11 か所(表の 10 行)を 1.7.104 用に直した(ソースに「Skyshim: AE 側は 1.7.104 用」の注記):
+
+| 修正 | 場所(AE の ID) | 1.6.1170 用 | 1.7.104 用 | 確かめたこと |
+|---|---|---|---|---|
+| ArcheryDownwardAiming | 44027 | +0x434 | +0x445 | 引数の組み立て(`lea r8,[obj+0x54]; lea rdx,[rsp+0x30]; mov rcx,obj; call`)が 1.5.97 と同じ |
+| BSLightingAmbientSpecular | 107300 | +0x1271 | +0x1293 | 置き換える命令(`test dword ptr [r13+94h],200h`)。スタブが読む `[rsp+70h]`(ピクセルシェーダー)と `[rdi+8]` は、近くの元のコードも同じ式で読む |
+| BSLightingShaderParallaxBug | 107300 | +0xB5D | +0xB7F | 置き換える 15 バイト。スタブが読む技法の番号 `[rbp-40h]` は、関数の先頭で `shr eax,18h; and eax,3Fh; mov [rbp-40h],eax` と入れている |
+| CalendarSkipping(4 つ目) | 40445 | +0x282 | +0x268 | ほかの 4 か所と同じ関数(ID 36291)への call |
+| GlobalTime(BookMenu) | 51049 | +0xB70 | +0xC3E | 関数の中で、ゲーム内時間のタイマー(+0x3275608)を読む唯一の命令 |
+| MemoryAccessErrors(影の光源) | 108496 | +0x1BED | +0x1BFD | `mov r9,[rbp+260h]`。この変数への書き込みと `mov r15,rax` の並びが 1.5.97 と同じ |
+| TreeReflections | 107551 → 527785 | +0x35 | +0x35 | 1.7.104 の Address Library には ID 107551 が無く、同じ関数(前の関数から +0x30 の位置)が ID 527785 になっている |
+| VerticalLookSensitivity(2、3 つ目) | 33119、50770 | +0x53 | +0x99 | `mulss xmm3,[フレーム時間]`(関数の中に 1 つだけ。参照先は ID 410200) |
+| ScaleformAllocator | 82323 | +0x170 | +0x16C | ヒープの設定の組み立てのあとの `mov rdx,r14; lea rcx,[rsp+70h]; call` |
+| WaterflowAnimation(水のシェーダー) | 107363 | 戻り先 +0xE | 戻り先 +0xF | 置き換える 2 命令が 8 + 7 = 15 バイト(2 つ目に REX が付く)。元の +0xE は、2 つ目の命令の最後のバイトへ戻る(元のソースの誤りと思われる。1.6.1170 でも同じ命令なら、同じことが起きている) |
+
+構造体の配置の問題(問題 45): 書き換え先の命令が合っていても、C++ の側で CommonLibSSE-NG の構造体のメンバーを読む修正は、その配置が 1.7.104 と合っていなければ動かない。全部を有効にして試すと、ロードのあとで DoublePerkApply が落ちた(プレイヤーの追加パークの配列。1.7.104 のゲーム自身のコードは `PlayerCharacter+0x4C0` を使うが、CommonLib の AE 用の配置はそこを指さない)。
+そこで、1.7.104 では、構造体のメンバーに頼る修正を、配置を確かめるまで入れない(設定ファイルで有効でも止める。`skyshim.log` に `ENGINE_FIXES held back on 1.7.104 (structure layouts not verified): ...`):
+
+- 入れないもの(26 個): ArcheryDownwardAiming、BGSKeywordFormLoadCrash、BSLightingShaderForceAlphaTest、BSLightingShaderPropertyShadowMap、CalendarSkipping、CellInit、ClimateLoad、ConjurationEnchantAbsorbs、DoublePerkApply、ESLCELLLoadBug、GetKeywordItemCount、MusicOverlap、NiControllerNoTarget、NullProcessCrash、PerkFragmentIsRunning、PrecomputedPaths、RemovedSpellBook、SavedHavokDataLoadInit、TextureLoadCrash、TorchLandscape、WeaponBlockScaling、DisableSnowFlag、FormCaching、SaveAddedSoundCategories、TreeLodReferenceCaching、参照ハンドルの数の警告。
+- 入れるもの: メモリの割り当ての差し替え 5 個、命令の書き換えとスタブだけの修正(AnimationLoadSignedCrash、BethesdaNetCrash、BSLightingAmbientSpecular、BSLightingShaderParallaxBug、BSTempEffectNiRTTI、CreateArmorNodeNullPtrCrash、EquipShoutEventSpam、FaceGenMorphDataHeadNullPtrCrash、GHeapLeakDetectionCrash、GlobalTime、InitializeHitDataNullPtrCrash、LipSync、MemoryAccessErrors、MO5STypo、SaveScreenshots、ShadowSceneNodeNullPtrCrash、TreeReflections、VerticalLookSensitivity)、パッチ(EnableAchievementsWithMods、INISettingCollection、MaxStdIO、SafeExit、SaveGameMaxSize、WaterflowAnimation。既定で無効の 4 つも、有効にすれば入る)。
+- 入れないものの中には、配置が変わっていなくて実際には動くものも多いはずだが、1 つずつ確かめていない。確かめたものから、`enginefixes.cpp` の `HoldBackUnverified` の一覧から外す。環境変数 `SKYSHIM_ENGINE_FIXES_UNVERIFIED` を設定すると、止めずに全部入れる(調査用)。
+
+Bug Fixes SSE(1.7.104): 4 つの修正は同じ。ID とオフセットは、作者の AE 用のソース(版 10。`main` ブランチ)のもの: `EvaluateConditions` = ID 34062、移動速度 = ID 38019 +0xA6、売買 = ID 50951(+0xD1、+0x53、+0x1BE)、`GetValue` = ID 15995。置くコードと、書き換える前に確かめるバイト列は、版 6 と同じ。1.7.104 の実行ファイルで、確かめるバイト列がすべて合うこと、ゲーム自身の `EvaluateConditions` が使う `ActiveEffect` のメンバーの位置(+0x50、+0x68、+0x70、+0x7C、+0x80、仮想関数 2)が、置き換える関数と同じことを確かめた。
+
+確認(2026-10-05、1.7.104):
+
+- 起動: `ENGINE_FIXES=PASS`、`BUG_FIXES=PASS (...=1 ...=1 ...=1 ...=1)`。`Skyshim\EngineFixes.log` に「installed ...」が 29 行。
+- 自動の確認(小さい試験用のセル `SKYSHIM_SELFTEST_CELL=qasmoke`、確認用のプラグイン): ゲームの開始、セーブ(co-save)、ロード、終了まで通り、終了コード 0。Engine Fixes の SafeExit が入ったので、前に見た終了時のアクセス違反(ゲーム自身の後始末)は出ない。
+- 確認できていないこと: 広いセル(Riverwood)。この PC のコミットの残り(約 3.5 GB)では、1.7.104 はメインメニューだけで 2.3 GB、小さいセルで 2.8 GB を確保し、残りが 0.1〜0.5 GB になる。Riverwood では、テクスチャの読み込みが「メモリ不足」で失敗し、落ちる(問題 43)。メモリを空けてから、確認し直す必要がある。入れなかった修正、個々の修正の効果、目標のプラグインとの組み合わせも未確認。
 
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 

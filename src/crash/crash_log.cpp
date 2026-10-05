@@ -324,6 +324,21 @@ namespace skyshim::crash
 
 		void Emit(const char* a_line, void*) { W("  %s", a_line); }
 
+		// メモリの状態。記録の先頭に書く(メモリ不足で落ちたときは、このあとの処理(記号の読み込みなど)も失敗しやすいので、先に残す)。
+		void WriteMemory()
+		{
+			MEMORYSTATUSEX ms{};
+			ms.dwLength = sizeof(ms);
+			if (GlobalMemoryStatusEx(&ms)) {
+				W("  メモリ: 物理 %llu / %llu MB、このプロセスの仮想空間の空き %llu MB", (ms.ullTotalPhys - ms.ullAvailPhys) >> 20, ms.ullTotalPhys >> 20, ms.ullAvailVirtual >> 20);
+				// コミット(確保できるメモリの合計)。残りが少ないと、物理メモリが空いていても割り当てが失敗し、ゲームは null を読んで落ちる。
+				W("  コミット: 残り %llu MB / 上限 %llu MB%s", ms.ullAvailPageFile >> 20, ms.ullTotalPageFile >> 20, (ms.ullAvailPageFile >> 20) < 2048 ? "  ← 残りが 2 GB 未満(メモリ不足の可能性)" : "");
+			}
+			PROCESS_MEMORY_COUNTERS_EX pmc{};
+			pmc.cb = sizeof(pmc);
+			if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) W("  このプロセス: 確保 %llu MB、使用中の物理 %llu MB", static_cast<unsigned long long>(pmc.PrivateUsage) >> 20, static_cast<unsigned long long>(pmc.WorkingSetSize) >> 20);
+		}
+
 		void WriteSystem()
 		{
 			// OS
@@ -344,17 +359,6 @@ namespace skyshim::crash
 			SYSTEM_INFO si{};
 			GetSystemInfo(&si);
 			W("  CPU: %s (%lu スレッド)", brand, si.dwNumberOfProcessors);
-			// メモリ
-			MEMORYSTATUSEX ms{};
-			ms.dwLength = sizeof(ms);
-			if (GlobalMemoryStatusEx(&ms)) {
-				W("  メモリ: 物理 %llu / %llu MB、このプロセスの仮想空間の空き %llu MB", (ms.ullTotalPhys - ms.ullAvailPhys) >> 20, ms.ullTotalPhys >> 20, ms.ullAvailVirtual >> 20);
-				// コミット(確保できるメモリの合計)。残りが少ないと、物理メモリが空いていても割り当てが失敗し、ゲームは null を読んで落ちる。
-				W("  コミット: 残り %llu MB / 上限 %llu MB%s", ms.ullAvailPageFile >> 20, ms.ullTotalPageFile >> 20, (ms.ullAvailPageFile >> 20) < 2048 ? "  ← 残りが 2 GB 未満(メモリ不足の可能性)" : "");
-			}
-			PROCESS_MEMORY_COUNTERS_EX pmc{};
-			pmc.cb = sizeof(pmc);
-			if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) W("  このプロセス: 確保 %llu MB、使用中の物理 %llu MB", static_cast<unsigned long long>(pmc.PrivateUsage) >> 20, static_cast<unsigned long long>(pmc.WorkingSetSize) >> 20);
 			// GPU
 			IDXGIFactory1* factory = nullptr;
 			if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))) && factory) {
@@ -438,6 +442,7 @@ namespace skyshim::crash
 			W("  ゲームの版: %s", g_version);
 			W("  Skyshim の版: 0.1.0");
 			W("  スレッド: %lu", GetCurrentThreadId());
+			WriteMemory();
 			W("");
 			W("例外: %08lX %s", rec->ExceptionCode, ExceptionName(rec->ExceptionCode));
 			W("  場所: %s", Where(addr, mods).c_str());

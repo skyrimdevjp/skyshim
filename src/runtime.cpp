@@ -6,7 +6,9 @@
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
+#include <cstring>
 #include <string>
+#include <vector>
 #include <thread>
 
 #include "engine.h"
@@ -192,9 +194,19 @@ namespace
 
 		std::wstring exe;
 		const Ver v = ExeVersion(exe);
-		if (!(v.a == 1 && v.b == 5 && v.c == 97)) { Log("ENGINE_FIXES=off (built-in Engine Fixes supports 1.5.97 only; runtime %u.%u.%u.%u)", v.a, v.b, v.c, v.d); return; }
+		// SE 用のビルドは 1.5.97、AE 用のビルドは 1.7.104 だけ(書き換え先を、その版の実行ファイルで確かめてある)。
+#if defined(SKYRIM_SUPPORT_AE)
+		const bool           supported = (v.a == 1 && v.b == 7 && v.c == 104);
+		const char* const    supportedText = "1.7.104";
+		const wchar_t* const library = L"versionlib-1-7-104-0.bin";
+#else
+		const bool           supported = (v.a == 1 && v.b == 5 && v.c == 97);
+		const char* const    supportedText = "1.5.97";
+		const wchar_t* const library = L"version-1-5-97-0.bin";
+#endif
+		if (!supported) { Log("ENGINE_FIXES=off (built-in Engine Fixes supports %s only; runtime %u.%u.%u.%u)", supportedText, v.a, v.b, v.c, v.d); return; }
 		const auto gameDir = std::filesystem::path(exe).parent_path();
-		if (!std::filesystem::exists(gameDir / L"Data" / L"SKSE" / L"Plugins" / L"version-1-5-97-0.bin", ec)) { Log("ENGINE_FIXES=off (Address Library version-1-5-97-0.bin not found)"); return; }
+		if (!std::filesystem::exists(gameDir / L"Data" / L"SKSE" / L"Plugins" / library, ec)) { Log("ENGINE_FIXES=off (Address Library for %s not found in Data/SKSE/Plugins)", supportedText); return; }
 		// ゲームのフォルダのプリローダー(d3dx9_42.dll)が外部の EngineFixes.dll を読み込む構成では、そちらに任せる。
 		if (skyshim::plugins::win::HasPreloaderDll() && FileInPluginDirs(gameDir, kEngineFixesDll)) {
 			Log("ENGINE_FIXES=off (d3dx9_42.dll in the game folder preloads the external EngineFixes.dll)");
@@ -290,11 +302,39 @@ namespace
 		skyshim::plugins::LoadAll(&Log, gameDir, runtime, hasExtra ? std::filesystem::path(extra) : std::filesystem::path());
 	}
 
+	// 診断: 環境変数 SKYSHIM_DUMP_IMAGE にファイルのパスを入れて起動すると、展開ずみの実行ファイルのメモリ(先頭から SizeOfImage ぶん)を
+	// そのファイルに書く(ファイルの中の位置 = RVA)。Steam 版の実行ファイルは、ディスクの上ではコードが暗号化されていて読めないので、
+	// 書き換え先の命令を調べるときに使う(docs\BUILD.md の 10.13)。Skyshim とプラグインがコードを書き換える前に取る。
+	void DumpImageIfRequested()
+	{
+		wchar_t path[MAX_PATH]{};
+		if (!GetEnvironmentVariableW(L"SKYSHIM_DUMP_IMAGE", path, MAX_PATH)) return;
+		const auto base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+		MODULEINFO mi{};
+		if (!GetModuleInformation(GetCurrentProcess(), GetModuleHandleW(nullptr), &mi, sizeof(mi))) return;
+		const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (file == INVALID_HANDLE_VALUE) { Log("DUMP_IMAGE=FAIL (cannot create the file, error %lu)", GetLastError()); return; }
+		std::vector<BYTE> page(0x1000);
+		std::size_t       unreadable = 0;
+		for (std::size_t offset = 0; offset < mi.SizeOfImage; offset += page.size()) {
+			SIZE_T got = 0;
+			if (!ReadProcessMemory(GetCurrentProcess(), base + offset, page.data(), page.size(), &got) || got != page.size()) {
+				std::memset(page.data(), 0, page.size());  // 読めないページは 0 で埋める
+				++unreadable;
+			}
+			DWORD written = 0;
+			WriteFile(file, page.data(), static_cast<DWORD>(page.size()), &written, nullptr);
+		}
+		CloseHandle(file);
+		Log("DUMP_IMAGE=PASS (0x%lX bytes, %zu unreadable pages)", mi.SizeOfImage, unreadable);
+	}
+
 	// Runs on the game's main thread after the exe is unpacked, before game init.
 	void RuntimeInit()
 	{
 		std::wstring exe;
 		Ver v = ExeVersion(exe);
+		DumpImageIfRequested();
 		Log("skyshim runtime 0.1.0 (independent runtime; not SKSE)");
 		Log("RUNTIME_VERSION=%u.%u.%u.%u", v.a, v.b, v.c, v.d);
 		Log("RUNTIME_LOADED_BEFORE_PAPYRUS=PASS (loaded before game main; Papyrus VM not created yet)");

@@ -89,3 +89,8 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | LE のプリローダー `d3dx9_42.dll`(240,128 バイト) | `E:\work\work_skyrim\skyrimLE\d3dx9_42.dll`(ユーザーが置いたもの。リポジトリに含めない) | 動作の確認だけ(中の文字列 `Searching for SKSE plugins that wish to preload.`、`_preload`、`\Data\SKSE\Plugins\`) |
 | SKSE 1.7.3 の `Data\scripts\Source\*.psc` と `Data\scripts\*.pex` | `E:\work\work_skyrim_backup\skse_1_07_03\Data\scripts` | 関数名と引数の確認だけに使う。Skyshim の .pex は、SE 版と同じ `scripts\` の自作の宣言から、LE の Papyrus コンパイラで作る(`docs\BUILD.md` 9 章) |
 | `TESV.exe` の逆アセンブル(`dumpbin /disasm`) | 作業用の一時ファイル(リポジトリに含めない) | 割り込み先の命令列の確認(SKSE の固定アドレスの前後のバイト列が、想定どおりかを見る)。`le\scaleform\extend_data.cpp` の期待バイト列は、ここから写した |
+## AE 用のビルド(1.7.104)への Engine Fixes と Bug Fixes SSE の内蔵(2026-10-05)
+
+- Engine Fixes: 同じ取り込み元(上の表)。AE 側の ID とオフセットのうち 11 か所を、1.7.104 の実行ファイルで確かめて直した(ソースに「Skyshim: AE 側は 1.7.104 用」の注記。`docs/BUILD.md` の 10.13)。
+  確かめるのに使ったもの: 起動中のゲームから取った 1.7.104 と 1.5.97 の実行ファイルのメモリ(`SKYSHIM_DUMP_IMAGE`。リポジトリには含めない)、ユーザーの Address Library の MOD にある `versionlib-1-6-1170-0.bin` と `versionlib-1-7-104-0.bin`、`tools/ef_verify/` の自作のスクリプト。1.6.1170 の実行ファイルは手元に無い。
+- Bug Fixes SSE: AE 側の ID とオフセットは、作者のリポジトリの `main`(AE 用、プラグインの版 10、コミット `9060187`)の `Addresses.h` と `Shared` の `Addresses.cpp` から(`EvaluateConditions` 34062、移動速度 38019 +0xA6、売買 50951、`GetValue` 15995)。修正の中身は版 6 と同じ 4 つ。ユーザーが作者から得た許可(上の表)の範囲として扱っている。

@@ -1,4 +1,5 @@
-// Bug Fixes SSE 6(作者: KernalsEgg)を、作者の許可を得て取り込んだもの(1.5.97 用)。
+// Bug Fixes SSE(作者: KernalsEgg)を、作者の許可を得て取り込んだもの。SE 用のビルドは 1.5.97(版 6 のソース)、AE 用のビルドは 1.7.104
+// (同じ 4 つの修正。ID とオフセットは、作者の AE 用のソース(版 10)のもので、1.7.104 の実行ファイルで同じ命令があることを確かめた)。
 // 元は BugFixesSSE\SourceFiles\Fixes\*.cpp と、作者の共通ライブラリ(Shared)の一部。Skyshim では、ゲームの構造体は CommonLibSSE-NG のもの
 // (配置は Shared と同じ)を使い、書き換え先の ID、オフセット、確認するバイト列、置くコードのバイト列は、元と同じにしてある。
 // 元との違い: 設定ファイルが無いときは 4 つとも有効(元は、設定ファイルが無いと何も入れない。配布物の設定ファイルは 4 つとも true)。
@@ -19,18 +20,6 @@
 
 namespace skyshim::bugfixes
 {
-#if defined(SKYRIM_SUPPORT_AE)
-	// 取り込んだソースは 1.5.97 用。AE 用のビルド(1.7.104)には入れない。
-	bool Install(LogFn a_log)
-	{
-		if (a_log) a_log("BUG_FIXES=off (not built for this runtime)");
-		return false;
-	}
-
-	bool Active() { return false; }
-
-	void DumpState(LogFn) {}
-#else
 	namespace
 	{
 		LogFn g_log = nullptr;
@@ -235,9 +224,16 @@ namespace skyshim::bugfixes
 
 			float ActiveEffectConditionUpdateInterval()
 			{
-				// ゲーム設定 fActiveEffectConditionUpdateInterval(Setting の実体。SkyrimSE.exe + 0x1DE5258)
+				// ゲーム設定 fActiveEffectConditionUpdateInterval
+#if defined(SKYRIM_SUPPORT_AE)
+				// 作者の AE 用のソースと同じく、名前で引く。
+				auto* const       collection = RE::GameSettingCollection::GetSingleton();
+				const auto* const setting = collection ? collection->GetSetting("fActiveEffectConditionUpdateInterval") : nullptr;
+#else
+				// Setting の実体(SkyrimSE.exe + 0x1DE5258)
 				const auto* const setting = reinterpret_cast<const RE::Setting*>(REL::ID(506258).address());
-				const auto        activeEffectConditionUpdateInterval = setting->data.f;
+#endif
+				const auto activeEffectConditionUpdateInterval = setting ? setting->data.f : 1.0F;
 
 				return activeEffectConditionUpdateInterval > 0.0001F ? activeEffectConditionUpdateInterval : 1.0F;
 			}
@@ -284,8 +280,8 @@ namespace skyshim::bugfixes
 
 			bool Fix()
 			{
-				// ActiveEffect::UpdateConditions (SkyrimSE.exe + 0x53E3E0)
-				const auto address = REL::ID(33287).address();
+				// ActiveEffect::UpdateConditions / EvaluateConditions (1.5.97: SkyrimSE.exe + 0x53E3E0)
+				const auto address = RELOCATION_ID(33287, 34062).address();
 				SafeWriteAbsoluteJump(address, reinterpret_cast<std::uintptr_t>(&UpdateConditions));
 				return true;
 			}
@@ -297,8 +293,12 @@ namespace skyshim::bugfixes
 		{
 			bool Fix()
 			{
-				// Actor::UpdateMovementSpeed (SkyrimSE.exe + 0x60E540)
+				// Actor::UpdateMovementSpeed (1.5.97: SkyrimSE.exe + 0x60E540)
+#if defined(SKYRIM_SUPPORT_AE)
+				const auto address = REL::ID(38019).address() + 0xA6;
+#else
 				const auto address = REL::ID(36991).address() + 0xA8;
+#endif
 
 				if (!MatchPattern("movementSpeed", address, {
 						0x48, 0x8B, 0x44, 0x24, 0x30,  // mov rax, [rsp+30]
@@ -352,9 +352,10 @@ namespace skyshim::bugfixes
 		// ---- 修正 3 と 4: 話術の経験値(売買の処理。SkyrimSE.exe + 0x8528D0) ----
 		namespace SpeechExperience
 		{
-			std::uintptr_t BuyAddress() { return REL::ID(50007).address() + 0xD1; }
-			std::uintptr_t GetItemCountAddress() { return REL::ID(50007).address() + 0x53; }
-			std::uintptr_t SellAddress() { return REL::ID(50007).address() + 0x1BE; }
+			// BarterMenu::ItemSelect(オフセットは SE と AE で同じ)
+			std::uintptr_t BuyAddress() { return RELOCATION_ID(50007, 50951).address() + 0xD1; }
+			std::uintptr_t GetItemCountAddress() { return RELOCATION_ID(50007, 50951).address() + 0x53; }
+			std::uintptr_t SellAddress() { return RELOCATION_ID(50007, 50951).address() + 0x1BE; }
 
 			bool MatchBuy() { return MatchPattern("speechExperience (buy)", BuyAddress(), { 0xE8, kAny, kAny, kAny, kAny }); }                                    // call InventoryEntryData::GetBaseValue
 			bool MatchGetItemCount() { return MatchPattern("speechExperience (item count)", GetItemCountAddress(), { 0x4C, 0x89, 0xB4, 0x24, 0xD0, 0x00, 0x00, 0x00 }); }  // mov [rsp+D0], r14
@@ -367,8 +368,8 @@ namespace skyshim::bugfixes
 					return false;
 				}
 
-				// InventoryEntryData::GetValue (SkyrimSE.exe + 0x1D66E0)
-				const auto getValue = REL::ID(15757).address();
+				// InventoryEntryData::GetValue (1.5.97: SkyrimSE.exe + 0x1D66E0)
+				const auto getValue = RELOCATION_ID(15757, 15995).address();
 				SafeWriteRelativeCall(BuyAddress(), getValue);
 				SafeWriteRelativeCall(SellAddress(), getValue);
 				return true;
@@ -406,8 +407,13 @@ namespace skyshim::bugfixes
 		g_log = a_log;
 		if (g_active) return true;
 
-		if (REL::Module::get().version() != SKSE::RUNTIME_SSE_1_5_97) {
-			Log("BUG_FIXES=off (built-in Bug Fixes SSE supports 1.5.97 only)");
+#if defined(SKYRIM_SUPPORT_AE)
+		const bool supported = REL::Module::get().version() == REL::Version(1, 7, 104, 0);
+#else
+		const bool supported = REL::Module::get().version() == SKSE::RUNTIME_SSE_1_5_97;
+#endif
+		if (!supported) {
+			Log("BUG_FIXES=off (built-in Bug Fixes SSE supports 1.5.97 (SE build) and 1.7.104 (AE build) only)");
 			return false;
 		}
 
@@ -420,7 +426,7 @@ namespace skyshim::bugfixes
 		if (settings.itemStacks) settings.itemStacks = SpeechExperience::FixItemStacks();
 
 		g_active = settings.magicEffectConditions || settings.movementSpeed || settings.enchantedItems || settings.itemStacks;
-		Log("BUG_FIXES=%s (built-in Bug Fixes SSE 6; magicEffectConditions=%d movementSpeed=%d enchantedItems=%d itemStacks=%d; settings file %s)",
+		Log("BUG_FIXES=%s (built-in Bug Fixes SSE; magicEffectConditions=%d movementSpeed=%d enchantedItems=%d itemStacks=%d; settings file %s)",
 			g_active ? "PASS" : "off", settings.magicEffectConditions ? 1 : 0, settings.movementSpeed ? 1 : 0, settings.enchantedItems ? 1 : 0, settings.itemStacks ? 1 : 0,
 			settings.fileFound ? "Data/SKSE/Plugins/BugFixesSSE.json" : "absent (defaults: all on)");
 		return g_active;
@@ -450,11 +456,15 @@ namespace skyshim::bugfixes
 		};
 
 		// 1. ActiveEffect::UpdateConditions の先頭 6 バイト(FF25 00000000 なら、絶対アドレスへの jmp に置き換わっている)
-		const auto update = REL::ID(33287).address();
+		const auto update = RELOCATION_ID(33287, 34062).address();
 		a_log("BUG_FIXES_DIAG magicEffectConditions head=%s", hex(update, 6).c_str());
 
 		// 2. 移動の種類の比較(+0xA8 の 10 バイト。後ろの 5 バイトが call なら、呼び出し先の 162 バイトも出す)
+#if defined(SKYRIM_SUPPORT_AE)
+		const auto movement = REL::ID(38019).address() + 0xA6;
+#else
 		const auto movement = REL::ID(36991).address() + 0xA8;
+#endif
 		a_log("BUG_FIXES_DIAG movementSpeed site=%s", hex(movement, 10).c_str());
 		if (*reinterpret_cast<const std::uint8_t*>(movement + 5) == 0xE8) {
 			const auto code = ReadRelativeCall(movement + 5);
@@ -462,8 +472,8 @@ namespace skyshim::bugfixes
 		}
 
 		// 3 と 4. 売買の 2 か所の call(呼び出し先が実行ファイルの中なら、その場所。外なら、置かれたコードの 41 バイト。中のアドレスは場所に直す)
-		const auto buy = REL::ID(50007).address() + 0xD1;
-		const auto sell = REL::ID(50007).address() + 0x1BE;
+		const auto buy = RELOCATION_ID(50007, 50951).address() + 0xD1;
+		const auto sell = RELOCATION_ID(50007, 50951).address() + 0x1BE;
 		for (const auto& [name, address] : { std::pair{ "buy", buy }, std::pair{ "sell", sell } }) {
 			if (*reinterpret_cast<const std::uint8_t*>(address) != 0xE8) {
 				a_log("BUG_FIXES_DIAG speechExperience %s site=%s (not a call)", name, hex(address, 5).c_str());
@@ -479,5 +489,4 @@ namespace skyshim::bugfixes
 			}
 		}
 	}
-#endif
 }
