@@ -644,3 +644,9 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   Riverwood. LE: not done (no co-save).
 - Loaders: injection waits 60 s and treats a timeout / STILL_ACTIVE as failure without freeing the remote buffer (SE/AE/LE).
 - Noted, unmeasured: extend_data.cpp rescans whole lists on each update.
+
+## Third review fixes (2026-10-06)
+- Crash filter: thread-local re-entry guard so mutual chaining with another DLL's filter cannot recurse. Crash Logger still writes its log.
+- SE/AE events: PersistHandle on new/restored registrations, ReleaseHandle on unregister/revert (as SKSE). Persistence test still passes.
+- Papyrus: Substring treats len <= 0 as "to the end" (declaration default changed to 0 like SKSE, SE .pex rebuilt; LE .pex not rebuilt);
+  RightShift is a logical (unsigned) shift, >= 32 or negative gives 0. SE/AE and LE.

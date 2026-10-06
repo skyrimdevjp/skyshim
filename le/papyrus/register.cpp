@@ -38,7 +38,8 @@ namespace skyshim::le::papyrus
 
 		// ---- Math(SKSE の追加)----
 		SInt32 LeftShift(StaticFunctionTag*, SInt32 a_value, SInt32 a_by) { return (a_by < 0 || a_by > 31) ? 0 : static_cast<SInt32>(static_cast<UInt32>(a_value) << a_by); }
-		SInt32 RightShift(StaticFunctionTag*, SInt32 a_value, SInt32 a_by) { return (a_by < 0 || a_by > 31) ? (a_value < 0 ? -1 : 0) : (a_value >> a_by); }
+		// SKSE と同じく符号なし(論理右シフト)。32 以上(と負)は 0。
+		SInt32 RightShift(StaticFunctionTag*, SInt32 a_value, SInt32 a_by) { return (a_by < 0 || a_by > 31) ? 0 : static_cast<SInt32>(static_cast<UInt32>(a_value) >> a_by); }
 		SInt32 LogicalAnd(StaticFunctionTag*, SInt32 a, SInt32 b) { return a & b; }
 		SInt32 LogicalOr(StaticFunctionTag*, SInt32 a, SInt32 b) { return a | b; }
 		SInt32 LogicalXor(StaticFunctionTag*, SInt32 a, SInt32 b) { return a ^ b; }
@@ -80,7 +81,8 @@ namespace skyshim::le::papyrus
 		{
 			const std::string s = a_str.data ? a_str.data : "";
 			if (a_start < 0 || static_cast<std::size_t>(a_start) > s.size()) return {};
-			return a_len < 0 ? s.substr(a_start) : s.substr(a_start, a_len);
+			// SKSE と同じく、長さが 0(既定の引数)か負なら末尾まで。
+			return a_len <= 0 ? s.substr(a_start) : s.substr(a_start, a_len);
 		}
 
 		void RegisterAll(VMClassRegistry* a_registry)

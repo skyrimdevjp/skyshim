@@ -18,23 +18,26 @@ namespace skyshim
 	class ModEventRegistry
 	{
 	public:
-		void Register(std::string a_event, std::uint64_t a_handle, std::string a_callback)
+		// 新しく登録したら true(同じ (イベント, オブジェクト) の登録の置き換えなら false)。呼び出し側が、ハンドルの保持の数を合わせるのに使う。
+		bool Register(std::string a_event, std::uint64_t a_handle, std::string a_callback)
 		{
 			std::lock_guard l(_m);
 			auto& v = _map[std::move(a_event)];
 			Registration r{ a_handle, std::move(a_callback) };
 			for (auto& e : v) {
-				if (e.handle == r.handle) { e = r; return; }  // one callback per (event, object)
+				if (e.handle == r.handle) { e = r; return false; }  // one callback per (event, object)
 			}
 			v.push_back(std::move(r));
+			return true;
 		}
 
-		void Unregister(const std::string& a_event, std::uint64_t a_handle)
+		// 消したら true。
+		bool Unregister(const std::string& a_event, std::uint64_t a_handle)
 		{
 			std::lock_guard l(_m);
 			auto it = _map.find(a_event);
-			if (it == _map.end()) return;
-			std::erase_if(it->second, [&](auto& e) { return e.handle == a_handle; });
+			if (it == _map.end()) return false;
+			return std::erase_if(it->second, [&](auto& e) { return e.handle == a_handle; }) != 0;
 		}
 
 		std::vector<Registration> Snapshot(const std::string& a_event) const

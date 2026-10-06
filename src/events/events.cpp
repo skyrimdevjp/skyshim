@@ -179,14 +179,31 @@ namespace skyshim::events
 		InputSink g_inputSink;
 	}
 
+	namespace
+	{
+		// 登録している間、受け取るオブジェクトを VM に保持させる(SKSE の RegistrationSet と同じ。登録 1 つにつき PersistHandle 1 回、
+		// 解除と消去で ReleaseHandle 1 回)。保持しないと、セルのアンロードなどでオブジェクトが VM から外れ、登録が残っていても届かない(問題 55)。
+		void PersistHandle(std::uint64_t a_handle)
+		{
+			auto* vm = VM();
+			if (auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr) policy->PersistHandle(a_handle);
+		}
+
+		void ReleaseHandle(std::uint64_t a_handle)
+		{
+			auto* vm = VM();
+			if (auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr) policy->ReleaseHandle(a_handle);
+		}
+	}
+
 	void RegisterModEvent(RE::TESForm* a_form, const std::string& a_event, const std::string& a_callback)
 	{
-		if (const auto h = HandleOf(a_form)) g_modEvents.Register(a_event, h, a_callback);
+		if (const auto h = HandleOf(a_form); h && g_modEvents.Register(a_event, h, a_callback)) PersistHandle(h);
 	}
 
 	void UnregisterModEvent(RE::TESForm* a_form, const std::string& a_event)
 	{
-		if (const auto h = HandleOf(a_form)) g_modEvents.Unregister(a_event, h);
+		if (const auto h = HandleOf(a_form); h && g_modEvents.Unregister(a_event, h)) ReleaseHandle(h);
 	}
 
 	// SKSE passes (eventName, strArg, numArg, sender) to the callback each object registered.
@@ -199,22 +216,38 @@ namespace skyshim::events
 
 	void RegisterMenu(RE::TESForm* a_form, const std::string& a_menu)
 	{
-		if (const auto h = HandleOf(a_form)) { std::lock_guard l(g_mutex); g_menus[a_menu].insert(h); }
+		const auto h = HandleOf(a_form);
+		if (!h) return;
+		bool added = false;
+		{ std::lock_guard l(g_mutex); added = g_menus[a_menu].insert(h).second; }
+		if (added) PersistHandle(h);
 	}
 
 	void UnregisterMenu(RE::TESForm* a_form, const std::string& a_menu)
 	{
-		if (const auto h = HandleOf(a_form)) { std::lock_guard l(g_mutex); g_menus[a_menu].erase(h); }
+		const auto h = HandleOf(a_form);
+		if (!h) return;
+		bool removed = false;
+		{ std::lock_guard l(g_mutex); removed = g_menus[a_menu].erase(h) != 0; }
+		if (removed) ReleaseHandle(h);
 	}
 
 	void RegisterKey(RE::TESForm* a_form, std::int32_t a_key)
 	{
-		if (const auto h = HandleOf(a_form)) { std::lock_guard l(g_mutex); g_keys[a_key].insert(h); }
+		const auto h = HandleOf(a_form);
+		if (!h) return;
+		bool added = false;
+		{ std::lock_guard l(g_mutex); added = g_keys[a_key].insert(h).second; }
+		if (added) PersistHandle(h);
 	}
 
 	void UnregisterKey(RE::TESForm* a_form, std::int32_t a_key)
 	{
-		if (const auto h = HandleOf(a_form)) { std::lock_guard l(g_mutex); g_keys[a_key].erase(h); }
+		const auto h = HandleOf(a_form);
+		if (!h) return;
+		bool removed = false;
+		{ std::lock_guard l(g_mutex); removed = g_keys[a_key].erase(h) != 0; }
+		if (removed) ReleaseHandle(h);
 	}
 
 	// ---- セーブへの保存と復元(SKSE64 の Core_RevertCallback / Core_SaveCallback / Core_LoadCallback と同じ役目) ----
@@ -272,12 +305,19 @@ namespace skyshim::events
 
 		void CoreRevert()
 		{
+			// 消す前に、登録ごとの保持を解放する(SKSE の RegistrationSet の Clear と同じ)。
+			std::vector<std::uint64_t> held;
 			{
 				std::lock_guard l(g_mutex);
+				for (const auto& [name, handles] : g_menus) held.insert(held.end(), handles.begin(), handles.end());
+				for (const auto& [key, handles] : g_keys) held.insert(held.end(), handles.begin(), handles.end());
 				g_menus.clear();
 				g_keys.clear();
 			}
+			for (const auto& [name, regs] : g_modEvents.All())
+				for (const auto& r : regs) held.push_back(r.handle);
 			g_modEvents.Clear();
+			for (const auto h : held) ReleaseHandle(h);
 		}
 
 		void CoreSave()
@@ -336,9 +376,12 @@ namespace skyshim::events
 						std::uint64_t h = 0;
 						if (!GetHandle(h)) return;
 						if (!h) continue;
-						std::lock_guard l(g_mutex);
-						if (a_type == kRecMenus) g_menus[name].insert(h);
-						else g_keys[key].insert(h);
+						bool added = false;
+						{
+							std::lock_guard l(g_mutex);
+							added = a_type == kRecMenus ? g_menus[name].insert(h).second : g_keys[key].insert(h).second;
+						}
+						if (added) PersistHandle(h);  // 復元した登録も保持する(SKSE と同じ)
 					}
 				}
 			} else if (a_type == kRecModEvents) {
@@ -351,7 +394,7 @@ namespace skyshim::events
 						std::uint64_t h = 0;
 						std::string   callback;
 						if (!GetHandle(h) || !GetString(callback)) return;
-						if (h) g_modEvents.Register(name, h, callback);
+						if (h && g_modEvents.Register(name, h, callback)) PersistHandle(h);
 					}
 				}
 			}

@@ -527,11 +527,20 @@ namespace skyshim::crash
 		}
 
 		// 上のフィルター(どの __try にも捕まえられなかった例外だけが来る)。ここで書くのが本筋。
+		// 同じスレッドで、このフィルターの中にいるか。ほかの DLL が「前のフィルター = Skyshim」を覚えて登録し、Skyshim がそれを
+		// 「前のフィルター」として覚え直すと、互いに相手を呼び合う。2 回目に入ってきたら、次へは渡さずに抜けて、循環を切る(問題 54)。
+		thread_local bool t_inFilter = false;
+
 		LONG WINAPI Filter(EXCEPTION_POINTERS* a_ep)
 		{
+			if (t_inFilter) return EXCEPTION_CONTINUE_SEARCH;
+			t_inFilter = true;
 			if (g_log && a_ep && a_ep->ExceptionRecord) g_log("CRASH_FILTER code=%08lX written=%ld", a_ep->ExceptionRecord->ExceptionCode, g_written);
 			TryWrite(a_ep);
-			return g_previous ? g_previous(a_ep) : EXCEPTION_CONTINUE_SEARCH;
+			const auto previous = g_previous;
+			const LONG result = (previous && previous != &Filter) ? previous(a_ep) : EXCEPTION_CONTINUE_SEARCH;
+			t_inFilter = false;
+			return result;
 		}
 	}
 

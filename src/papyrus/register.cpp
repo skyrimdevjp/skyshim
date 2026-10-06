@@ -62,7 +62,8 @@ namespace skyshim::papyrus
 
 		// Math additions (SKSE): bitwise helpers. Shifts outside 0-31 give 0 (or the sign for right shifts).
 		std::int32_t MathLeftShift(RE::StaticFunctionTag*, std::int32_t a_value, std::int32_t a_by) { return (a_by < 0 || a_by > 31) ? 0 : static_cast<std::int32_t>(static_cast<std::uint32_t>(a_value) << a_by); }
-		std::int32_t MathRightShift(RE::StaticFunctionTag*, std::int32_t a_value, std::int32_t a_by) { return (a_by < 0 || a_by > 31) ? (a_value < 0 ? -1 : 0) : (a_value >> a_by); }
+		// SKSE と同じく符号なし(論理右シフト)。RightShift(-1, 1) = 2147483647、32 以上(と負)は 0。
+		std::int32_t MathRightShift(RE::StaticFunctionTag*, std::int32_t a_value, std::int32_t a_by) { return (a_by < 0 || a_by > 31) ? 0 : static_cast<std::int32_t>(static_cast<std::uint32_t>(a_value) >> a_by); }
 		std::int32_t MathLogicalAnd(RE::StaticFunctionTag*, std::int32_t a, std::int32_t b) { return a & b; }
 		std::int32_t MathLogicalOr(RE::StaticFunctionTag*, std::int32_t a, std::int32_t b) { return a | b; }
 		std::int32_t MathLogicalXor(RE::StaticFunctionTag*, std::int32_t a, std::int32_t b) { return a ^ b; }
@@ -74,7 +75,8 @@ namespace skyshim::papyrus
 		{
 			const std::string_view s = a_str.data() ? std::string_view{ a_str.c_str() } : std::string_view{};
 			if (a_start < 0 || static_cast<std::size_t>(a_start) > s.size()) return {};
-			return std::string{ a_len < 0 ? s.substr(a_start) : s.substr(a_start, a_len) };
+			// SKSE と同じく、長さが 0(既定の引数)なら末尾まで。負の数も(SKSE では符号なしの大きな数になるので)末尾まで。
+			return std::string{ a_len <= 0 ? s.substr(a_start) : s.substr(a_start, a_len) };
 		}
 	}
 

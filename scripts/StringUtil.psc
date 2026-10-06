@@ -3,6 +3,6 @@ Scriptname StringUtil Hidden
 ; 実装は Skyshim 側(src\papyrus\register.cpp)にある。長さと位置は、文字数ではなくバイト数で数える。
 
 ; 文字列の一部を返す。startIndex は開始位置、len は長さ(-1 なら末尾まで)。
-string Function Substring(string str, int startIndex, int len = -1) global native
+string Function Substring(string str, int startIndex, int len = 0) global native
 ; 文字列の長さを返す。
 int Function GetLength(string str) global native
