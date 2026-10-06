@@ -34,7 +34,8 @@ namespace skyshim::plugins
 
 	// プラグインを読み込む。WinMain の前に、メインスレッドで 1 回だけ呼ぶ(SKSE と同じ時点)。
 	// a_runtime はゲームの版(SKSE の形式で詰めた値)、a_extraDir は追加で探すフォルダ(空なら使わない)。
-	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir);
+	// a_loadDlls が false(noplugins.txt など)のときは、DLL を読み込まず、メッセージとセーブの割り込みだけを設置する。
+	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir, bool a_loadDlls);
 
 	// 読み込みに成功したプラグインの数。
 	std::size_t Count();

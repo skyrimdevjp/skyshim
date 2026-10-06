@@ -4,6 +4,7 @@
 #include "../mainthread.h"
 #include "../vm_layout.h"
 #include "../plugins/plugin_host.h"
+#include "../plugins/serialization.h"
 
 #include "RE/Skyrim.h"
 
@@ -12,7 +13,9 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace skyshim::events
 {
@@ -212,6 +215,169 @@ namespace skyshim::events
 	void UnregisterKey(RE::TESForm* a_form, std::int32_t a_key)
 	{
 		if (const auto h = HandleOf(a_form)) { std::lock_guard l(g_mutex); g_keys[a_key].erase(h); }
+	}
+
+	// ---- セーブへの保存と復元(SKSE64 の Core_RevertCallback / Core_SaveCallback / Core_LoadCallback と同じ役目) ----
+	// SKSE と同じく、メニュー・キー・MOD イベントの登録は、セーブごとのもの。ロードとニューゲームの前に消し、セーブに書き、ロードで戻す。
+	// 以前は、起動中のメモリにしか無く、(1) 初期化のときだけ登録するスクリプトは、ゲームを起動し直すと通知が来ず、
+	// (2) 同じ起動の中で別のセーブに移ると、前のセーブの登録が残っていた(docs/PROBLEMS.md の問題 52)。
+	// 記録の形式は Skyshim 専用(種類名 'SKMR'、'SKKR'、'SKME')。SKSE64 が書いた .skse の 'MENR' などは、形式が違うので読まない。
+	namespace
+	{
+		constexpr std::uint32_t Tag(char a, char b, char c, char d) { return (std::uint32_t(a) << 24) | (std::uint32_t(b) << 16) | (std::uint32_t(c) << 8) | std::uint32_t(d); }
+		constexpr std::uint32_t kRecMenus = Tag('S', 'K', 'M', 'R'), kRecKeys = Tag('S', 'K', 'K', 'R'), kRecModEvents = Tag('S', 'K', 'M', 'E');
+		constexpr std::uint32_t kRecVersion = 1;
+
+		void Put(std::vector<std::uint8_t>& a_out, const void* a_data, std::size_t a_size)
+		{
+			const auto* p = static_cast<const std::uint8_t*>(a_data);
+			a_out.insert(a_out.end(), p, p + a_size);
+		}
+		template <class T>
+		void PutValue(std::vector<std::uint8_t>& a_out, T a_value) { Put(a_out, &a_value, sizeof(a_value)); }
+		void PutString(std::vector<std::uint8_t>& a_out, const std::string& a_text)
+		{
+			PutValue(a_out, static_cast<std::uint16_t>(a_text.size()));
+			Put(a_out, a_text.data(), a_text.size());
+		}
+
+		template <class T>
+		bool GetValue(T& a_value) { return skyshim::plugins::serialization::ReadCoreData(&a_value, sizeof(a_value)) == sizeof(a_value); }
+		bool GetString(std::string& a_text)
+		{
+			std::uint16_t len = 0;
+			if (!GetValue(len)) return false;
+			a_text.resize(len);
+			return skyshim::plugins::serialization::ReadCoreData(a_text.data(), len) == len;
+		}
+		bool GetHandle(std::uint64_t& a_handle)
+		{
+			std::uint64_t saved = 0;
+			if (!GetValue(saved)) return false;
+			// ロード順が変わっていれば直す。元の esp が無くなっていれば false(その登録は捨てる)。
+			if (!skyshim::plugins::serialization::ResolveSavedHandle(saved, &a_handle)) a_handle = 0;
+			return true;
+		}
+
+		bool CoreHasData()
+		{
+			{
+				std::lock_guard l(g_mutex);
+				for (const auto& [name, handles] : g_menus) if (!handles.empty()) return true;
+				for (const auto& [key, handles] : g_keys) if (!handles.empty()) return true;
+			}
+			for (const auto& [name, regs] : g_modEvents.All()) if (!regs.empty()) return true;
+			return false;
+		}
+
+		void CoreRevert()
+		{
+			{
+				std::lock_guard l(g_mutex);
+				g_menus.clear();
+				g_keys.clear();
+			}
+			g_modEvents.Clear();
+		}
+
+		void CoreSave()
+		{
+			std::vector<std::uint8_t> buf;
+			{
+				std::lock_guard l(g_mutex);
+				PutValue(buf, static_cast<std::uint32_t>(g_menus.size()));
+				for (const auto& [name, handles] : g_menus) {
+					PutString(buf, name);
+					PutValue(buf, static_cast<std::uint32_t>(handles.size()));
+					for (const auto h : handles) PutValue(buf, h);
+				}
+			}
+			skyshim::plugins::serialization::WriteCoreRecord(kRecMenus, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+
+			buf.clear();
+			{
+				std::lock_guard l(g_mutex);
+				PutValue(buf, static_cast<std::uint32_t>(g_keys.size()));
+				for (const auto& [key, handles] : g_keys) {
+					PutValue(buf, key);
+					PutValue(buf, static_cast<std::uint32_t>(handles.size()));
+					for (const auto h : handles) PutValue(buf, h);
+				}
+			}
+			skyshim::plugins::serialization::WriteCoreRecord(kRecKeys, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+
+			buf.clear();
+			const auto all = g_modEvents.All();
+			PutValue(buf, static_cast<std::uint32_t>(all.size()));
+			for (const auto& [name, regs] : all) {
+				PutString(buf, name);
+				PutValue(buf, static_cast<std::uint32_t>(regs.size()));
+				for (const auto& r : regs) {
+					PutValue(buf, r.handle);
+					PutString(buf, r.callback);
+				}
+			}
+			skyshim::plugins::serialization::WriteCoreRecord(kRecModEvents, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+		}
+
+		void CoreLoad(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t)
+		{
+			if (a_version != kRecVersion) return;
+			std::uint32_t count = 0;
+			if (a_type == kRecMenus || a_type == kRecKeys) {
+				if (!GetValue(count)) return;
+				for (std::uint32_t i = 0; i < count; ++i) {
+					std::string  name;
+					std::int32_t key = 0;
+					if (a_type == kRecMenus ? !GetString(name) : !GetValue(key)) return;
+					std::uint32_t n = 0;
+					if (!GetValue(n)) return;
+					for (std::uint32_t j = 0; j < n; ++j) {
+						std::uint64_t h = 0;
+						if (!GetHandle(h)) return;
+						if (!h) continue;
+						std::lock_guard l(g_mutex);
+						if (a_type == kRecMenus) g_menus[name].insert(h);
+						else g_keys[key].insert(h);
+					}
+				}
+			} else if (a_type == kRecModEvents) {
+				if (!GetValue(count)) return;
+				for (std::uint32_t i = 0; i < count; ++i) {
+					std::string name;
+					std::uint32_t n = 0;
+					if (!GetString(name) || !GetValue(n)) return;
+					for (std::uint32_t j = 0; j < n; ++j) {
+						std::uint64_t h = 0;
+						std::string   callback;
+						if (!GetHandle(h) || !GetString(callback)) return;
+						if (h) g_modEvents.Register(name, h, callback);
+					}
+				}
+			}
+		}
+	}
+
+	std::string DescribeRegistrations()
+	{
+		std::string out;
+		{
+			std::lock_guard l(g_mutex);
+			for (const auto& [name, handles] : g_menus) if (!handles.empty()) out += "menu:" + name + "=" + std::to_string(handles.size()) + " ";
+			for (const auto& [key, handles] : g_keys) if (!handles.empty()) out += "key:" + std::to_string(key) + "=" + std::to_string(handles.size()) + " ";
+		}
+		for (const auto& [name, regs] : g_modEvents.All()) if (!regs.empty()) out += "modevent:" + name + "=" + std::to_string(regs.size()) + " ";
+		return out.empty() ? "(none)" : out;
+	}
+
+	void InstallSerialization()
+	{
+		skyshim::plugins::serialization::CoreData core;
+		core.hasData = &CoreHasData;
+		core.revert = &CoreRevert;
+		core.save = &CoreSave;
+		core.load = &CoreLoad;
+		skyshim::plugins::serialization::SetCoreData(core);
 	}
 
 	void InstallSinks()

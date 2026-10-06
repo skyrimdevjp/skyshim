@@ -292,14 +292,14 @@ namespace
 
 	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
 	{
-		if (PluginsDisabled()) return;
-		EnsureSkseLogDir();
+		const bool loadDlls = !PluginsDisabled();
+		if (loadDlls) EnsureSkseLogDir();
 
 		wchar_t extra[MAX_PATH]{};
 		const bool hasExtra = GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH) != 0;
 		// ゲームの版を、SKSE の形式(上位から 8、8、12、4 ビット)に詰める。
 		const std::uint32_t runtime = (v.a << 24) | (v.b << 16) | ((v.c & 0xFFF) << 4) | (v.d & 0xF);
-		skyshim::plugins::LoadAll(&Log, gameDir, runtime, hasExtra ? std::filesystem::path(extra) : std::filesystem::path());
+		skyshim::plugins::LoadAll(&Log, gameDir, runtime, hasExtra ? std::filesystem::path(extra) : std::filesystem::path(), loadDlls);
 	}
 
 	// 診断: 環境変数 SKYSHIM_DUMP_IMAGE にファイルのパスを入れて起動すると、展開ずみの実行ファイルのメモリ(先頭から SizeOfImage ぶん)を

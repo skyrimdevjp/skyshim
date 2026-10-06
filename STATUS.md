@@ -634,3 +634,13 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - P1: AE accepted pre-1.6.629-layout plugins. CheckVersionData now mirrors SKSE64 (unknown flags, StructsPost629/NoStructUse, version
   list, required SKSE). Verified on 1.7.104: the test plugin (now declaring StructsPost629) loads; a copy patched to the old flag is refused.
 - Observed: 1.7.104 AV at SkyrimSE.exe+0x1012512 when the window is closed a few seconds after the main menu, independent of Engine Fixes.
+
+## Second review fixes (2026-10-06)
+- LE VMIdentifier Increment/DecrementLock now follow SKSE 1.7.3 (lock bit + AddRef on 1->2, lock bit + Release on 2->1). LE builds and
+  starts to the main menu; the code path itself (SkyUI Papyrus calls) not exercised in game.
+- SE/AE: Papyrus event registrations (mod events, menus, keys) are now cleared on load/new game, saved into the co-save core section
+  ('SKMR'/'SKKR'/'SKME', own format; SKSE's 'MENR' etc. are not read) and restored with handle resolution. Save/load hooks are installed
+  even with no plugins. Verified: 1.5.97 (save, extra unsaved registration dropped on load, restored after a game restart) and 1.7.104
+  Riverwood. LE: not done (no co-save).
+- Loaders: injection waits 60 s and treats a timeout / STILL_ACTIVE as failure without freeing the remote buffer (SE/AE/LE).
+- Noted, unmeasured: extend_data.cpp rescans whole lists on each update.

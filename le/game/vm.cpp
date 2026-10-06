@@ -37,9 +37,14 @@ namespace skyshim::le::game
 				if (spin <= kFastSpinThreshold) { Sleep(0); ++spin; } else { Sleep(1); }
 				continue;
 			}
-			if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue + 1, lockValue) == lockValue) {
-				// 1 → 2 のとき、SKSE は IObjectHandlePolicy::Unk_09(AddRef) をロックを持ったまま呼ぶ
-				if (lockValue == 1) ObjectHandlePolicy()->AddRef(m_handle);
+			// 1 → 2 のときは、ロックの印を立てて(ほかのスレッドを待たせて)から IObjectHandlePolicy::AddRef を呼び、2 にする(SKSE 1.7.3 と同じ)。
+			if (lockValue == 1) {
+				if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue | kLockBit, lockValue) == lockValue) {
+					ObjectHandlePolicy()->AddRef(m_handle);
+					m_lock = 2;
+					return;
+				}
+			} else if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue + 1, lockValue) == lockValue) {
 				return;
 			}
 		}
@@ -54,8 +59,17 @@ namespace skyshim::le::game
 				if (spin <= kFastSpinThreshold) { Sleep(0); ++spin; } else { Sleep(1); }
 				continue;
 			}
-			if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue - 1, lockValue) == lockValue)
+			// 2 → 1 のときは、ロックの印を立ててから IObjectHandlePolicy::Release を呼び、1 にする(SKSE 1.7.3 と同じ。
+			// 以前はこれが無く、1 → 2 で増やした参照が戻らなかった。docs/PROBLEMS.md の問題 51)。
+			if (lockValue == 2) {
+				if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue | kLockBit, lockValue) == lockValue) {
+					ObjectHandlePolicy()->Release(m_handle);
+					m_lock = 1;
+					return 1;
+				}
+			} else if (_InterlockedCompareExchange(reinterpret_cast<volatile long*>(&m_lock), lockValue - 1, lockValue) == lockValue) {
 				return lockValue - 1;
+			}
 		}
 	}
 }

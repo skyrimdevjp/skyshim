@@ -13,12 +13,21 @@ static bool Inject(HANDLE a_proc, const std::wstring& a_dll)
 	auto load = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
 	HANDLE th = CreateRemoteThread(a_proc, nullptr, 0, load, remote, 0, nullptr);
 	if (!th) return false;
-	WaitForSingleObject(th, 10000);
+	// Wait until LoadLibrary (including DllMain) has finished; 60 s for slow machines. If it has not finished, fail
+	// (the caller terminates the game) and keep the remote path buffer, which the thread may still be using.
+	// Previously the wait result was ignored and STILL_ACTIVE (259) from a running thread was taken as success.
+	// (Keep comments in this file ASCII: it is compiled without /utf-8.)
+	const DWORD wait = WaitForSingleObject(th, 60000);
+	if (wait != WAIT_OBJECT_0) {
+		wprintf(L"inject: LoadLibrary did not finish (wait result %lu)\n", wait);
+		CloseHandle(th);
+		return false;
+	}
 	DWORD code = 0;
-	GetExitCodeThread(th, &code);  // truncated HMODULE; 0 => LoadLibrary failed
+	const bool gotCode = GetExitCodeThread(th, &code) != FALSE;  // truncated HMODULE; 0 => LoadLibrary failed
 	CloseHandle(th);
 	VirtualFreeEx(a_proc, remote, 0, MEM_RELEASE);
-	return code != 0;
+	return gotCode && code != 0 && code != STILL_ACTIVE;
 }
 
 int wmain(int argc, wchar_t** argv)

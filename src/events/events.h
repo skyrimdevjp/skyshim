@@ -31,6 +31,10 @@ namespace skyshim::events
 
 	// Adds the menu-open/close and input event sinks. Call once, when the main menu is open.
 	void InstallSinks();
+	// メニュー・キー・MOD イベントの登録を、セーブに保存し、ロードで戻す(co-save の SKSE 本体の領域)。プラグインの読み込みの前に呼ぶ。
+	void InstallSerialization();
+	// 確認用: いまの登録の一覧(「menu:名前=数 key:番号=数 modevent:名前=数」)。
+	std::string DescribeRegistrations();
 
 	// 診断用のログ出力先(skyshim.log)。
 	void SetLog(void (*a_log)(const char*, ...));

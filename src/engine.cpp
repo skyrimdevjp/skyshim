@@ -107,6 +107,21 @@ namespace skyshim::engine
 				}
 				return;
 			}
+			// SKYSHIM_SELFTEST=loadonly: ゲームを始めずに、前回の「SkyshimSelfTest」をロードし、イベントの登録が戻ったかを記録する
+			// (ゲームを起動し直したあとの復元の確認。docs/PROBLEMS.md の問題 52)。
+			if (const char* mode = std::getenv("SKYSHIM_SELFTEST"); mode && _stricmp(mode, "loadonly") == 0) {
+				a_log("SELFTEST registrations before load: %s", skyshim::events::DescribeRegistrations().c_str());
+				const bool loaded = RunOnMain(a_log, "load", 60, [] {
+					if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Load("SkyshimSelfTest", false);
+				});
+				if (loaded) std::this_thread::sleep_for(40s);
+				a_log("SELFTEST registrations after load: %s", skyshim::events::DescribeRegistrations().c_str());
+				a_log(loaded ? "SELFTEST done" : "SELFTEST done INCOMPLETE (a step was not executed)");
+				return;
+			}
+			// SKYSHIM_SELFTEST_EVENTS: セーブの前にプレイヤーをメニュー・キー・MOD イベントに登録し、セーブのあとで保存されない登録(キー 49)を足す。
+			// ロードのあとで、保存した登録は戻り、足した登録は消えているはず。
+			const bool events = std::getenv("SKYSHIM_SELFTEST_EVENTS") != nullptr;
 			// 行き先のセルは、環境変数 SKYSHIM_SELFTEST_CELL で変えられる(既定は Riverwood。メモリの少ない PC では、小さいセル qasmoke など)。
 			std::string cell = "Riverwood";
 			if (const char* c = std::getenv("SKYSHIM_SELFTEST_CELL"); c && *c) cell = c;
@@ -114,13 +129,26 @@ namespace skyshim::engine
 			bool ok = RunOnMain(a_log, "coc", 60, [cell] { RunConsole(("coc " + cell).c_str()); });
 			if (ok) {
 				std::this_thread::sleep_for(45s);
-				ok = RunOnMain(a_log, "save", 60, [a_log] {
+				ok = RunOnMain(a_log, "save", 60, [a_log, events] {
 					// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
 					auto*       ui = RE::UI::GetSingleton();
 					auto*       player = RE::PlayerCharacter::GetSingleton();
 					const auto* cell = player ? player->GetParentCell() : nullptr;
 					a_log("SELFTEST state mainMenu=%d player=%d cell=%08X", (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) ? 1 : 0, player ? 1 : 0, cell ? cell->GetFormID() : 0);
+					if (events && player) {
+						skyshim::events::RegisterMenu(player, "TweenMenu");
+						skyshim::events::RegisterKey(player, 48);
+						skyshim::events::RegisterModEvent(player, "SkyshimTest", "OnSkyshimTest");
+						a_log("SELFTEST registrations saved: %s", skyshim::events::DescribeRegistrations().c_str());
+					}
 					if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");
+				});
+			}
+			if (ok && events) {
+				std::this_thread::sleep_for(5s);
+				RunOnMain(a_log, "register-after-save", 30, [a_log] {
+					if (auto* player = RE::PlayerCharacter::GetSingleton()) skyshim::events::RegisterKey(player, 49);
+					a_log("SELFTEST registrations before load: %s", skyshim::events::DescribeRegistrations().c_str());
 				});
 			}
 			if (ok) {
@@ -130,6 +158,7 @@ namespace skyshim::engine
 				});
 			}
 			if (ok) std::this_thread::sleep_for(40s);
+			if (events) a_log("SELFTEST registrations after load: %s", skyshim::events::DescribeRegistrations().c_str());
 			// 途中で止まったときは INCOMPLETE を付ける(「done」だけを見て、通ったと読み違えないように)。
 			a_log(ok ? "SELFTEST done" : "SELFTEST done INCOMPLETE (a step was not executed; rerun with the game window in the foreground)");
 		}

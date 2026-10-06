@@ -28,6 +28,19 @@ namespace skyshim::plugins::serialization
 	// このハンドルのプラグインが登録した関数を取り消す(SKSEPlugin_Load が失敗したとき)。
 	void Forget(std::uint32_t a_plugin);
 
+	// Skyshim 自身のデータ(Papyrus のイベントの登録など)を、SKSE 本体の領域(識別番号 0)に保存する受け口。SKSE64 の Core_* と同じ役目。
+	struct CoreData
+	{
+		bool (*hasData)() = nullptr;                                                         // 保存するものがあるか(無く、プラグインも無ければ .skse を作らない)
+		void (*revert)() = nullptr;                                                          // ロード・ニューゲームの前に消す
+		void (*save)() = nullptr;                                                            // WriteRecord で書く
+		void (*load)(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t a_length) = nullptr;  // 知らない種類の記録ごとに呼ぶ。ReadRecordData で読む
+	};
+	void SetCoreData(const CoreData& a_core);
+	bool WriteCoreRecord(std::uint32_t a_type, std::uint32_t a_version, const void* a_buf, std::uint32_t a_length);  // save の中で使う
+	std::uint32_t ReadCoreData(void* a_buf, std::uint32_t a_length);                                             // load の中で使う
+	bool ResolveSavedHandle(std::uint64_t a_handle, std::uint64_t* a_out);                                       // 保存したハンドルを、今のロード順に直す
+
 	// セーブ(.ess)が消えていたら、同じ名前の .skse も消す。
 	void DeleteSave(const std::string& a_name);
 }

@@ -44,6 +44,19 @@ namespace skyshim
 			return it == _map.end() ? std::vector<Registration>{} : it->second;
 		}
 
+		// セーブへの保存と復元(events.cpp の co-save の処理)、ロードの前の消去に使う。
+		std::unordered_map<std::string, std::vector<Registration>> All() const
+		{
+			std::lock_guard l(_m);
+			return _map;
+		}
+
+		void Clear()
+		{
+			std::lock_guard l(_m);
+			_map.clear();
+		}
+
 	private:
 		mutable std::mutex _m;
 		std::unordered_map<std::string, std::vector<Registration>> _map;

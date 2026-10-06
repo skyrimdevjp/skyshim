@@ -15,12 +15,20 @@ static bool Inject(HANDLE a_proc, const std::wstring& a_dll)
 	auto load = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
 	HANDLE th = CreateRemoteThread(a_proc, nullptr, 0, load, remote, 0, nullptr);
 	if (!th) return false;
-	WaitForSingleObject(th, 10000);
+	// DLL の読み込み(DllMain の初期化を含む)が終わるまで待つ。遅い環境を考えて 60 秒。
+	// 終わらなければ失敗とする(呼び出し元がゲームを終了させる)。そのときは、相手のスレッドがまだ使っているかもしれないので、
+	// 書き込んだパスのメモリは解放しない。以前は待機の結果を見ず、まだ動いているスレッドの値(STILL_ACTIVE = 259)を成功と取り違えていた。
+	const DWORD wait = WaitForSingleObject(th, 60000);
+	if (wait != WAIT_OBJECT_0) {
+		wprintf(L"inject: LoadLibrary did not finish (wait result %lu)\n", wait);
+		CloseHandle(th);
+		return false;
+	}
 	DWORD code = 0;
-	GetExitCodeThread(th, &code);  // 32 ビットでは HMODULE がそのまま入る。0 なら LoadLibrary の失敗
+	const bool gotCode = GetExitCodeThread(th, &code) != FALSE;  // 32 ビットでは HMODULE がそのまま入る。0 なら LoadLibrary の失敗
 	CloseHandle(th);
 	VirtualFreeEx(a_proc, remote, 0, MEM_RELEASE);
-	return code != 0;
+	return gotCode && code != 0 && code != STILL_ACTIVE;
 }
 
 int wmain(int argc, wchar_t** argv)

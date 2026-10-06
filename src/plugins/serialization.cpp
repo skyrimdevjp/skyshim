@@ -233,6 +233,8 @@ namespace skyshim::plugins::serialization
 			return false;
 		}
 
+		CoreData g_core;  // Skyshim 自身のデータ(events.cpp が設定する)
+
 		SKSESerializationInterface g_interface{ 4, &SetUniqueID, &SetRevertCallback, &SetSaveCallback, &SetLoadCallback, &SetFormDeleteCallback,
 			&WriteRecord, &OpenRecord, &WriteRecordData, &GetNextRecordInfo, &ReadRecordData, &ResolveHandle, &ResolveFormId };
 
@@ -261,6 +263,7 @@ namespace skyshim::plugins::serialization
 				WriteRecordData(&len, sizeof(len));
 				WriteRecordData(name.data(), len);
 			}
+			if (g_core.save) g_core.save();
 		}
 
 		bool ReadName(char (&a_name)[0x104])
@@ -321,7 +324,9 @@ namespace skyshim::plugins::serialization
 						break;
 					}
 				default:
-					break;  // SKSE 本体のほかのデータ(イベントの登録など)は、読まずに飛ばす
+					// Skyshim 自身の記録(イベントの登録など)。SKSE64 が書いた記録('MENR' など)は、形式が違うので events.cpp が読み飛ばす。
+					if (g_core.load) g_core.load(type, version, length);
+					break;
 				}
 			}
 		}
@@ -367,9 +372,15 @@ namespace skyshim::plugins::serialization
 		if (a_plugin < g_plugins.size()) g_plugins[a_plugin] = PluginCallbacks{};
 	}
 
+	void SetCoreData(const CoreData& a_core) { g_core = a_core; }
+	bool WriteCoreRecord(std::uint32_t a_type, std::uint32_t a_version, const void* a_buf, std::uint32_t a_length) { return WriteRecord(a_type, a_version, a_buf, a_length); }
+	std::uint32_t ReadCoreData(void* a_buf, std::uint32_t a_length) { return ReadRecordData(a_buf, a_length); }
+	bool ResolveSavedHandle(std::uint64_t a_handle, std::uint64_t* a_out) { return ResolveHandle(a_handle, a_out); }
+
 	void Revert()
 	{
 		g_savedModIndexMap.clear();
+		if (g_core.revert) g_core.revert();
 		for (const auto& p : g_plugins)
 			if (p.revert) Call(p.revert, "revert", p.uid);
 	}
@@ -377,11 +388,11 @@ namespace skyshim::plugins::serialization
 	void Save()
 	{
 		if (g_savePath.empty()) return;
-		if (!AnyPlugin()) {
+		if (!AnyPlugin() && !(g_core.hasData && g_core.hasData())) {
 			// 保存するプラグインが無いときは、.skse を作らない。同じ名前の古い .skse が残っていたら消す
 			// (セーブを上書きしたのに、前のセーブの .skse が残って、あとでプラグインが古い中身を読むのを防ぐ)。
 			std::error_code ec;
-			if (std::filesystem::remove(g_savePath, ec)) Log("PLUGIN_COSAVE_SAVE=none (removed the stale %s; no plugin saves data)", g_savePath.filename().string().c_str());
+			if (std::filesystem::remove(g_savePath, ec)) Log("PLUGIN_COSAVE_SAVE=none (removed the stale %s; nothing to save)", g_savePath.filename().string().c_str());
 			return;
 		}
 		g_file = _wfopen(g_savePath.c_str(), L"wb");

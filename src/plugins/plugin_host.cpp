@@ -10,6 +10,7 @@
 #include "plugin_win.h"
 #include "serialization.h"
 #include "../mainthread.h"
+#include "../events/events.h"
 
 #include "RE/Skyrim.h"
 #include "SKSE/Events.h"
@@ -585,17 +586,19 @@ namespace skyshim::plugins
 		}
 	}
 
-	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir)
+	void LoadAll(LogFn a_log, const std::filesystem::path& a_gameDir, std::uint32_t a_runtime, const std::filesystem::path& a_extraDir, bool a_loadDlls)
 	{
 		g_log = a_log;
 		g_skse = { kSkseVersion, a_runtime, 0, 0, &QueryInterface, &GetPluginHandle, &GetReleaseIndex, &GetPluginInfo };
 		g_listeners.resize(1);
 		serialization::Init(a_log, kSkseVersion, a_runtime);
+		skyshim::events::InstallSerialization();  // Papyrus のイベントの登録の保存と復元
 
 		std::vector<std::wstring> files;
 		std::vector<std::filesystem::path> dirs{ a_gameDir / L"Data" / L"SKSE" / L"Plugins" };
 		if (!a_extraDir.empty()) dirs.push_back(a_extraDir);
 		for (const auto& dir : dirs) {
+			if (!a_loadDlls) break;  // noplugins.txt など
 			const auto found = win::ListDlls(dir.wstring());
 			Log("PLUGIN_DIR=%s dlls=%zu", win::Utf8(dir.wstring()).c_str(), found.size());
 			files.insert(files.end(), found.begin(), found.end());
@@ -613,7 +616,8 @@ namespace skyshim::plugins
 		});
 
 		// メッセージ用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
-		if (!files.empty() || !g_internal.empty()) InstallMessageHooks();
+		// セーブ・ロードの割り込みは、プラグインが無くても設置する(Skyshim 自身のイベントの登録を、セーブに保存するため。問題 52)。
+		InstallMessageHooks();
 
 		g_loading = true;
 		for (const auto& f : files) LoadOne(f, a_runtime);
