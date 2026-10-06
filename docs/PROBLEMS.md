@@ -1479,7 +1479,7 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - `RightShift` が算術シフト(符号を残す)だった。SKSE は符号なし: `RightShift(-1, 1)` は SKSE で 2147483647、Skyshim は -1。`RightShift(-1, 32)` は SKSE で 0、Skyshim は -1。
 
 **修正**(SE/AE と LE)
-- `Substring`: 長さが 0 以下なら末尾まで(SKSE は符号なしで受けるので、負の数も末尾まで)。宣言の既定値を `0` にして、SE の `.pex` を作り直した(LE の `.pex` は、LE の Papyrus コンパイラで作り直す必要がある。まだしていない)。
+- `Substring`: 長さが 0 以下なら末尾まで(SKSE は符号なしで受けるので、負の数も末尾まで)。宣言の既定値を `0` にして、SE の `.pex` を作り直した(LE の `.pex` も、2026-10-07 に LE の Papyrus コンパイラで作り直し、MO2 の `Skyshim LE Scripts` に入れた)。
 - `RightShift`: 符号なしで右へずらす。32 以上と負の数は 0。
 - 確認: ビルドだけ。ゲームの中での呼び出しは確かめていない(式は SKSE64 の `PapyrusStringUtil.cpp` と `PapyrusMath.cpp` と同じ)。
 
