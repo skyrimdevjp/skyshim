@@ -694,3 +694,9 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 
 - 2026-10-07 in game (user, MO2): save created "<name>.skse" (EVENT_REGS_SAVED menus=9 keys=4 modevents=27, PLUGIN_COSAVE_SAVE=PASS); loading it restored the registrations
   (PLUGIN_COSAVE_LOAD=PASS sections=1, saved mods=10). A save made before co-save existed loads normally (PLUGIN_COSAVE_LOAD=none).
+
+## SE/AE: built-in Animation Queue Fix equivalent (2026-10-07)
+- src/animqueuefix (own code; the original is GPL-3.0 and is not copied). After the .hkx load request call at
+  BSResource::EntryDB<BShkbHkxDB::DBTraits> vfunc 3 +0x2B (ID 62584/63517), take the AnimationFileManager singleton lock (+0x14)
+  and call its UpdateQueue (ID 63080/63995). Sites checked in both 1.5.97 and 1.7.104 images. External AnimationQueueFix.dll is skipped.
+- Verified: SKYSHIM_SELFTEST 1.5.97 Riverwood, 1.7.104 qasmoke and Riverwood (start, save, load, no exception); hook is called (first call logged).

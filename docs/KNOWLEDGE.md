@@ -44,7 +44,7 @@
 | Scrambled Bugs 17 | 外部の DLL で動く(同上。co-save の関数が呼ばれることも確認) |
 | Actor Limit Fix 5 | 外部の DLL で動く(同上) |
 | SSE Display Tweaks 0.5.25 | 外部の DLL で動く(配布物の DLL。ユーザーの MO2 と自動の確認)。ソースはビルドできない(土台の `sse-build-resources` が手に入らない) |
-| Animation Queue Fix 1.0.2 | 外部の DLL で動く(ユーザーの MO2 の MOD にあった。2026-10-05 夜、Riverwood + ほかのプラグインと一緒に確認)。この文書の最初の版で「DLL が無い」と書いたのは誤り |
+| Animation Queue Fix 1.0.2 | 外部の DLL で動く(ユーザーの MO2 の MOD にあった。2026-10-05 夜、Riverwood + ほかのプラグインと一緒に確認)。2026-10-07 に、同じ働きを Skyshim に内蔵した(自作。`docs\BUILD.md` の 10.18)。有効なときは外部の DLL を読み込まない |
 
 ### LE(1.9.32)
 
@@ -114,7 +114,7 @@
 - 最後の変更(AE 対応のための共通部分の変更)のあとの、広いセル + 目標のプラグインでの自動の確認(メモリ不足でやり直せていない。小さいセル・プラグイン無しでは通った。それより前の版では、広いセル + プラグイン 4 個でも通っている)。
 - クラッシュの記録: 本物のクラッシュでの有用性(わざと起こしたクラッシュと、メモリ不足のクラッシュで動くことは確認)。/GS の破損とヒープの破損の経路は、試していない。
 - Crash Logger を一緒に入れたとき、どちらが記録を書くか(両方が上のフィルターを戻し合う。組み合わせで落ちないことだけ確認)。
-- Animation Queue Fix(4.2 のとおり、物が無い)。
+- Animation Queue Fix(2026-10-07 に内蔵。効果は未確認)。
 - 問題 21 のクラッシュが、いまも起きるか。
 
 ### 5.2 AE(1.7.104)
@@ -251,7 +251,7 @@
 2. ユーザーの MO2 での確認: 1.5.97 で内蔵 2 つを入れた状態(`skyshim.log` の `ENGINE_FIXES=PASS`、`BUG_FIXES=PASS`、`PLUGIN file=EngineFixes.dll status=skipped`)。そのあと長めに遊ぶ。
 3. 1.7.104 で止めている 27 個の、構造体の配置の確認(4.3)。効果の大きいものから: FormCaching、BSLightingShaderPropertyShadowMap、PrecomputedPaths、ESLCELLLoadBug、CellInit、CalendarSkipping、DoublePerkApply。
 4. 1.7.104 の「セーブの要求が行われない」の原因を調べる。
-5. Animation Queue Fix(ソースか DLL が手に入れば)。
+5. Animation Queue Fix(2026-10-07 に内蔵ずみ。効果の確認だけが残り)。
 6. LE: 目標のプラグイン(DLL が手に入れば)、co-save、問題 38 の切り分け。
 7. 問題 21 の再発の監視(クラッシュの記録が書かれるようになったので、次に起きれば経路が残る)。
 

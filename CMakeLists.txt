@@ -30,7 +30,7 @@ target_compile_options(registry_test PRIVATE /utf-8)
 add_executable(skyshim_loader src/bootstrap/loader_main.cpp)
 
 # Runtime DLL: bootstrap hook + engine access (CommonLib).
-add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp)
+add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp src/animqueuefix/animqueuefix.cpp)
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
 target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 # skyshim.pdb を作る(最適化はそのまま)。DLL の隣に置くと、クラッシュの記録の skyshim.dll の行に、関数名と行番号が付く。

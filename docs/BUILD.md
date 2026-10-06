@@ -362,7 +362,7 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 | Bug Fixes SSE 6、Actor Limit Fix 5、Scrambled Bugs 17(1.5.97 用) | `SKSE64Plugins` のコミット `1183d0b`(2022-03-10) | `SKSEPlugin_Query`(ゲーム 1.5.39 以上を確認)と `SKSEPlugin_Load` | メッセージ、タスク、セーブへの保存(Scrambled Bugs)。トランポリンの機能は使わない | なし。ビルドして、1.5.97 で読み込みと、ゲームの中でのセーブとロードを確認した(10.8) |
 | SSE Display Tweaks | `SSEDisplayTweaks` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(1 つの DLL で 1.5.x と 1.6.x) | メッセージ(`InputLoaded`、`PostPostLoad`、`DataLoaded`、`NewGame`、`PreLoadGame`、`PostLoadGame`)、トランポリン | なし。ユーザーが MO2 に入れた配布物(0.5.25)で、1.5.97 の MO2 からの起動、メインメニュー、セーブのロードまで確認した(2026-10-05。ログに 8 個の機能の初期化、トランポリンは Skyshim の領域から確保)。ソースからのビルドは、要る `sse-build-resources` が GitHub で「Repository not found」のため、できない |
 | Crash Logger SSE 1.25.0 | `CrashLoggerSSE` | `SKSEPlugin_Query`、`SKSEPlugin_Version`、`SKSEPlugin_Load`(CommonLibSSE-NG) | Papyrus、メッセージ(全種類) | なし。ビルドして、1.5.97 で読み込みを確認した(`CrashLogger.log` に `installed crash handlers`) |
-| Animation Queue Fix | (ソースなし) | 未確認 | 未確認 | 未確認 |
+| Animation Queue Fix | `src\SE\AnimationQueueFix`(GPL-3.0。写さず、同じ働きを `src\animqueuefix` に自作。10.18) | 内蔵: 確認(自動の確認) | 内蔵: 確認(自動の確認) | 未確認 |
 | Address Library | (データだけ) | — | — | `mod_se\mods\0000(system)Address Library All in One` に、1.5.x、1.6.x、1.7.104 用がある |
 
 注(`SKSE64Plugins` の版。2026-10-04 に履歴で確認):
@@ -795,6 +795,26 @@ set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg
 
 - ビルド(LE、32 ビット)が通る。ゲームのフォルダからの直接の起動(確認用のプラグインあり)で、5 か所の割り込みがすべて `PASS`、確認用のプラグインが版 4 の `Serialization` を受け取り、関数を登録した(`COSAVE callbacks registered uid=534B5450`)。
 - まだ: ゲームの中でのセーブ・ロード(LE には自動の確認が無い)。ユーザーの確認が要る(セーブ → `.skse` ができる、ロード → `PLUGIN_COSAVE_LOAD=PASS`、MCM のキーの登録などがロードのあとも効く、セーブの削除で `.skse` も消える)。
+### 10.18 Animation Queue Fix と同じ働きの内蔵(SE と AE、2026-10-07)
+
+Animation Queue Fix 1.0.2(Ersh。ソースは `E:\work\work_skyrim\src\SE\AnimationQueueFix`、GPL-3.0 に mod 向けの例外)は、Skyshim(独自のソース)に写せないので、働きと書き換え先だけを確かめて自作した(`src\animqueuefix`。Crash Logger と同じ扱い)。
+
+- 働き: アニメーションのファイル(.hkx)の読み込みを頼む処理(`BSResource::EntryDB<BShkbHkxDB::DBTraits>` の 3 番目の仮想関数の +0x2B の call)のあとで、アニメーションのファイルの管理(シングルトン)の +0x14 のロックを取り、待ち行列を進める関数を呼ぶ。
+- 書き換え先(両方の版で確かめた。`tools\ef_verify` と、展開ずみの実行ファイル):
+
+| もの | 1.5.97 の ID / RVA | 1.7.104 の ID / RVA |
+|---|---|---|
+| 書き換える関数(先頭 `48 83 EC 48 48 81 C1 D0 00 00 00`、+0x2B が E8) | 62584 / 0xAE9A70 | 63517 / 0xBC7CA0 |
+| 待ち行列を進める関数 | 63080 / 0xB0ACD0 | 63995 / 0xBE94D0 |
+| シングルトンのポインター | 520994 / 0x2F51EC0 | 407512 / 0x325BB90 |
+
+  - 1.7.104 の待ち行列を進める関数は、先頭の並びは違うが、中身(スレッドの状態を 0x3A にする、`[rcx+0x20]` と `[rcx+0x50]` を使う)が 1.5.97 と同じ。ゲーム自身も、この関数を呼ぶ前に `lea rbx,[rdi+14h]` のロックを取る(両方の版)。
+- 書き換える前に、関数の先頭と +0x2B の E8 を確かめる。合わなければ `ANIM_QUEUE_FIX=FAIL` で何もしない。シングルトンが無い間は、待ち行列を進めない(元には無い確認)。
+- 有効なときは、外部の `AnimationQueueFix.dll` を読み込まない。止めるのは `noanimqueuefix.txt` か `SKYSHIM_NO_ANIM_QUEUE_FIX`(外部の DLL が今までどおり読み込まれる)。
+- ログ: `ANIM_QUEUE_FIX=PASS site=... original=... updateQueue=... manager=...`、最初に呼ばれたときに `ANIM_QUEUE_FIX first call`。
+- 確認(2026-10-07、自動の確認 `SKYSHIM_SELFTEST`。ゲームのフォルダからの直接の起動): 1.5.97(`skyrimSE`)の Riverwood、1.7.104(Steam 版)の qasmoke と Riverwood で、ゲームの開始、セーブ、ロードまで通り、例外なし。1.5.97 で、メインメニューの読み込みの時点から書き換えた処理が呼ばれることを確認した。
+- 確かめていないこと: 効果(アニメーションの遅れや止まりが減るか)。長く遊んだときの動作。
+
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。

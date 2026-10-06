@@ -16,6 +16,7 @@
 #include "plugins/plugin_win.h"
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
+#include "animqueuefix/animqueuefix.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -290,6 +291,17 @@ namespace
 		if (skyshim::bugfixes::Install(&Log)) skyshim::plugins::SetSkipped(L"BugFixesSSE.dll", "built-in Bug Fixes SSE is active");
 	}
 
+	// Animation Queue Fix と同じ働き(src/animqueuefix。自作)。1.5.97 と 1.7.104 の両方。有効なら、外部の AnimationQueueFix.dll は読み込まない。
+	// 止める方法: ログのフォルダに noanimqueuefix.txt を置くか、環境変数 SKYSHIM_NO_ANIM_QUEUE_FIX を設定する(そのときは、外部の DLL が今までどおり読み込まれる)。
+	void InstallAnimQueueFix()
+	{
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noanimqueuefix.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_ANIM_QUEUE_FIX", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("ANIM_QUEUE_FIX=off (noanimqueuefix.txt=%d SKYSHIM_NO_ANIM_QUEUE_FIX=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+		if (skyshim::animqueuefix::Install(&Log)) skyshim::plugins::SetSkipped(L"AnimationQueueFix.dll", "built-in Animation Queue Fix is active");
+	}
+
 	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
 	{
 		const bool loadDlls = !PluginsDisabled();
@@ -353,6 +365,7 @@ namespace
 		SetCurrentDirectoryW(gameDir.c_str());
 		if (!skyshim::engine::Phase3Init(&Log)) return;
 		InstallBugFixes();
+		InstallAnimQueueFix();
 		LoadPlugins(v, gameDir);
 		if (skyshim::engine::Diag()) skyshim::bugfixes::DumpState(&Log);  // 書き換え先の命令列(内蔵のものと、外部の DLL のものの見比べ用)
 		// クラッシュの記録(crash-<日時>.log)。プラグインのあとに登録し、プラグインが登録した受け口があれば、そちらにも渡す。
