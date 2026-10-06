@@ -281,8 +281,8 @@ stack:
 - 翻訳ファイル自体は正しく存在し、ゲームプロセスから見えていた(ファイルの存在確認と一覧取得の両方で確認済み)。ファイルの有無や言語設定(`sLanguage=ENGLISH`)は原因ではなかった。
 
 **SKSE 側の動作の参照先**(挙動の把握にだけ使い、コードはコピーしていない)
-- `E:\work\work_skyrim\src\skse\skse64\skse64\Translation.cpp`
-- `E:\work\work_skyrim\src\skse\skse64\skse64\Hooks_Scaleform.cpp`(1512〜1532 行目。ゲームの Scaleform 読み込み処理を作った直後に、翻訳ファイルを取り込んでいる)
+- `E:\work\work_skyrim\src\SE\skse\skse64\skse64\Translation.cpp`
+- `E:\work\work_skyrim\src\SE\skse\skse64\skse64\Hooks_Scaleform.cpp`(1512〜1532 行目。ゲームの Scaleform 読み込み処理を作った直後に、翻訳ファイルを取り込んでいる)
 
 **SKSE の動作の要点**
 1. `%LOCALAPPDATA%\Skyrim Special Edition\plugins.txt` を読む(行頭が `*` のプラグインが有効)。

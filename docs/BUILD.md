@@ -71,6 +71,7 @@ cmake --build build-se
 - 成果物: `build-se\skyshim.dll` と `build-se\skyshim_loader.exe`(同じフォルダに置いたまま使う)
 - 初回は、vcpkg が依存ライブラリをビルドするため、時間がかかる。
 - `cmake --preset se-1-5-97` は、`CMakePresets.json` の `toolchainFile` がこのリポジトリの作者の環境のパスを指しているため、そのままでは使えない。プリセットを使うなら、そのパスを書き換える。
+- 2026-10-07: 作者の環境で、プラグインなどのソースのフォルダが `E:\work\work_skyrim\src\SE`(SE 用)と `src\LE`(LE 用)に分けられた。vcpkg は `E:\work\work_skyrim\src\SE\skse\vcpkg`。`CMakePresets.json` の `toolchainFile` もこの場所に直した。この PC の環境変数 `VCPKG_ROOT` は古い場所(`E:\work\work_skyrim\skse\vcpkg`)のままなので、ビルドの前に `set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg` とする。場所を変えたあとは `cmake --preset <名前> --fresh` で設定をやり直す(ビルドの場所に、古い vcpkg の場所が記録されているため)。
 - ビルドの出力に `Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed` と出るのは、Windows に pthread が無いことの確認で、エラーではない。
 - 日本語環境では、`メモ: インクルード ファイル:` の行が大量に出る場合がある。エラーではない。失敗の判断は、`error` と `FAILED` で行う。
 - 設定をやり直すときは、`build-se` を削除してから `cmake` を実行する。
@@ -375,10 +376,10 @@ E:\work\work_skyrim\独自SKSE\skyshim\build-le\skyshim_loader_le.exe
 
 ```
 call "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat" -vcvars_ver=14.44
-set VCPKG_ROOT=E:\work\work_skyrim\src\skse\vcpkg
-cmake -S E:/work/work_skyrim/src/skse/po3-Tweaks -B <作業用のフォルダ> -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_TOOLCHAIN_FILE=E:/work/work_skyrim/src/skse/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
-  -DVCPKG_OVERLAY_PORTS=E:/work/work_skyrim/src/skse/po3-Tweaks/cmake/ports/ -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
+set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg
+cmake -S E:/work/work_skyrim/src/SE/skse/po3-Tweaks -B <作業用のフォルダ> -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+  -DCMAKE_TOOLCHAIN_FILE=E:/work/work_skyrim/src/SE/skse/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
+  -DVCPKG_OVERLAY_PORTS=E:/work/work_skyrim/src/SE/skse/po3-Tweaks/cmake/ports/ -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded ^
   "-DCMAKE_CXX_FLAGS=/EHsc /MP /W4 /external:W0 /DUNICODE /D_UNICODE" "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /DNDEBUG" -DCOPY_BUILD=OFF -DBUILD_SKYRIMAE=OFF
 cmake --build <作業用のフォルダ>
 ```
@@ -407,7 +408,7 @@ SKSE64 は、ゲームの関数の中の call 命令を書き換えて、その�
 
 調べ方:
 
-- AE の ID: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。1.6.1170 用)の `Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h` にあるアドレスを、`versionlib-1-6-1170-0.bin` で ID に直した(`tools\addrlib_lookup.ps1` は、形式 2 もそのまま読める)。
+- AE の ID: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\SE\skse\skse64`。1.6.1170 用)の `Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h` にあるアドレスを、`versionlib-1-6-1170-0.bin` で ID に直した(`tools\addrlib_lookup.ps1` は、形式 2 もそのまま読める)。
 - 1.7.104: 上の ID が `versionlib-1-7-104-0.bin` にすべてあること、呼び出し元の中の call の位置が 1.6.1170 と同じであることを、逆アセンブルで確かめた。起動しても、7 か所すべてが `PASS`(+0xD7A、+0x3F7、+0x59、+0x2B3、+0x34F、+0x77、+0x17)になる(2026-10-04)。
 - SE の ID: CommonLib で SE と AE の ID が対になっている関数(`PlayerControls` の構築、スクリプトの読み込み、ニューゲームの処理、セーブ)を手がかりに、1.5.97 の逆アセンブルから、その関数を呼ぶ call を探して、呼び出し元の ID を求めた。1.5.97 では、`PLUGIN_INPUT_LOADED_HOOK`、`PLUGIN_DATA_LOADED_HOOK`、`PLUGIN_NEW_GAME_HOOK` が `PASS` になり、`InputLoaded` → `DataLoaded` の順で、メインメニューの前に届くことを確認した。
 - 1.5.97 のセーブ、ロード、セーブの削除: 1.7.104 のセーブの関数(35727)と 1.5.97 のセーブの関数(34818)の中の call の並びを比べると、同じ順で対応する(1.7.104 の 0x622390 → 0x61E9E0 → 0x618260 が、1.5.97 の 0x5869E0 → 0x583800 → 0x57CCC0)。これで、セーブの本体が 34676 と分かる。その次の関数 34677 がロードの本体で、呼ぶのは 34872 の 1 か所だけ。セーブの削除は、1.7.104 の 35533・35535 と同じ形の関数 34613・34615 が、セーブの関数の直前の関数 34817 を呼ぶ。1.5.97 には、セーブの本体を呼ぶ場所がもう 1 つある(34823)。
@@ -491,7 +492,7 @@ build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
   `set _CL_=/WX- /DFMT_CONSTEVAL= /I<vcpkg の include>`、`set _LINK_=/WX:NO /LIBPATH:<vcpkg の lib> fmt.lib` を設定して、
   `msbuild <名前>.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:PostBuildEventUseInBuild=false /p:VcpkgEnabled=false`。
   `/DFMT_CONSTEVAL=` が無いと、新しいコンパイラでは `error C7595`(書式文字列の検査)で止まる。設定(`<名前>.json`)は DLL と同じフォルダに置く。ログ(`<名前>.log`)も、そこにできる。
-- Crash Logger SSE: `git submodule update --init --recursive` のあと、`set VCPKG_ROOT=E:\work\work_skyrim\src\skse\vcpkg`、`cmake --preset Release-MSVC`、`cmake --build build\release-msvc`。ビルドのフォルダは、ソースのフォルダの中でないと設定でエラーになる(`build*/` は git の対象外)。
+- Crash Logger SSE: `git submodule update --init --recursive` のあと、`set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg`、`cmake --preset Release-MSVC`、`cmake --build build\release-msvc`。ビルドのフォルダは、ソースのフォルダの中でないと設定でエラーになる(`build*/` は git の対象外)。
 
 ### 10.9 プラグインのソースを Skyshim に取り込めるか(2026-10-05 に調べた)
 
@@ -529,7 +530,7 @@ Crash Logger のソースは、例外の捕まえ方(VEH の中で上のフィ�
 
 ### 10.11 SSE Engine Fixes の内蔵(SE 1.5.97 だけ。`src\enginefixes\`)
 
-ユーザーの方針(2026-10-05): SSE Engine Fixes 7.0.20 と同等の機能を、Skyshim に組み込む。Engine Fixes は MIT ライセンスなので、ソース(`E:\work\work_skyrim\src\EngineFixesSkyrim64`、コミット `ab19f32`)をそのまま取り込んだ(出所と変えた所は `docs\PROVENANCE.md`)。
+ユーザーの方針(2026-10-05): SSE Engine Fixes 7.0.20 と同等の機能を、Skyshim に組み込む。Engine Fixes は MIT ライセンスなので、ソース(`E:\work\work_skyrim\src\SE\EngineFixesSkyrim64`、コミット `ab19f32`)をそのまま取り込んだ(出所と変えた所は `docs\PROVENANCE.md`)。
 10.9 では「数日の作業で、利点が無い」と書いたが、見込みが違っていた: Skyshim の CommonLibSSE-NG のスナップショットに、Engine Fixes が使う書き換えの関数(`REL::Relocation` の `write_call`、`write_branch`、`replace_func`、`write_vfunc`、`write_fill`)がすでにあり、名前が合わない所は 5 か所だけだった。
 
 - 入っているもの: 元と同じ。メモリの割り当ての差し替え 5 個(メモリマネージャ、ScrapHeap、Scaleform、描画パスのキャッシュ、Havok。割り当ては tbbmalloc)、パッチ 14 個、修正 39 個、警告(参照ハンドルの数、テクスチャの読み込み失敗、経路の事前計算)、co-save の掃除。既定値も元と同じ。
@@ -806,7 +807,7 @@ set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg
 - 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
 - 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Display Tweaks の DLL と ini。SE 用には、内蔵の Engine Fixes の設定ファイル `EngineFixes.toml` と `EngineFixes_SNCT.ini`)、`licenses\`、`README.txt`。
 - Bug Fixes SSE も、SE 用の `skyshim.dll` に内蔵した(2026-10-05、作者の許可を得て。10.12)。DLL は入れず、設定ファイル `BugFixesSSE.json`(作者のリポジトリの 1.5.97 用のコミット `1183d0b` のものを、`git show` で取り出す)だけを入れる。
-- SSE Engine Fixes の DLL は入れない(2026-10-05 から。SE 用の `skyshim.dll` に内蔵。10.11)。設定ファイルは、Engine Fixes のリポジトリのもの(`-EngineFixesConfigDir`。既定は `E:\work\work_skyrim\src\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins`)を写す。AE 用には入れない。
+- SSE Engine Fixes の DLL は入れない(2026-10-05 から。SE 用の `skyshim.dll` に内蔵。10.11)。設定ファイルは、Engine Fixes のリポジトリのもの(`-EngineFixesConfigDir`。既定は `E:\work\work_skyrim\src\SE\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins`)を写す。AE 用には入れない。
 - Crash Logger SSE は、普段は入れない(2026-10-05 から。クラッシュの記録は Skyshim 自身が書く。10.10)。`-WithCrashLogger` を付けると、`CrashLogger.dll` と `msdia140.dll`、GPL の文(`COPYING`)、ソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` が入る。
 - プラグインの DLL は、ユーザーが MO2 に入れた配布物のフォルダ(`mod_se\mods\0000(CDT)...`)から写す(`-CrashLoggerDir`、`-DisplayTweaksDir` で変えられる)。ソースからビルドしたものは使わない(配布物と同じものを配る)。
 - ライセンス文: Engine Fixes の `LICENSE`(MIT。`src\enginefixes\LICENSE`)、Display Tweaks の `LICENSE`(MIT。ソースのリポジトリ `E:\work\work_skyrim\src` から)、Skyshim が使う CommonLibSSE-NG の `LICENSE`(MIT)。`skyshim.dll` に静的に入っているライブラリの著作権表示は、`build-<版>\vcpkg_installed\x64-windows-static-md\share\<名前>\copyright` を `licenses\<名前>-copyright.txt` として写す(fmt、rsm-binary-io、spdlog。SE 用にはさらに safetyhook、tbb、xbyak、zycore、zydis)。

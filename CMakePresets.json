@@ -5,7 +5,7 @@
       "name": "base",
       "hidden": true,
       "generator": "Ninja",
-      "toolchainFile": "E:/work/work_skyrim/src/skse/vcpkg/scripts/buildsystems/vcpkg.cmake",
+      "toolchainFile": "E:/work/work_skyrim/src/SE/skse/vcpkg/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "VCPKG_TARGET_TRIPLET": "x64-windows-static-md" }
     },
     { "name": "se-1-5-97", "inherits": "base", "binaryDir": "${sourceDir}/build-se", "cacheVariables": { "SKYRIM_SUPPORT_AE": "OFF" } },

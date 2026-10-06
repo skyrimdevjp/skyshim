@@ -15,7 +15,7 @@
 param(
     [ValidateSet('SE', 'AE')] [string] $Edition = 'SE',
     [string] $OutRoot = '',
-    [string] $EngineFixesConfigDir = 'E:\work\work_skyrim\src\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins',   # EngineFixes.toml と EngineFixes_SNCT.ini(Engine Fixes のリポジトリのもの)
+    [string] $EngineFixesConfigDir = 'E:\work\work_skyrim\src\SE\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins',   # EngineFixes.toml と EngineFixes_SNCT.ini(Engine Fixes のリポジトリのもの)
     [string] $CrashLoggerDir = 'E:\work\work_skyrim\mod_se\mods\0000(CDT)CrashLogger\SKSE\Plugins',
     [string] $DisplayTweaksDir = 'E:\work\work_skyrim\mod_se\mods\0000(CDT)SSE Display Tweaks\SKSE\Plugins',
     [string] $SourceRoot = 'E:\work\work_skyrim\src',

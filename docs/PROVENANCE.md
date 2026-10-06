@@ -32,7 +32,7 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
   `mod_se\mods\0000(system)Address Library All in One\` にあった。1.6 と 1.7 用の `versionlib`(形式 5)は無かった。
 - 参照用のソース:
   - `E:\work\work_skyrim\CommonLibSSE-NG`(GPL の境界より後の HEAD。MIT 版は、worktree でだけ使う)
-  - `E:\work\work_skyrim\src\skse\skse64`(動作の参照だけ。コピーしない)
+  - `E:\work\work_skyrim\src\SE\skse\skse64`(動作の参照だけ。コピーしない)
 - この時点では、1.7.104 の動作確認(`RUNTIME_VERSION=1.7.104`)は、できなかった。判断は `STATUS.md` に記録した。
 
 ## 1.7.104 の所在(2026-09-30)
@@ -48,17 +48,17 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 - `SkyrimSE.exe`(1.5.97)の SHA256 は、途中までしか記録していない(`5666E1BD...5D12`)。完全な値を記録するのは、未実施。
 - SKSE プラグインの読み込み(`src\plugins\`、2026-10-03)の参照元。どれも、コードは写していない。
   - 構造体の配置: `third_party\CommonLibSSE-NG-MIT\include\SKSE\Impl\Stubs.h`(MIT)。
-  - 手順と、メッセージを送る場所: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\skse\skse64`。ユーザーが置いたもの。1.6.1170 用)の `PluginManager.cpp`、`Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h`。アドレスは、Address Library で ID に直して使う(`docs\BUILD.md` の 10.6)。
+  - 手順と、メッセージを送る場所: SKSE64 2.2.6 のソース(`E:\work\work_skyrim\src\SE\skse\skse64`。ユーザーが置いたもの。1.6.1170 用)の `PluginManager.cpp`、`Hooks_Event.cpp`、`Hooks_Data.cpp`、`Hooks_SaveLoad.cpp`、`GameData.h`、`GameForms.h`。アドレスは、Address Library で ID に直して使う(`docs\BUILD.md` の 10.6)。
   - 目標のプラグインのソース(`E:\work\work_skyrim\src` の `EngineFixesSkyrim64`、`skse\po3-Tweaks`、`SKSE64Plugins`、`SSEDisplayTweaks`、`CrashLoggerSSE`。ユーザーが置いたもの): SKSE に何を求めるかの確認と、確認用のビルドだけに使う(`docs\BUILD.md` の 10.5)。
 
 ## SSE Engine Fixes の取り込み(`src\enginefixes\`、2026-10-05)
 
-ユーザーの指示(2026-10-05): 「SSE Engine Fixes 7.0.20 と同等の機能を Skyshim に組み込む。ソースは `E:\work\work_skyrim\src\EngineFixesSkyrim64` を参考にする」。
+ユーザーの指示(2026-10-05): 「SSE Engine Fixes 7.0.20 と同等の機能を Skyshim に組み込む。ソースは `E:\work\work_skyrim\src\SE\EngineFixesSkyrim64` を参考にする」。
 これまでの「プラグインのコードは写さない」は、SKSE、GPL のもの、ライセンスの表示が無いものの話。Engine Fixes は MIT ライセンスで、著作権表示と許諾文を付ければ取り込める。
 
 | 項目 | 内容 |
 |---|---|
-| 出所 | `https://github.com/aers/EngineFixesSkyrim64` のコミット `ab19f32840ca3cf3fe8271c54b6378085e392275`(2025-09-28、`7.0.19-2-gab19f32`、`vcpkg.json` の版は 7.0.20)。手元の `E:\work\work_skyrim\src\EngineFixesSkyrim64`(ユーザーが置いたもの) |
+| 出所 | `https://github.com/aers/EngineFixesSkyrim64` のコミット `ab19f32840ca3cf3fe8271c54b6378085e392275`(2025-09-28、`7.0.19-2-gab19f32`、`vcpkg.json` の版は 7.0.20)。手元の `E:\work\work_skyrim\src\SE\EngineFixesSkyrim64`(ユーザーが置いたもの) |
 | ライセンス | MIT(`Copyright 2025 aers`)。ライセンス文を `src\enginefixes\LICENSE` に置いた。配布物にも入れる(`licenses\EngineFixes-LICENSE.txt`) |
 | そのまま写したファイル | `src\fixes\*`、`src\memory\*`、`src\patches\*`、`src\warnings\*`、`src\clean_cosaves.*`(74 ファイル)。変えた所には `// Skyshim:` の注記を付けた |
 | 書き直したファイル | `PCH.h`(共通ヘッダー)、`settings.h` と `settings.cpp`(元は powerof3 版 CommonLibSSE の `REX::TOML`。キーの名前と既定値は元と同じで、読み取りは自前)、`Version.h`、`enginefixes.h` と `enginefixes.cpp`(元の `main.cpp`。SKSE プラグインの公開関数の代わりに、Skyshim から呼ぶ入口にした) |
@@ -70,7 +70,7 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 
 | 項目 | 内容 |
 |---|---|
-| 出所 | `https://github.com/KernalsEgg/SKSE64Plugins` の `BugFixesSSE`、1.5.97 用のコミット `1183d0baafd4ca50737f20716b1364b76d915b26`(2022-03-10。プラグインの版は 6)。手元の `E:\work\work_skyrim\src\SKSE64Plugins`(ユーザーが置いたもの。`main` は AE 用なので、このコミットを `git archive` で取り出して読んだ) |
+| 出所 | `https://github.com/KernalsEgg/SKSE64Plugins` の `BugFixesSSE`、1.5.97 用のコミット `1183d0baafd4ca50737f20716b1364b76d915b26`(2022-03-10。プラグインの版は 6)。手元の `E:\work\work_skyrim\src\SE\SKSE64Plugins`(ユーザーが置いたもの。`main` は AE 用なので、このコミットを `git archive` で取り出して読んだ) |
 | ライセンス | リポジトリにライセンスの表示が無い(そのままでは写せない)。**ユーザーが作者(KernalsEgg)に確認し、「組み込んでよい」との返事を得た**(2026-10-05 に、ユーザーから聞いた。やり取りの文面は、このリポジトリには無い。ユーザーの手元に残しておくこと) |
 | 取り込み方 | 4 つの修正(`SourceFiles\Fixes\*.cpp`)と、それが使う作者の共通ライブラリ(`Shared`)の一部(中継メモリ、書き換え、`ActiveEffect::ShouldDisplace`、`FindAppropriateDisplaceEffect`、`MagicTarget::VisitActiveEffects`)を、`src\bugfixes\bugfixes.cpp` の 1 ファイルに書き直した。書き換え先の ID とオフセット、書き換える前に確かめるバイト列、置くコードのバイト列、処理の流れは元のまま。ゲームの構造体は、`Shared`(約 67,000 行)を持ち込まず、CommonLibSSE-NG のものを使う |
 | 元との違い | 設定ファイル(`BugFixesSSE.json`)が無いときの既定値(元は全部無効、Skyshim は全部有効)、設定の読み取り(nlohmann::json の代わりに自前)、ログ(`skyshim.log` の 1 行)。`docs\BUILD.md` の 10.12 |

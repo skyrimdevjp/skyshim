@@ -23,6 +23,8 @@ add_subdirectory(third_party/CommonLibSSE-NG-MIT CommonLibSSE EXCLUDE_FROM_ALL)
 
 # Engine-independent smoke test (runs without Skyrim).
 add_executable(registry_test tests/smoke/registry_test.cpp)
+# mod_event.h のコメントは日本語なので、UTF-8 として読ませる(無いと、行末のバイトで次の行が消えてコンパイルできない)。
+target_compile_options(registry_test PRIVATE /utf-8)
 
 # Early bootstrap (no CommonLib dependency).
 add_executable(skyshim_loader src/bootstrap/loader_main.cpp)

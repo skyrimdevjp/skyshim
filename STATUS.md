@@ -543,7 +543,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   whose PDB loaded. Verified on 1.5.97: call stack shows Main::Update_1405B2FF0+0x74D -> Main::MainLoop+0x124 -> WinMain+0x35.
 
 ## Built-in SSE Engine Fixes (2026-10-05)
-- User asked to build SSE Engine Fixes 7.0.20-equivalent functionality into Skyshim, using E:\work\work_skyrim\src\EngineFixesSkyrim64 (MIT,
+- User asked to build SSE Engine Fixes 7.0.20-equivalent functionality into Skyshim, using E:\work\work_skyrim\src\SE\EngineFixesSkyrim64 (MIT,
   commit ab19f32) as the source. Imported it into src\enginefixes\ (74 files copied verbatim, LICENSE included; PCH.h / settings / Version.h /
   entry points rewritten). SE 1.5.97 only: the AE-side offsets in the source are for 1.6.1170 and are unverified on 1.7.104, so the AE build
   does not contain it (ENGINE_FIXES=off (not built for this runtime)). Details: docs\BUILD.md 10.11, docs\PROVENANCE.md.
