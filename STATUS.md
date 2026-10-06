@@ -624,3 +624,13 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - 1.7.104 Riverwood crashed every time with the built-in Engine Fixes, in rendering (a BSTriShape called as a shader). Bisected to
   RenderPassCache (BSRenderPass layout); now held back on 1.7.104 too (27 held). After that, Riverwood start/save/load/exit passed twice.
   Problem 47. Crash self-test now falls back to the test thread when the main loop is paused.
+
+## Review fixes (2026-10-06)
+- P1: InitializeHitDataNullPtrCrash used SE id 44001 (upstream bug); correct is 42832 (+0xE = mov r15,r9; mov rbp,r8). Fixed, with a
+  byte check before writing. All other SE sites re-verified against the 1.5.97 image (tools\ef_verify\ef_sites_se.py): no other mismatch.
+- P1: a plugin returning false from SKSEPlugin_Load kept its registrations while its DLL was freed. Now registrations (listeners,
+  Scaleform, Papyrus, co-save) are rolled back and the DLL stays loaded (SE/AE and LE). Verified on 1.5.97 with the test plugin
+  (SKYSHIM_TEST_PLUGIN_FAIL_LOAD).
+- P1: AE accepted pre-1.6.629-layout plugins. CheckVersionData now mirrors SKSE64 (unknown flags, StructsPost629/NoStructUse, version
+  list, required SKSE). Verified on 1.7.104: the test plugin (now declaring StructsPost629) loads; a copy patched to the old flag is refused.
+- Observed: 1.7.104 AV at SkyrimSE.exe+0x1012512 when the window is closed a few seconds after the main menu, independent of Engine Fixes.

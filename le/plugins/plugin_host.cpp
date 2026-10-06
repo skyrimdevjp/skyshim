@@ -481,9 +481,25 @@ namespace skyshim::le::plugins
 				else if (r == 0) status = "reported as incompatible during query";
 				else if (!p.info.name) status = "disabled: no name specified";
 				if (!status) {
+					// SKSEPlugin_Load が失敗したときは、その中での登録を取り消し、DLL は解放しない(SE 版と同じ。解放ずみのコードを呼ばないように)。
+					std::size_t scaleformBefore = 0, papyrusBefore = 0;
+					{
+						std::lock_guard l(g_mutex);
+						scaleformBefore = g_scaleform.size();
+						papyrusBefore = g_papyrus.size();
+					}
 					r = CallLoad(load);
-					if (r < 0) { status = "disabled: exception in SKSEPlugin_Load"; keepLoaded = true; }
+					if (r < 0) status = "disabled: exception in SKSEPlugin_Load";
 					else if (r == 0) status = "reported as incompatible during load";
+					if (status) {
+						keepLoaded = true;
+						std::lock_guard l(g_mutex);
+						for (auto& list : g_listeners) std::erase_if(list, [](const Listener& a_e) { return a_e.listener == g_current; });
+						if (g_current < g_listeners.size()) g_listeners[g_current].clear();
+						if (g_scaleform.size() > scaleformBefore) g_scaleform.resize(scaleformBefore);
+						if (g_papyrus.size() > papyrusBefore) g_papyrus.resize(papyrusBefore);
+						g_log("PLUGIN file=%s note: registrations made during SKSEPlugin_Load were removed; the DLL stays loaded", p.file.c_str());
+					}
 				}
 			}
 

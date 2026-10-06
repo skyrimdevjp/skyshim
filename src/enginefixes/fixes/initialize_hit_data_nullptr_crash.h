@@ -36,7 +36,16 @@ namespace Fixes::InitializeHitDataNullPtrCrash
 
     inline void Install()
     {
-        REL::Relocation target{ RELOCATION_ID(44001, 44001), VAR_NUM(0xE, 0x10) };
+        // Skyshim: SE 側の ID は 42832 が正しい(元は RELOCATION_ID(44001, 44001)。1.5.97 の ID 44001 は別の関数で、+0xE は関数の先頭の
+        // 命令の途中。書き換えると、そこから戻った先が命令の途中になり落ちる。2026-10-06 のレビューで見つかった。docs/PROBLEMS.md の問題 48)。
+        REL::Relocation target{ RELOCATION_ID(42832, 44001), VAR_NUM(0xE, 0x10) };
+
+        // 置き換える 6 バイト(mov r15/rdi, r9; mov rbp, r8)を確かめてから書く。違えば入れない。
+        constexpr std::uint8_t expected[] = { VAR_NUM(0x4D, 0x49), 0x8B, 0xF9, 0x49, 0x8B, 0xE8 };
+        if (std::memcmp(reinterpret_cast<const void*>(target.address()), expected, sizeof(expected)) != 0) {
+            logger::error("initialize hit data nullptr crash fix NOT installed: unexpected instructions at the patch site"sv);
+            return;
+        }
 
         detail::Patch p(target.address());
         p.ready();

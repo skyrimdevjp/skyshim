@@ -7,6 +7,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace
@@ -198,7 +199,7 @@ extern "C" __declspec(dllexport) struct
 	std::uint32_t versionIndependence;
 	std::uint32_t compatibleVersions[16];
 	std::uint32_t seVersionRequired;
-} SKSEPlugin_Version = { 1, 1, "skyshim_test_plugin", "skyshim", "", 0, 1, { 0 }, 0 };
+} SKSEPlugin_Version = { 1, 1, "skyshim_test_plugin", "skyshim", "", 0, 1 | 4, { 0 }, 0 };  // Address Library を使う + 1.6.629 以降の配置
 
 extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSEInterface* a_skse)
 {
@@ -222,6 +223,11 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSEInterface* a_sks
 		s->SetSaveCallback(g_handle, &OnCosaveSave);
 		s->SetLoadCallback(g_handle, &OnCosaveLoad);
 		Log("COSAVE callbacks registered (uid=%08X)", kUniqueID);
+	}
+	// 確認用: 環境変数 SKYSHIM_TEST_PLUGIN_FAIL_LOAD があれば、登録したあとで失敗を返す(登録の取り消しの確認。docs/PROBLEMS.md の問題 49)。
+	if (std::getenv("SKYSHIM_TEST_PLUGIN_FAIL_LOAD")) {
+		Log("LOAD returning false after registering (test)");
+		return false;
 	}
 	return true;
 }

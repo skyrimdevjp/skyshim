@@ -362,6 +362,11 @@ namespace skyshim::plugins::serialization
 		g_savePath = SaveDir() / (StripEss(a_name) + ".skse");
 	}
 
+	void Forget(std::uint32_t a_plugin)
+	{
+		if (a_plugin < g_plugins.size()) g_plugins[a_plugin] = PluginCallbacks{};
+	}
+
 	void Revert()
 	{
 		g_savedModIndexMap.clear();

@@ -319,19 +319,34 @@ namespace skyshim::plugins
 		};
 		static_assert(sizeof(VersionData) == 0x350);
 
-		constexpr std::uint32_t kIndependent_AddressLibrary = 1 << 0, kIndependent_Signatures = 1 << 1;
+		constexpr std::uint32_t kIndependent_AddressLibrary = 1 << 0, kIndependent_Signatures = 1 << 1, kIndependent_StructsPost629 = 1 << 2;
+		constexpr std::uint32_t kIndependentEx_NoStructUse = 1 << 0;
+		constexpr std::uint32_t kRuntime_1_6_629 = (1u << 24) | (6u << 16) | (629u << 4);
 
+		// SKSE64 の PluginManager::CheckPluginCompatibility と同じ判定(順番も同じ)。
 		const char* CheckVersionData(const VersionData* a_data, std::uint32_t a_runtime)
 		{
 			if (a_data->dataVersion != 1) return "disabled: unknown SKSEPlugin_Version format";
 			if (!a_data->name[0]) return "disabled: no name specified";
-			if (a_data->seVersionRequired > kSkseVersion) return "disabled: requires a newer SKSE";
-			if (a_data->versionIndependence & (kIndependent_AddressLibrary | kIndependent_Signatures)) return nullptr;
-			for (const auto v : a_data->compatibleVersions) {
-				if (!v) break;
-				if (v == a_runtime) return nullptr;
+			// 知らない印があれば断る(将来の、互換の無い変更への備え)。
+			if (a_data->versionIndependence & ~(kIndependent_AddressLibrary | kIndependent_Signatures | kIndependent_StructsPost629))
+				return "disabled: unsupported version independence method";
+			const bool independent = (a_data->versionIndependence & (kIndependent_AddressLibrary | kIndependent_Signatures)) != 0;
+			// 1.6.629 から、ゲームの構造体の大きさが変わった。版に依存しないと言うプラグインは、どちらの配置を使うかを示していなければならない
+			// (示していないものは、1.6.629 より前の配置を使う。1.7.104 で読み込むと、メンバーの位置が合わずに落ちる)。
+			if (independent && a_runtime >= kRuntime_1_6_629 && !(a_data->versionIndependence & kIndependent_StructsPost629) &&
+				!(a_data->versionIndependenceEx & kIndependentEx_NoStructUse))
+				return "disabled: only compatible with versions earlier than 1.6.629";
+			if (!independent) {
+				bool found = false;
+				for (const auto v : a_data->compatibleVersions) {
+					if (!v) break;
+					if (v == a_runtime) { found = true; break; }
+				}
+				if (!found) return "disabled: not compatible with this game version";
 			}
-			return "disabled: not compatible with this game version";
+			if (a_data->seVersionRequired > kSkseVersion) return "disabled: requires a newer SKSE";
+			return nullptr;
 		}
 #endif
 
@@ -376,9 +391,28 @@ namespace skyshim::plugins
 			}
 #endif
 			if (!status) {
+				// SKSEPlugin_Load の中で、プラグインは受け口などを登録し、割り込みを設置することがある。false を返したり例外で
+				// 止まったりしたときは、登録を取り消し、DLL は解放しない(設置ずみの割り込みや、取り消せない登録が残っていても、
+				// その先のコードが消えないように)。SKSE64 は解放するが、登録が残って、解放ずみのコードを呼ぶことがある。
+				std::size_t scaleformBefore = 0, papyrusBefore = 0;
+				{
+					std::lock_guard l(g_mutex);
+					scaleformBefore = g_scaleform.size();
+					papyrusBefore = g_papyrus.size();
+				}
 				const int r = win::CallLoad(load, &g_skse);
-				if (r < 0) { status = "disabled: exception in SKSEPlugin_Load"; keepLoaded = true; }
+				if (r < 0) status = "disabled: exception in SKSEPlugin_Load";
 				else if (r == 0) status = "reported as incompatible during load";
+				if (status) {
+					keepLoaded = true;
+					std::lock_guard l(g_mutex);
+					for (auto& list : g_listeners) std::erase_if(list, [](const Listener& a_e) { return a_e.listener == g_current; });
+					if (g_current < g_listeners.size()) g_listeners[g_current].clear();
+					if (g_scaleform.size() > scaleformBefore) g_scaleform.resize(scaleformBefore);
+					if (g_papyrus.size() > papyrusBefore) g_papyrus.resize(papyrusBefore);
+					serialization::Forget(g_current);
+					Log("PLUGIN file=%s note: registrations made during SKSEPlugin_Load were removed; the DLL stays loaded", p.file.c_str());
+				}
 			}
 
 			if (!status) {

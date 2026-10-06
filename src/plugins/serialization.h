@@ -25,6 +25,9 @@ namespace skyshim::plugins::serialization
 	void Load();    // .skse を読み、各プラグインの読み込みの関数を呼ぶ
 	void Revert();  // 各プラグインの初期化の関数を呼ぶ(ロードの前、ニューゲームの前)
 
+	// このハンドルのプラグインが登録した関数を取り消す(SKSEPlugin_Load が失敗したとき)。
+	void Forget(std::uint32_t a_plugin);
+
 	// セーブ(.ess)が消えていたら、同じ名前の .skse も消す。
 	void DeleteSave(const std::string& a_name);
 }
