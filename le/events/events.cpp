@@ -191,12 +191,15 @@ namespace skyshim::le::events
 		}
 
 		// ---- 受け口 ----
+		std::vector<MenuListener> g_menuListeners;  // Skyshim の中の機能の受け口(Install の前に登録が終わる)
+
 		class MenuSink : public EventDispatcher<MenuOpenCloseEvent>::Sink
 		{
 		public:
 			EventResult ReceiveEvent(MenuOpenCloseEvent* a_event, EventDispatcher<MenuOpenCloseEvent>*) override
 			{
 				if (!a_event || !a_event->menuName.data) return kEvent_Continue;
+				for (const auto fn : g_menuListeners) fn(a_event->menuName.data, a_event->opening);
 				const std::string menu = a_event->menuName.data;
 				for (auto& [h, _] : g_menus.Snapshot(menu))
 					Queue(h, a_event->opening ? "OnMenuOpen" : "OnMenuClose", { Arg{ Arg::kString, menu } });
@@ -318,6 +321,11 @@ namespace skyshim::le::events
 		if (!im || !DeviceAndId(a_keycode, device, id)) return {};
 		const char* name = im->GetMappedControl(id, device, InputManager::kContext_Gameplay);
 		return name ? name : "";
+	}
+
+	void AddMenuListener(MenuListener a_listener)
+	{
+		if (a_listener) g_menuListeners.push_back(a_listener);
 	}
 
 	bool Install(void (*a_log)(const char*, ...))

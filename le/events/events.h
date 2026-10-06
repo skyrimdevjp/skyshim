@@ -33,6 +33,10 @@ namespace skyshim::le::events
 	// キー番号に割り当てられた操作名(ゲームプレイ時)。無ければ空。
 	std::string MappedControl(std::int32_t a_keycode);
 
+	// Skyshim の中の機能が、メニューの開閉を受け取る(メインスレッドで呼ばれる)。Install の前に登録する。
+	using MenuListener = void (*)(const char* a_menu, bool a_opening);
+	void AddMenuListener(MenuListener a_listener);
+
 	// メニューの開閉と入力の受け口を登録する(SKSE と同じく PlayerControls の構築の直後)。
 	bool Install(void (*a_log)(const char*, ...));
 }

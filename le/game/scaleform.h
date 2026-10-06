@@ -183,6 +183,10 @@ namespace skyshim::le::game
 		virtual bool   ResizeArray(const char* a_name, UInt32 a_len, UInt32 a_flags);
 		virtual UInt32 GetArrayLen(const char* a_name);
 		virtual bool   GetArray(UInt32 a_type, const char* a_name, UInt32 a_offset, void* a_buf, UInt32 a_len);
-		virtual bool   Invoke(const char* a_name, GFxValue* a_result, GFxValue* a_args, UInt32 a_numArgs);
+		// 22 番目は可変長の引数の Invoke(name, result, fmt, ...)(0x00971E30。this もスタックで受け取る)。
+		// 23 番目が配列の引数の Invoke(0x00972F70)。SKSE は同じ名前の 2 つを宣言し、MSVC が同じ名前の仮想関数を逆の順に並べるので
+		// 23 番目になる。ここでは名前を分けて番号を明示する(片方だけ宣言して 22 番目を呼び、NewGame で落ちた。docs\PROBLEMS.md の問題 57)。
+		virtual bool   InvokeFormat(const char* a_name, GFxValue* a_result, const char* a_fmt, ...);  // 22
+		virtual bool   Invoke(const char* a_name, GFxValue* a_result, GFxValue* a_args, UInt32 a_numArgs);  // 23
 	};
 }

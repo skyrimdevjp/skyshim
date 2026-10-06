@@ -12,6 +12,15 @@ namespace skyshim::le::plugins
 	// DLL が 1 つでもあれば、先にメッセージ用の割り込み(データの読み込み、セーブ、ロード、ニューゲーム、セーブの削除)を設置する。
 	void LoadAll(void (*a_log)(const char*, ...));
 
+	// Skyshim の中の機能(取り込んだ修正)が、プラグインと同じメッセージを受け取る。LoadAll の前に登録する。
+	// 登録があれば、プラグインの DLL が 1 つも無くても、メッセージ用の割り込みを設置する。a_type は SKSE の番号。
+	enum : std::uint32_t { kMessage_PreLoadGame = 2, kMessage_PostLoadGame = 3 };
+	using InternalListener = void (*)(std::uint32_t a_type, void* a_data);
+	void AddInternalListener(InternalListener a_listener);
+
+	// 指定した名前の DLL(例: 取り込んだ修正と同じものの外部の DLL)を読み込まない。LoadAll の前に呼ぶ。
+	void SetSkipped(const wchar_t* a_file, const char* a_reason);
+
 	// kInputLoaded を送る(PlayerControls の構築の直後。SKSE の Hooks_Event.cpp と同じ場所)。
 	void NotifyInputLoaded();
 

@@ -166,6 +166,8 @@ namespace skyshim::le::plugins
 		std::vector<PapyrusCallback>       g_papyrus;
 		VMClassRegistry*                   g_registry = nullptr;
 		std::set<std::string>              g_notes;
+		std::vector<InternalListener>      g_internal;  // Skyshim の中の機能の受け口
+		std::vector<std::pair<std::wstring, std::string>> g_skipped;  // 読み込まない DLL の名前と理由
 
 		const char* NameOf(PluginHandle a_handle)
 		{
@@ -317,6 +319,7 @@ namespace skyshim::le::plugins
 		// 「SKSE」からのメッセージを送る。
 		void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen)
 		{
+			for (const auto fn : g_internal) fn(a_type, a_data);  // 登録は LoadAll の前に終わっているので、鍵は要らない
 			std::size_t listeners = 0;
 			{
 				std::lock_guard l(g_mutex);
@@ -460,7 +463,13 @@ namespace skyshim::le::plugins
 		void LoadOne(const std::wstring& a_path)
 		{
 			Plugin p;
-			p.file = Utf8(a_path.substr(a_path.find_last_of(L'\\') + 1));
+			const std::wstring fileName = a_path.substr(a_path.find_last_of(L'\\') + 1);
+			p.file = Utf8(fileName);
+			for (const auto& [name, reason] : g_skipped) {
+				if (_wcsicmp(name.c_str(), fileName.c_str()) != 0) continue;
+				g_log("PLUGIN file=%s status=skipped (%s)", p.file.c_str(), reason.c_str());
+				return;
+			}
 			p.module = LoadLibraryW(a_path.c_str());
 			if (!p.module) {
 				g_log("PLUGIN file=%s status=FAILED (LoadLibrary error %lu)", p.file.c_str(), GetLastError());
@@ -526,28 +535,29 @@ namespace skyshim::le::plugins
 		std::error_code ec;
 		const bool offFile = !myGames.empty() && std::filesystem::exists(myGames / L"Skyshim" / L"noplugins.txt", ec);
 		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_PLUGINS", nullptr, 0) != 0;
-		if (offFile || offEnv) {
-			a_log("PLUGINS=off (noplugins.txt=%d SKYSHIM_NO_PLUGINS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
-			return;
-		}
-
-		// 探すフォルダ: <ゲーム>\Data\SKSE\Plugins と、環境変数 SKYSHIM_PLUGIN_DIR(MO2 を使わない確認用)。
-		wchar_t exe[MAX_PATH]{};
-		GetModuleFileNameW(nullptr, exe, MAX_PATH);
-		std::vector<std::wstring> dirs{ (std::filesystem::path(exe).parent_path() / L"Data" / L"SKSE" / L"Plugins").wstring() };
-		wchar_t extra[MAX_PATH]{};
-		if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) dirs.push_back(extra);
 
 		std::vector<std::wstring> files;
-		for (const auto& dir : dirs) {
-			const auto found = ListDlls(dir);
-			a_log("PLUGIN_DIR=%s dlls=%u", Utf8(dir).c_str(), static_cast<unsigned>(found.size()));
-			files.insert(files.end(), found.begin(), found.end());
+		if (offFile || offEnv) {
+			a_log("PLUGINS=off (noplugins.txt=%d SKYSHIM_NO_PLUGINS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
+		} else {
+			// 探すフォルダ: <ゲーム>\Data\SKSE\Plugins と、環境変数 SKYSHIM_PLUGIN_DIR(MO2 を使わない確認用)。
+			wchar_t exe[MAX_PATH]{};
+			GetModuleFileNameW(nullptr, exe, MAX_PATH);
+			std::vector<std::wstring> dirs{ (std::filesystem::path(exe).parent_path() / L"Data" / L"SKSE" / L"Plugins").wstring() };
+			wchar_t extra[MAX_PATH]{};
+			if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) dirs.push_back(extra);
+
+			for (const auto& dir : dirs) {
+				const auto found = ListDlls(dir);
+				a_log("PLUGIN_DIR=%s dlls=%u", Utf8(dir).c_str(), static_cast<unsigned>(found.size()));
+				files.insert(files.end(), found.begin(), found.end());
+			}
 		}
-		if (files.empty()) return;
+		// DLL が無くても、Skyshim の中の機能がメッセージを受け取るなら、割り込みは設置する。
+		if (files.empty() && g_internal.empty()) return;
 
 		// プラグインは、ログを <Documents>\My Games\Skyrim\SKSE に書く。SKSE が作るフォルダなので、代わりに作っておく。
-		if (!myGames.empty()) std::filesystem::create_directories(myGames / L"SKSE", ec);
+		if (!files.empty() && !myGames.empty()) std::filesystem::create_directories(myGames / L"SKSE", ec);
 
 		// メッセージ用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
 		g_listeners.resize(1);
@@ -561,6 +571,16 @@ namespace skyshim::le::plugins
 
 		Dispatch(kPostLoad, nullptr, 0);
 		Dispatch(kPostPostLoad, nullptr, 0);
+	}
+
+	void AddInternalListener(InternalListener a_listener)
+	{
+		if (a_listener) g_internal.push_back(a_listener);
+	}
+
+	void SetSkipped(const wchar_t* a_file, const char* a_reason)
+	{
+		g_skipped.emplace_back(a_file, a_reason);
 	}
 
 	void NotifyInputLoaded()

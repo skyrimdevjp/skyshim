@@ -1482,3 +1482,39 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - `Substring`: 長さが 0 以下なら末尾まで(SKSE は符号なしで受けるので、負の数も末尾まで)。宣言の既定値を `0` にして、SE の `.pex` を作り直した(LE の `.pex` は、LE の Papyrus コンパイラで作り直す必要がある。まだしていない)。
 - `RightShift`: 符号なしで右へずらす。32 以上と負の数は 0。
 - 確認: ビルドだけ。ゲームの中での呼び出しは確かめていない(式は SKSE64 の `PapyrusStringUtil.cpp` と `PapyrusMath.cpp` と同じ)。
+
+### 問題 57. LE: SkyUI を入れると、NewGame の直後に落ちる(`GFxMovieView::Invoke` の仮想関数の番号の誤り)
+
+**症状**
+- MO2 で SkyUI を有効にして、Skyshim LE から NewGame を押すと、数秒でゲームが落ちる。SkyUI を無効にすると落ちない。
+- 落ち方は回ごとに違う。(1) `UI_INVOKE_BEGIN menu=HUD Menu target=.setModes` の直後に `EXCEPTION code=C0000005`(`TESV.exe+0x5569F8`、`+0x571255`、`+0x571257` など。どれも Scaleform の中で、画面のオブジェクトの +0x30 のポインターをたどったところ)。(2) 同じ呼び出しが `result=0` で戻った直後に、例外の記録も Windows の障害の記録も無く、ゲームが消える。
+- Skyshim の内蔵の修正(Crash Fixes など)を止めても、`_global.skse` の差し込みや翻訳の取り込みを止めても、同じように落ちる。
+- 同じ SkyUI を入れた SKSE 1.7.3(MO2 を通さない別のフォルダ)では、NewGame が通る。
+- それまでの Skyshim の記録では、Papyrus からの画面の呼び出し(`UI.Invoke*`)が、一度も成功していなかった(すべて `result=0`)。
+
+**原因**
+- `le\game\scaleform.h` の `GFxMovieView` の宣言に、配列の引数の `Invoke(name, result, args, numArgs)` だけを書いていた。そのため、コンパイラーはこれを仮想関数表の 22 番目として呼んでいた。
+- ゲームの仮想関数表(0x01103298 から)では、22 番目(0x00971E30)は可変長の引数の `Invoke(name, result, fmt, ...)` で、`this` もスタックで受け取る(終わりは `ret`、`[esp+1Ch]` を自分として読む)。配列の引数の `Invoke` は 23 番目(0x00972F70。`ecx` を自分として読み、`ret 10h`)。
+- 22 番目を呼ぶと、呼び出し先の名前の文字列(`".setModes"` など)を画面のオブジェクトとして読む。その +0x30 や +0x23CC にあるでたらめな値をたどって、落ちるか、何も起きずに失敗する。
+- SKSE 1.7.3 の `ScaleformMovie.h` は、2 つの `Invoke` を両方宣言している。MSVC は同じ名前の仮想関数をまとめて逆の順に並べるので、配列の版が 23 番目になって正しく動く。Skyshim は、写すときに可変長の版を省いていた。
+- SkyUI だけで起きたのは、SkyUI が NewGame の直後に、HUD のウィジェットの初期化で必ずこの呼び出しを使うため。10-03 の確認(L7)はセーブのロードで行っていて、この呼び出しがすぐには走らないので、見つからなかった。
+
+**修正**
+- `le\game\scaleform.h`: 22 番目を `InvokeFormat(name, result, fmt, ...)`、23 番目を `Invoke(name, result, args, numArgs)` と、別の名前で宣言して番号を明示した。DLL の逆アセンブルで、`+58h` の読み出しが無くなり、`+5Ch` を呼ぶことを確認した。
+- 確認(2026-10-06、ユーザーの MO2): SkyUI と Alternate Start を入れ、内蔵の修正をすべて有効にした状態で、NewGame、SkyUI のウィジェットと MCM、セーブ、アイテムの画面が動き、ユーザーが終了するまで落ちなかった。画面の呼び出しは 31 回成功した(`result=1`)。残る 9 回の `result=0` は、ウィジェットの登録の前の呼び出し(`.setModes` のように、名前が空で始まるもの)。SKSE でも同じように失敗する。
+
+**同じ調べで直したこと**
+- Papyrus の関数の NoWait: Skyshim LE は、登録するすべての関数に NoWait を付けていた。SKSE 1.7.3 が付けるのは、`UI.Invoke*`、`Form.RegisterFor*`、`Math.*` などの一部だけ。`UI.GetInt` などの画面を読む・書く関数や、アクターとフォームの関数(26 個)は、ゲームのメインスレッドと同期して実行させる。`le\papyrus\native.h` の `NoWaitLikeSKSE` で、SKSE と同じ指定にした(このクラッシュの原因ではなかった)。
+- 診断: `skyshim.log` に、`ExitProcess` と `TerminateProcess` の呼び出し元(`PROCESS_EXIT`)と、DLL が外されたこと(`DllMain detach`)を残す。切り分け用に、ログのフォルダに置くと処理を止めるファイルを足した(`noscaleforminject.txt`、`notranslations.txt`、`noextenddata.txt`、`nouiinvoke.txt`)。
+
+**教訓**
+- SKSE の宣言を写すときは、使わない仮想関数も省かない。とくに、同じ名前の仮想関数(オーバーロード)は、MSVC が仮想関数表で逆の順に並べるので、片方を省くと番号がずれる。仮想関数は、ゲームの仮想関数表で番号を確かめる(RTTI の名前が無いクラスは、既知の関数のアドレスを `.rdata` で探して表を見つける)。
+- 呼び出しの結果を記録していれば、「一度も成功していない」ことに早く気づけた。成功するはずの呼び出しが、いつも失敗していたら疑う。
+- 切り分けは、SKSE での同じ構成との比較が早い。MO2 の SKSE が動かないときは、MO2 を通さない別のフォルダで比べる。
+- この環境の `build-le`(Ninja)は、ヘッダーを変えても `.cpp` を作り直さないことがあった。ヘッダーを変えたら、それを使う `.cpp` を触ってから作り直す。
+
+**参照元**
+- SKSE 1.7.3 `ScaleformMovie.h`(`GFxMovieView` の仮想関数の並び)、`PapyrusUI.cpp`(`UIInvokeDelegate::Run`、`SetFunctionFlags`)、`Papyrus*.cpp`(NoWait の指定)。
+- `le\game\scaleform.h`、`le\papyrus\native.h`、`le\papyrus\ui_api.cpp`、`le\runtime.cpp`、`le\engine.cpp`。
+- SkyUI のソース `E:\work\work_skyrim\SkyUI-Community\source\scripts\SKI_WidgetBase.psc`(`OnGameReload` → `OnVersionUpdate` → `Modes` の設定 → `UpdateWidgetModes`)。
+- MO2 経由の SKSE が `skse.log` の `imagebase` の行で止まる件は、この問題とは別(10-03 から起きている。Skyshim は読み込まれない)。

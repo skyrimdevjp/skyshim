@@ -7,9 +7,13 @@
 //      ゲーム本体のコードが復号されたあとに呼ばれるので、この時点で本体のコードに触ってよい。
 //   3. 最初の呼び出しで、WinMain を呼ぶ命令(0x00F56831 の call)の飛び先を、この DLL の OnWinMain に書き換える。
 //   4. OnWinMain が、WinMain の前に初期化(engine::Init)を行い、元の WinMain を呼ぶ。
+// また、GetCommandLineA も差し替え、最初の呼び出し(C ランタイムの初期化の途中。静的な初期化子より前)で、
+// preload::Run(SKSE のメモリーの設定、取り込んだ Crash Fixes の初期化前の修正、プラグインのプリロード)を行う。
 #include "engine.h"
+#include "preload.h"
 
 #include <windows.h>
+#include <intrin.h>
 #include <shlobj.h>
 #include <psapi.h>
 #include <share.h>
@@ -58,12 +62,30 @@ namespace
 		Log("DIAG=%s (diag.txt=%d SKYSHIM_DIAG=%d)", (diagFile || diagEnv) ? "on" : "off", diagFile ? 1 : 0, diagEnv ? 1 : 0);
 	}
 
+	// スタックの中の、ゲームと Skyshim のコードへの戻り先らしい値を記録する(最大 24 個)。
+	void LogStack(const std::uintptr_t* a_stack)
+	{
+		const auto game = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+		const auto self = reinterpret_cast<std::uintptr_t>(g_self);
+		MODULEINFO gi{}, si{};
+		GetModuleInformation(GetCurrentProcess(), reinterpret_cast<HMODULE>(game), &gi, sizeof(gi));
+		GetModuleInformation(GetCurrentProcess(), g_self, &si, sizeof(si));
+		int logged = 0;
+		for (int i = 0; i < 256 && logged < 24; ++i) {
+			std::uintptr_t v = 0;
+			__try { v = a_stack[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+			if (v >= game && v < game + gi.SizeOfImage) { Log("  STACK[%d] TESV.exe+0x%lX", i, static_cast<unsigned long>(v - game)); ++logged; }
+			else if (v >= self && v < self + si.SizeOfImage) { Log("  STACK[%d] skyshim_le.dll+0x%lX", i, static_cast<unsigned long>(v - self)); ++logged; }
+		}
+	}
+
 	// 致命的な例外の位置(モジュール + オフセット)と、スタックの中の戻り先を記録する(SE 版の CrashLogger と同じ)。
 	LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* a_ep)
 	{
 		const DWORD code = a_ep->ExceptionRecord->ExceptionCode;
-		if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
-			code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION) return EXCEPTION_CONTINUE_SEARCH;
+		// 重大度が「エラー」(0xC0000000 以上)の例外はすべて記録する(ヒープの破損 0xC0000374 なども残すため)。
+		// C++ の例外(0xE06D7363)やデバッグ出力の通知は対象外。
+		if ((code & 0xF0000000) != 0xC0000000) return EXCEPTION_CONTINUE_SEARCH;
 		auto addr = reinterpret_cast<const void*>(a_ep->ExceptionRecord->ExceptionAddress);
 		HMODULE mod = nullptr;
 		char    name[MAX_PATH]{};
@@ -71,21 +93,32 @@ namespace
 			GetModuleFileNameA(mod, name, MAX_PATH);
 		Log("EXCEPTION code=%08lX addr=%p module=%s +0x%lX thread=%lu", code, addr, name,
 			static_cast<unsigned long>(reinterpret_cast<const char*>(addr) - reinterpret_cast<const char*>(mod)), GetCurrentThreadId());
-
-		const auto game = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-		const auto self = reinterpret_cast<std::uintptr_t>(g_self);
-		MODULEINFO gi{}, si{};
-		GetModuleInformation(GetCurrentProcess(), reinterpret_cast<HMODULE>(game), &gi, sizeof(gi));
-		GetModuleInformation(GetCurrentProcess(), g_self, &si, sizeof(si));
-		const auto* stack = reinterpret_cast<const std::uintptr_t*>(a_ep->ContextRecord->Esp);
-		int logged = 0;
-		for (int i = 0; i < 256 && logged < 24; ++i) {
-			std::uintptr_t v = 0;
-			__try { v = stack[i]; } __except (EXCEPTION_EXECUTE_HANDLER) { break; }
-			if (v >= game && v < game + gi.SizeOfImage) { Log("  STACK[%d] TESV.exe+0x%lX", i, static_cast<unsigned long>(v - game)); ++logged; }
-			else if (v >= self && v < self + si.SizeOfImage) { Log("  STACK[%d] skyshim_le.dll+0x%lX", i, static_cast<unsigned long>(v - self)); ++logged; }
-		}
+		LogStack(reinterpret_cast<const std::uintptr_t*>(a_ep->ContextRecord->Esp));
 		return EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	// 診断: ゲームが例外なしに終了したとき、誰が終了させたかを残す(ExitProcess / TerminateProcess の取り込み表を差し替える)。
+	using ExitProcess_t = void(WINAPI*)(UINT);
+	using TerminateProcess_t = BOOL(WINAPI*)(HANDLE, UINT);
+	ExitProcess_t      g_origExitProcess = nullptr;
+	TerminateProcess_t g_origTerminateProcess = nullptr;
+
+	void WINAPI Hook_ExitProcess(UINT a_code)
+	{
+		std::uintptr_t marker = 0;
+		Log("PROCESS_EXIT ExitProcess code=%u thread=%lu caller=%p", a_code, GetCurrentThreadId(), _ReturnAddress());
+		LogStack(&marker);
+		g_origExitProcess(a_code);
+	}
+
+	BOOL WINAPI Hook_TerminateProcess(HANDLE a_process, UINT a_code)
+	{
+		if (a_process == GetCurrentProcess() || GetProcessId(a_process) == GetCurrentProcessId()) {
+			std::uintptr_t marker = 0;
+			Log("PROCESS_EXIT TerminateProcess code=%u thread=%lu caller=%p", a_code, GetCurrentThreadId(), _ReturnAddress());
+			LogStack(&marker);
+		}
+		return g_origTerminateProcess(a_process, a_code);
 	}
 
 	struct Ver { unsigned a{}, b{}, c{}, d{}; };
@@ -203,6 +236,9 @@ namespace
 	GetSystemTimeAsFileTime_t g_origGetSystemTimeAsFileTime = nullptr;
 	GetStartupInfoA_t         g_origGetStartupInfoA = nullptr;
 	GetSystemMetrics_t        g_origGetSystemMetrics = nullptr;
+	using GetCommandLineA_t = LPSTR(WINAPI*)();
+	GetCommandLineA_t         g_origGetCommandLineA = nullptr;  // ゲームのフォルダの d3dx9_42.dll(プリローダー)が先に差し替えていれば、そちらの関数
+	bool                      g_preloadDone = false;
 
 	void WINAPI Hook_GetSystemTimeAsFileTime(LPFILETIME a_time)
 	{
@@ -214,6 +250,21 @@ namespace
 	{
 		InstallWinMainHook("GetStartupInfoA");
 		g_origGetStartupInfoA(a_info);
+	}
+
+	// C ランタイムの初期化(静的な初期化子より前)で呼ばれる。SKSE Plugin Preloader と同じ時点。
+	LPSTR WINAPI Hook_GetCommandLineA()
+	{
+		if (!g_preloadDone) {
+			g_preloadDone = true;
+			std::wstring exe;
+			const Ver    v = ExeVersion(exe);
+			if (v.a == 1 && v.b == 9 && v.c == 32 && reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)) == kImageBase)
+				skyshim::le::preload::Run(&Log);
+			else
+				Log("PRELOAD=off (runtime %u.%u.%u.%u is not 1.9.32 or the image base is not 0x00400000)", v.a, v.b, v.c, v.d);
+		}
+		return g_origGetCommandLineA();
 	}
 
 	// リモートデスクトップの中でもゲームが終了しないように、SM_REMOTESESSION の問い合わせにだけ 0 を返す(SE 版と同じ)。
@@ -228,12 +279,17 @@ namespace
 		g_origGetSystemTimeAsFileTime = static_cast<GetSystemTimeAsFileTime_t>(PatchIAT("KERNEL32.dll", "GetSystemTimeAsFileTime", reinterpret_cast<void*>(&Hook_GetSystemTimeAsFileTime)));
 		g_origGetStartupInfoA = static_cast<GetStartupInfoA_t>(PatchIAT("KERNEL32.dll", "GetStartupInfoA", reinterpret_cast<void*>(&Hook_GetStartupInfoA)));
 		g_origGetSystemMetrics = static_cast<GetSystemMetrics_t>(PatchIAT("USER32.dll", "GetSystemMetrics", reinterpret_cast<void*>(&Hook_GetSystemMetrics)));
-		Log("IAT_HOOK GetSystemTimeAsFileTime=%d GetStartupInfoA=%d GetSystemMetrics=%d", g_origGetSystemTimeAsFileTime ? 1 : 0, g_origGetStartupInfoA ? 1 : 0, g_origGetSystemMetrics ? 1 : 0);
+		g_origGetCommandLineA = static_cast<GetCommandLineA_t>(PatchIAT("KERNEL32.dll", "GetCommandLineA", reinterpret_cast<void*>(&Hook_GetCommandLineA)));
+		g_origExitProcess = static_cast<ExitProcess_t>(PatchIAT("KERNEL32.dll", "ExitProcess", reinterpret_cast<void*>(&Hook_ExitProcess)));
+		g_origTerminateProcess = static_cast<TerminateProcess_t>(PatchIAT("KERNEL32.dll", "TerminateProcess", reinterpret_cast<void*>(&Hook_TerminateProcess)));
+		Log("IAT_HOOK GetSystemTimeAsFileTime=%d GetStartupInfoA=%d GetSystemMetrics=%d GetCommandLineA=%d ExitProcess=%d TerminateProcess=%d",
+			g_origGetSystemTimeAsFileTime ? 1 : 0, g_origGetStartupInfoA ? 1 : 0, g_origGetSystemMetrics ? 1 : 0, g_origGetCommandLineA ? 1 : 0,
+			g_origExitProcess ? 1 : 0, g_origTerminateProcess ? 1 : 0);
 		return g_origGetSystemTimeAsFileTime || g_origGetStartupInfoA;
 	}
 }
 
-BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
+BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID a_reserved)
 {
 	if (reason == DLL_PROCESS_ATTACH) {
 		g_self = h;
@@ -241,6 +297,9 @@ BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)
 		OpenLog();
 		AddVectoredExceptionHandler(1, CrashLogger);
 		Log("DllMain attach; import hooks %s", HookImports() ? "installed" : "FAILED");
+	} else if (reason == DLL_PROCESS_DETACH) {
+		// ExitProcess による終了では呼ばれ、TerminateProcess では呼ばれない(どちらで終わったかの手がかり)。
+		Log("DllMain detach (process %s)", a_reserved ? "exiting" : "unloading this DLL");
 	}
 	return TRUE;
 }

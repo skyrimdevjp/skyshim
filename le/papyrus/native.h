@@ -218,11 +218,35 @@ namespace skyshim::le::papyrus
 		}
 	};
 
-	// 登録の省略形。
+	// SKSE 1.7.3 が NoWait を付ける関数(Papyrus*.cpp の SetFunctionFlags)のうち、Skyshim が登録するもの。
+	// NoWait の関数は Papyrus のスレッドでその場で実行され、それ以外はゲームのメインスレッドと同期して実行される。
+	// ゲームの状態(画面、アクター、フォーム)に触る関数を NoWait にすると、メインスレッドと同時に動いて壊れる
+	// (SkyUI の NewGame で UI.GetInt が HUD の画面を描画中に読み、クラッシュした。docs\PROBLEMS.md の問題 57)。
+	inline bool NoWaitLikeSKSE(const char* a_className, const char* a_fnName)
+	{
+		static const char* const kList[][2] = {
+			{ "Form", "RegisterForKey" }, { "Form", "RegisterForMenu" }, { "Form", "RegisterForModEvent" }, { "Form", "SendModEvent" },
+			{ "Form", "UnregisterForAllKeys" }, { "Form", "UnregisterForAllMenus" }, { "Form", "UnregisterForAllModEvents" },
+			{ "Form", "UnregisterForKey" }, { "Form", "UnregisterForMenu" },
+			{ "Input", "GetMappedControl" }, { "Input", "GetMappedKey" },
+			{ "Math", "LeftShift" }, { "Math", "LogicalAnd" }, { "Math", "LogicalNot" }, { "Math", "LogicalOr" }, { "Math", "LogicalXor" }, { "Math", "RightShift" },
+			{ "SKSE", "GetVersion" }, { "SKSE", "GetVersionBeta" }, { "SKSE", "GetVersionMinor" }, { "SKSE", "GetVersionRelease" },
+			{ "Spell", "GetEquipType" },
+			{ "StringUtil", "GetLength" }, { "StringUtil", "Substring" },
+			{ "UI", "InvokeBool" }, { "UI", "InvokeInt" }, { "UI", "InvokeFloat" }, { "UI", "InvokeString" },
+			{ "UI", "InvokeBoolA" }, { "UI", "InvokeIntA" }, { "UI", "InvokeFloatA" }, { "UI", "InvokeStringA" }, { "UI", "IsTextInputEnabled" },
+			{ "Utility", "GetINIBool" }, { "Utility", "GetINIFloat" }, { "Utility", "GetINIInt" }, { "Utility", "GetINIString" },
+		};
+		for (const auto& e : kList)
+			if (std::strcmp(e[0], a_className) == 0 && std::strcmp(e[1], a_fnName) == 0) return true;
+		return false;
+	}
+
+	// 登録の省略形。NoWait の有無は SKSE 1.7.3 と同じにする。
 	template <class Base, class R, class... Args>
-	void Register(VMClassRegistry* a_registry, const char* a_className, const char* a_fnName, R (*a_fn)(Base*, Args...), bool a_noWait = true)
+	void Register(VMClassRegistry* a_registry, const char* a_className, const char* a_fnName, R (*a_fn)(Base*, Args...))
 	{
 		a_registry->RegisterFunction(new Native<Base, R, Args...>(a_fnName, a_className, a_fn, a_registry));
-		if (a_noWait) a_registry->SetFunctionFlags(a_className, a_fnName, VMClassRegistry::kFunctionFlag_NoWait);
+		if (NoWaitLikeSKSE(a_className, a_fnName)) a_registry->SetFunctionFlags(a_className, a_fnName, VMClassRegistry::kFunctionFlag_NoWait);
 	}
 }

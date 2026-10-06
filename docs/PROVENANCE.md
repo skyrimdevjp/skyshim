@@ -94,3 +94,16 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 - Engine Fixes: 同じ取り込み元(上の表)。AE 側の ID とオフセットのうち 11 か所を、1.7.104 の実行ファイルで確かめて直した(ソースに「Skyshim: AE 側は 1.7.104 用」の注記。`docs/BUILD.md` の 10.13)。
   確かめるのに使ったもの: 起動中のゲームから取った 1.7.104 と 1.5.97 の実行ファイルのメモリ(`SKYSHIM_DUMP_IMAGE`。リポジトリには含めない)、ユーザーの Address Library の MOD にある `versionlib-1-6-1170-0.bin` と `versionlib-1-7-104-0.bin`、`tools/ef_verify/` の自作のスクリプト。1.6.1170 の実行ファイルは手元に無い。
 - Bug Fixes SSE: AE 側の ID とオフセットは、作者のリポジトリの `main`(AE 用、プラグインの版 10、コミット `9060187`)の `Addresses.h` と `Shared` の `Addresses.cpp` から(`EvaluateConditions` 34062、移動速度 38019 +0xA6、売買 50951、`GetValue` 15995)。修正の中身は版 6 と同じ 4 つ。ユーザーが作者から得た許可(上の表)の範囲として扱っている。
+
+## LE 版への内蔵(2026-10-06。`docs\BUILD.md` の 10.14)
+
+| 参照元 | 場所 | 使い方 |
+|---|---|---|
+| Crash Fixes v12 のソース(meh321 作。Nexus の mod 72725) | `E:\work\work_skyrim\src\LE\Crash Fixes v12 - Source-72725-12` | 14 個のヘッダーを `le\crashfixes\src\` に、そのまま取り込んだ(ユーザーの指示)。元の `main.cpp` の代わりに `le\crashfixes\crashfixes.cpp` を書いた。ソースにライセンスの表示は無い。配布する前に、作者の許可の確認が要る |
+| Crash Fixes v12 の配布物 | `C:\Users\kaiser\Downloads\Crash Fixes v12 - Beta 4-72725-12.zip` | `CrashFixPlugin.ini` の値を、設定ファイルに無い項目の既定値として `crashfixes.cpp` に書いた |
+| SKSE Plugin Preloader(LE 版、mod 75795 の v3)のソース | `E:\work\work_skyrim\file_se\CDT対応\LE\D3DX9_42 - Source code v3-75795-3` | 動作の確認だけ(`GetCommandLineA` の取り込み表の項目 0x0106B214 に割り込み、`<名前>_preload.txt` の `<名前>.dll` を `LoadLibrary` する)。コードは写さず、`le\preload.cpp` に同じ働きを書いた。SE 版のプリローダーのソース(`E:\work\work_skyrim\src\LE\skse64_plugin_preloader`)は、SE 版の実装(10.7)と同じ考え方であることの確認に使った |
+| SKSE 1.7.3 の `Hooks_Memory.cpp` | SKSE 1.7.3 のソース(上の表) | メモリーの設定の書き換え先(0x00687E87 + 2、0x00A4E6BE + 1)、上限、`SKSE.ini` の項目名。コードは写さず、`le\preload.cpp` に書いた |
+| Load Game CTD Fix(mod 85443)の配布物 | `C:\Users\kaiser\Downloads\Load Game CTD Fix-85443-1 (1).zip` | DLL の名前(`LoadGameFix.dll`)の確認だけ。ソースは無い。働きは、ユーザーが指示した作り(ロードの間だけ 1 コアに固定)で `le\loadgamefix.cpp` に書いた |
+| Bug Fixes v1 のソース(meh321 作。Nexus の mod 76747) | `E:\work\work_skyrim\file_se\CDT対応\LE\Bug Fixes v1 - Source-76747-1` | 7 個のヘッダーを `le\bugfixes\src\` に、そのまま取り込んだ(ユーザーの指示)。元に無い `plugin_header.h` は自作。ソースにライセンスの表示は無い。配布する前に、作者の許可の確認が要る |
+| Bug Fixes v1 の配布物 | `E:\work\work_skyrim\file_se\CDT対応\LE\Bug Fixes v1-76747-1.zip` | `BugFixPlugin.ini` の値を、設定ファイルに無い項目の既定値として `bugfixes.cpp` に書いた。DLL の名前 `BugFixPlugin.dll` |
+| Animation Loading Fix 1.1.0 のソース(mod 98204。Animation Limit Crash Fix を含む) | `E:\work\work_skyrim\file_se\CDT対応\LE\main.cpp`(同じフォルダの `AnimationLoadingFix 1.1.0 - source-98204-1-1-0-1563692722.7z` と同じもの) | 書き換え先(0x00BE6CB8、QueuedPlayer の仮想関数表 0x0107A90C の 0x13 番、0x00651232 の call)と処理の流れ。元は SKSE と別のプラグインの枠組みに依存するので、取り込まずに `le\animfix.cpp` に書き直した。プレイヤーの位置 0x01B2E8E4 は SKSE 1.7.3 の `GameAPI.cpp` の `g_thePlayer` |

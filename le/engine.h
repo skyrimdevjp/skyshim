@@ -10,6 +10,9 @@ namespace skyshim::le::engine
 	void SetDiag(bool a_on);
 	bool Diag();
 
+	// 切り分け用のスイッチ。ログのフォルダ(Documents\My Games\Skyrim\Skyshim)に a_file があるか、環境変数 a_env があれば真。
+	bool SwitchOff(const wchar_t* a_file, const wchar_t* a_env);
+
 	// skyshim.log への出力(Init のあとで使える)。
 	void Log(const char* a_fmt, ...);
 

@@ -95,6 +95,26 @@ namespace skyshim::le::papyrus
 			engine::Log("PAPYRUS_CALL UI_INVOKE menu=%s target=%s argc=%u movie=%d result=%d", a_menu.c_str(), a_target.c_str(), static_cast<unsigned>(a_argc), a_movie ? 1 : 0, a_result ? 1 : 0);
 		}
 
+		// 呼ぶ前の記録(診断のときだけ)。ActionScript の中で落ちたとき、どのメニューのどの関数だったかを残す。
+		void TraceBegin(const std::string& a_menu, const std::string& a_target, const void* a_movie)
+		{
+			if (!engine::Diag()) return;
+			static int s_count = 0;
+			if (s_count++ >= 400) return;
+			engine::Log("UI_INVOKE_BEGIN menu=%s target=%s movie=%p", a_menu.c_str(), a_target.c_str(), a_movie);
+		}
+
+		// 切り分け用: nouiinvoke.txt があれば、Papyrus からの画面の関数の呼び出し(UI.Invoke*)を行わない(失敗として返す)。
+		bool InvokeOff()
+		{
+			static const bool s_off = [] {
+				const bool off = engine::SwitchOff(L"nouiinvoke.txt", L"SKYSHIM_NO_UI_INVOKE");
+				if (off) engine::Log("UI_INVOKE=off (nouiinvoke.txt): UI.Invoke* calls are skipped");
+				return off;
+			}();
+			return s_off;
+		}
+
 		// 数値の引数。
 		void InvokeNumbers(std::string a_menu, std::string a_target, std::vector<double> a_args)
 		{
@@ -102,7 +122,8 @@ namespace skyshim::le::papyrus
 				auto* mv = Movie(m);
 				std::vector<GFxValue> values(args.size());
 				for (std::size_t i = 0; i < args.size(); ++i) values[i].SetNumber(args[i]);
-				const bool ok = mv && mv->Invoke(t.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
+				TraceBegin(m, t, mv);
+				const bool ok = mv && !InvokeOff() && mv->Invoke(t.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
 				TraceInvoke(m, t, values.size(), mv != nullptr, ok);
 			});
 		}
@@ -113,7 +134,8 @@ namespace skyshim::le::papyrus
 				auto* mv = Movie(m);
 				std::vector<GFxValue> values(args.size());
 				for (std::size_t i = 0; i < args.size(); ++i) values[i].SetString(args[i].c_str());
-				const bool ok = mv && mv->Invoke(t.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
+				TraceBegin(m, t, mv);
+				const bool ok = mv && !InvokeOff() && mv->Invoke(t.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
 				TraceInvoke(m, t, values.size(), mv != nullptr, ok);
 			});
 		}
@@ -124,7 +146,8 @@ namespace skyshim::le::papyrus
 			mainthread::Post([a_menu, a_target, a_arg] {
 				auto* mv = Movie(a_menu);
 				GFxValue v(a_arg);
-				const bool ok = mv && mv->Invoke(a_target.c_str(), nullptr, &v, 1);
+				TraceBegin(a_menu, a_target, mv);
+				const bool ok = mv && !InvokeOff() && mv->Invoke(a_target.c_str(), nullptr, &v, 1);
 				TraceInvoke(a_menu, a_target, 1, mv != nullptr, ok);
 			});
 		}
@@ -148,7 +171,8 @@ namespace skyshim::le::papyrus
 				auto* mv = Movie(a_menu);
 				std::vector<GFxValue> values(a_args.size());
 				for (std::size_t i = 0; i < a_args.size(); ++i) values[i].SetBool(a_args[i]);
-				const bool ok = mv && mv->Invoke(a_target.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
+				TraceBegin(a_menu, a_target, mv);
+				const bool ok = mv && !InvokeOff() && mv->Invoke(a_target.c_str(), nullptr, values.empty() ? nullptr : values.data(), static_cast<UInt32>(values.size()));
 				TraceInvoke(a_menu, a_target, values.size(), mv != nullptr, ok);
 			});
 		}

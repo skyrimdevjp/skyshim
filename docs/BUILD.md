@@ -326,7 +326,7 @@ SE/AE との違い:
 | `PLUGIN_DELETE_GAME_HOOK=PASS`、`PLUGIN_DELETE_GAME_HOOK2=PASS` | 0x00677600 + 0x10 と 0x00677890 + 0x73 の call(0x00680350) | 前に `DeleteGame` |
 | `EVENT_HOOK=PASS`(既存) | 0x0069C82F(`PlayerControls` の構築)(`Hooks_Event.cpp`) | 後に `InputLoaded` |
 
-- プリローダー(`d3dx9_42.dll`、SKSE Plugin Preloader)は、Skyshim とは無関係に動く。ゲームのフォルダに置くと、`Data\SKSE\Plugins` の中の「`<名前>_preload`」の目印があるプラグインを、起動の最初に `LoadLibrary` する(DLL の中の文字列から確認)。Skyshim は、そのあとで同じ DLL に `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。
+- プリロード(SKSE Plugin Preloader と同じ働き)は、2026-10-06 から Skyshim LE が自分で行う(10.14)。ゲームのフォルダにプリローダーの `d3dx9_42.dll` が置いてあれば、そちらに任せる。どちらの場合も、Skyshim は、そのあとで同じ DLL に `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。
 
 確認用のプラグイン(`tests\le_plugin\test_plugin.cpp` → `build-le\test_plugins\skyshim_le_test_plugin.dll`):
 
@@ -641,6 +641,101 @@ Bug Fixes SSE(1.7.104): 4 つの修正は同じ。ID とオフセットは、作
 - 起動: `ENGINE_FIXES=PASS`、`BUG_FIXES=PASS (...=1 ...=1 ...=1 ...=1)`。`Skyshim\EngineFixes.log` に「installed ...」が 29 行。
 - 自動の確認(小さい試験用のセル `SKYSHIM_SELFTEST_CELL=qasmoke`、確認用のプラグイン): ゲームの開始、セーブ(co-save)、ロード、終了まで通り、終了コード 0。Engine Fixes の SafeExit が入ったので、前に見た終了時のアクセス違反(ゲーム自身の後始末)は出ない。
 - 確認できていないこと: 広いセル(Riverwood)。この PC のコミットの残り(約 3.5 GB)では、1.7.104 はメインメニューだけで 2.3 GB、小さいセルで 2.8 GB を確保し、残りが 0.1〜0.5 GB になる。Riverwood では、テクスチャの読み込みが「メモリ不足」で失敗し、落ちる(問題 43)。メモリを空けてから、確認し直す必要がある。入れなかった修正、個々の修正の効果、目標のプラグインとの組み合わせも未確認。
+
+### 10.14 LE 版への SKSE Plugin Preloader、Crash Fixes v12、Load Game CTD Fix の内蔵(2026-10-06)
+
+ユーザーの指示(2026-10-06)で、LE の目標のプラグインのうち 3 つを Skyshim LE(`skyshim_le.dll`)に組み込んだ。外部の DLL を置かなくても、同じ働きをする。
+
+起動の順(`le\runtime.cpp`):
+
+1. `DllMain` で、`TESV.exe` の取り込み表の `GetCommandLineA` も差し替える(`IAT_HOOK ... GetCommandLineA=1`)。
+2. C ランタイムの初期化が `GetCommandLineA` を呼んだ最初の 1 回で、`le\preload.cpp` の `preload::Run` を行う。静的な初期化子とゲームのメモリーの初期化より前で、SKSE Plugin Preloader(LE 版、mod 75795 の v3)が同じ項目(0x0106B214)に割り込んで、プリロードする時点と同じ。確かめた順は `WINMAIN_HOOK=PASS from=GetStartupInfoA` → `SKSE_MEMORY=` → `CRASH_FIXES_PRELOAD=` → `skyshim_le runtime ...`(WinMain の前)。
+3. WinMain の前(`engine::Init`)で、Crash Fixes の残りの修正、Load Game CTD Fix の登録、プラグインの読み込み。
+
+`preload::Run` の中身:
+
+| 順 | 内容 | `skyshim.log` の行 |
+|---|---|---|
+| 1 | SKSE のメモリーの設定。SKSE 1.7.3 の `Hooks_Memory.cpp` と同じく、`Data\SKSE\SKSE.ini` の `[Memory]` の `DefaultHeapInitialAllocMB`(上限 1280)と `ScrapHeapSizeMB`(上限 512)を、0x00687E89 と 0x00A4E6BF に書く。書く前に、ゲームの値(512 と 0x10000000)が入っていることを確かめる。値が無ければ書かない | `SKSE_MEMORY=PASS default heap=768MB ...`、`SKSE_MEMORY=vanilla ...`、`SKSE_MEMORY=FAIL (unexpected values ...)` |
+| 2 | 取り込んだ Crash Fixes の、初期化前に入れる修正(`UseOSAllocators`、`OverwriteArrayAllocator`、`CustomMemoryBlock`、`HighFrequencyOSTimer`。元のプラグインが `DllMain` で入れていたもの) | `CRASH_FIXES_PRELOAD=PASS (game initialized=0) applied: ...` |
+| 3 | プリロード。`Data\SKSE\Plugins`(と `SKYSHIM_PLUGIN_DIR`)の「`<名前>_preload.txt`」に対応する `<名前>.dll` を、名前の順に `LoadLibrary` する(LE のプリローダーと同じく、初期化は DLL の `DllMain` が行う。SE 版と違い、`Initialize` は呼ばない) | `PLUGIN_PRELOAD file=... status=loaded`、ゲームのフォルダに `d3dx9_42.dll` があれば `PLUGIN_PRELOAD=skipped (d3dx9_42.dll in the game folder preloads the plugins; ...)` |
+
+- `SKSE_MEMORY` は、Crash Fixes の `WarnSKSEMemoryPatch`(ニューゲームとコンティニューで、既定のヒープが 256 MB 以下なら警告を出す)が前提にしている SKSE の機能なので、一緒に入れた。
+- `noplugins.txt` / `SKYSHIM_NO_PLUGINS` のときは、2 と 3 を行わない(1 は行う)。
+
+Crash Fixes v12(`le\crashfixes\`):
+
+- 出所: `E:\work\work_skyrim\src\LE\Crash Fixes v12 - Source-72725-12`(meh321 作、Nexus の mod 72725 のソース)。`le\crashfixes\src\` の 14 個のヘッダーは、元のファイルのまま(書き換えていない)。元の `main.cpp` の代わりが `le\crashfixes\crashfixes.cpp`(1 つの翻訳単位に、元のヘッダーを全部読み込む作り。元と同じ)。
+- 元との違い:
+  - SKSE プラグインの公開関数と `DllMain` は持たない。`DllMain` で入れていた修正は `crashfixes::Preload`、`SKSEPlugin_Load` で入れていた修正は `crashfixes::Install` が入れる。
+  - 設定ファイル `Data\SKSE\Plugins\CrashFixPlugin.ini` に無い項目は、配布物(`Crash Fixes v12 - Beta 4-72725-12.zip`)の `CrashFixPlugin.ini` の値を使う(元は、項目が無いと -1 = 無効として扱い、設定ファイルが無いと何もしなかった)。設定ファイルがあれば、その値が優先。
+  - SKSE の `PluginAPI.h` から得ていた型の名前(`UInt32` など)は、`crashfixes.cpp` で定義する。
+- 多重の適用の防止: 元と同じく、ゲームの使われていない 1 バイト(0x0112C46E)に印を書く。外部の `CrashFixPlugin.dll` が別に読み込まれても、後から来た方が「2 回読み込まれた」と表示して止まる。
+- 外部の `CrashFixPlugin.dll`: 内蔵が有効なら、プリロードも通常の読み込みもしない(`PLUGIN_PRELOAD file=CrashFixPlugin.dll status=skipped`、`PLUGIN file=CrashFixPlugin.dll status=skipped (built-in Crash Fixes is active)`)。ただし、ゲームのフォルダのプリローダー(`d3dx9_42.dll`)と、外部の `CrashFixPlugin.dll` と `CrashFixPlugin_preload.txt` が揃っている構成では、内蔵を止めて外部に任せる(`CRASH_FIXES=off (d3dx9_42.dll in the game folder preloads the external CrashFixPlugin.dll)`。SE 版の Engine Fixes と同じ扱い)。
+- 止め方: ログのフォルダに `nocrashfixes.txt`、または環境変数 `SKYSHIM_NO_CRASH_FIXES`(`CRASH_FIXES=off`。外部の `CrashFixPlugin.dll` があれば、今までどおり読み込む)。個々の修正は `CrashFixPlugin.ini` で切り替える。
+- 元のプラグインと同じく、メッセージボックスの文を `Data\SKSE\Plugins\CrashFixPluginLog.txt` にも書く(`LogMessageToFile=1`)。ビルドでは、インラインアセンブラーが `ebp` を変える警告(C4731)が出るが、元のコードの作り(ゲームのコードから飛んでくる断片)によるもので、そのままにしている。
+
+Load Game CTD Fix の代わり(`le\loadgamefix.cpp`):
+
+- 外部の `LoadGameFix.dll`(mod 85443)のソースは無い。ユーザーの指示どおり、次の作りにした。
+  1. セーブのロードの開始(`PLUGIN_LOAD_GAME_HOOK` の割り込みの `PreLoadGame` の時点。0x006821C0 + 0xB5 の call の直前)で、`SetProcessAffinityMask` で、プロセスを 1 つのコア(いまのマスクのうち最も下のビット。普通は `0x00000001`)に固定する。
+  2. ロード画面(`Loading Menu`)が閉じたら(メニューの開閉の受け口)、元のマスクに戻す。`PostLoadGame` の時点でロード画面が開いていなければ(失敗など)、そこで戻す(1 コアのまま残らないように)。`LOAD_GAME_FIX post load (ok=1, Loading Menu open=1)` の行で、ロード画面が開いた状態でロードが終わったかが分かる(`open=0` が続くなら、固定はセーブの読み取りの間だけになっている。順序はゲームの中で未確認)。
+- ロードのメッセージ用の割り込みは、プラグインの DLL が 1 つも無くても設置する(内部の受け口があるため)。
+- ドアの移動などのロード画面では、固定しない(セーブのロードだけ)。
+- 戻すときは、ロードの前のプロセスのマスクを書く。ゲームがスレッドごとに付けたマスクがあれば、それは失われる(`SetProcessAffinityMask` の仕様)。
+- 外部の `LoadGameFix.dll` は、内蔵が有効なら読み込まない(`PLUGIN file=LoadGameFix.dll status=skipped`)。
+- 止め方: ログのフォルダに `noloadgamefix.txt`、または環境変数 `SKYSHIM_NO_LOAD_GAME_FIX`(`LOAD_GAME_FIX=off`)。
+- `skyshim.log` の行: `LOAD_GAME_FIX=on (...)`、`LOAD_GAME_FIX pinned to 00000001 (was ...)`、`LOAD_GAME_FIX restored ... (Loading Menu closed)`。
+
+確認(2026-10-06、`E:\work\work_skyrim\skyrimLE` から `build-le\skyshim_loader_le.exe` で直接起動。プラグインの DLL なし。ゲームのフォルダにはプリローダーの `d3dx9_42.dll` がある):
+
+- `IAT_HOOK ... GetCommandLineA=1`、`SKSE_MEMORY=PASS default heap=768MB`(ゲームの `Data\SKSE\skse.ini` の値)、`CRASH_FIXES_PRELOAD=PASS (game initialized=0) applied: (none)`(既定では初期化前の修正は全部無効)、`CRASH_FIXES=PASS (40 options)`、`LOAD_GAME_FIX=on`、メッセージ用の割り込み 6 か所 `PASS`、メインメニューの `DataLoaded` まで進み、ゲームは応答していた。Crash Fixes のメッセージボックスは出なかった(`CrashFixPluginLog.txt` も作られていない)。
+- 初期化前の修正: 一時的に `Data\SKSE\Plugins\CrashFixPlugin.ini` に `UseOSAllocators=1`、`OverwriteArrayAllocator=1`、`HighFrequencyOSTimer=1` を書いて起動し、`CRASH_FIXES_PRELOAD=PASS ... applied: UseOSAllocators OverwriteArrayAllocator HighFrequencyOSTimer` のあと、メインメニューの `DataLoaded` まで進んだ(確認のあと、ini と作られたフォルダは消した)。
+  - 最初は、元のプラグインと同じ警告「`UseOSAllocators recommends to set ReduceSystemMemoryUsage=true in enblocal.ini`」のメッセージボックス(このゲームのフォルダの `enblocal.ini` は `false`)で、起動が止まって見えた。ボックスを閉じるまで進まないのは元と同じ動作で、`WarnBadENB=0` で消える。
+- 確かめていないこと: セーブのロードでの 1 コアへの固定と解除(ゲームの中での操作が要る)、Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード(このゲームのフォルダには置いてあるため)。
+
+### 10.15 LE 版への Bug Fixes v1 と Animation Limit Crash Fix の内蔵(2026-10-06)
+
+ユーザーの指示(2026-10-06)で、LE の目標のプラグインのうち、さらに 2 つを組み込んだ。どちらも、SKSE がプラグインを読み込むのと同じ時点(`engine::Init` の、Crash Fixes の残りの修正のあと、プラグインの読み込みの前)に入れる。
+
+Bug Fixes v1(`le\bugfixes\`):
+
+- 出所: `E:\work\work_skyrim\file_se\CDT対応\LE\Bug Fixes v1 - Source-76747-1`(meh321 作、mod 76747)。7 個のヘッダーは元のまま。元のソースに無かった `plugin_header.h`(割り込みのマクロ `START_ASM` / `END_ASM` と、`WriteJump`、`WriteMemory`)は自作した。マクロの書き方は、同じ作者の Crash Fixes の `Tools.h` の `START_ASM_` / `END_ASM_` と同じ。
+- 元のヘッダーは、`ini`、`WriteMemory` などのグローバルな名前を定義し、取り込んだ Crash Fixes と名前がぶつかるので、`bugfixes.cpp` で名前空間 `skyshim_le_bugfixes_src` の中に読み込む。
+- 修正(設定ファイル `Data\SKSE\Plugins\BugFixPlugin.ini` の `[Patch]`。ファイルに無い項目は、配布物の値):
+
+| 項目 | 既定 | 内容 | 書き換え先 |
+|---|---|---|---|
+| `FixPerkDoubleApply` | 1 | セーブを初めてロードしたとき、近くのアクターにパークが 2 回付く問題 | 0x006A27D3、0x00550973、0x006A440B、0x0054F48E、0x007212A4 に jmp |
+| `FixVerticalLookSensitivity` | 1 | 縦の視点の感度がフレームレートに左右される問題 | 0x008404A5、0x00838FD8、0x0083B148 に jmp |
+| `FixLipSync` | 1 | 口の動きと音声のずれ | 0x00483CBF を `EB`(jmp)に |
+| `FixSlowtimeCamera` | 1 | スロータイムのとき、カメラの操作が遅くなる | 5 か所の時間の参照を、実時間(0x01B4ADE4)に |
+| `CapHavokFPS` | 0 | 物理の更新を 60 FPS に抑える(元でも既定は無効) | 0x00D0DB50 に jmp |
+
+- 外部の `BugFixPlugin.dll` は、内蔵が有効なら読み込まない(`PLUGIN file=BugFixPlugin.dll status=skipped`)。
+- 止め方: ログのフォルダに `nobugfixes.txt`、または環境変数 `SKYSHIM_NO_BUG_FIXES`(SE 版の Bug Fixes SSE と同じ名前)。
+- `skyshim.log` の行: `BUG_FIXES=PASS (built-in Bug Fixes v1) applied: ...`。
+
+Animation Limit Crash Fix(`le\animfix.cpp`):
+
+- 渡されたソース(`E:\work\work_skyrim\file_se\CDT対応\LE\main.cpp`)は、Animation Loading Fix 1.1.0(mod 98204)のもの。1.1.0 で、アニメーションの数の上限によるクラッシュの修正(Animation Limit Crash Fix と同じ内容)が加わっている。両方を入れる。
+- 元は、SKSE と別のプラグインの枠組み(`SKSEPlugin` クラス、`DEFINE_MEMBER_FN` など)に依存するので、取り込まずに、同じ書き換えを書き直した。元と違い、書き換える前に値を確かめ、違えばその修正は入れない。
+
+| 修正 | 内容 | 書き換え先と確認 |
+|---|---|---|
+| 数の上限 | アニメーションの数(16 ビット)を、符号付き(movsx)でなく符号なし(movzx)で読む | 0x00BE6CB7 の `0F BF` を `0F B7` に。`0F BF` でなければ書かない |
+| 読み込みの順序 | プレイヤーの読み込みが予約されたあと、ほかのアクターの最初のアニメーションの読み込みを、プレイヤーの分が終わるまで待たせる(1 ms ずつ、最大 10000 回) | QueuedPlayer の仮想関数表(0x0107A90C)の 0x13 番(元の値が `TESV.exe` の中を指すことを確かめる)と、0x00651232 の call(飛び先が 0x00650D20 であることを確かめる) |
+
+- 待った場合は `ANIM_FIX waited <回数> ms for the player's animations` を出す。
+- 外部の `AnimationLoadingFix.dll` は、内蔵が有効なら読み込まない(元の DLL の名前は、配布物が無いので推定)。
+- 止め方: ログのフォルダに `noanimfix.txt`、または環境変数 `SKYSHIM_NO_ANIM_FIX`。
+- `skyshim.log` の行: `ANIM_FIX_LOAD_HOOK=PASS site=00651232 original=00650D20`、`ANIM_FIX=PASS (built-in Animation Loading Fix 1.1.0; limit=1 loading=1)`。
+
+確認(2026-10-06、`skyrimLE` から直接起動。外部のプラグインなし):
+
+- `BUG_FIXES=PASS ... applied: FixPerkDoubleApply FixVerticalLookSensitivity FixLipSync FixSlowtimeCamera`、`ANIM_FIX=PASS`、メインメニューの `DataLoaded` まで進み、ゲームは応答していた。
+- 動いているゲームのメモリを読み、書き換えを確かめた: Bug Fixes の 8 か所は `E9`(skyshim_le.dll への jmp)、0x00483CBF は `EB`、0x0083FE92 は 0x01B4ADE4 を指す、0x00D0DB50 は元のまま(`CapHavokFPS=0`)、0x00BE6CB7 は `0F B7`、0x00651232 は skyshim_le.dll への call、仮想関数表の 0x13 番は skyshim_le.dll の関数。
+- 確かめていないこと: 各修正の効果(ゲームの中での操作が要る)、読み込みの順序の修正で実際に待つ場面。
 
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 

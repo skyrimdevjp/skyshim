@@ -650,3 +650,29 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - SE/AE events: PersistHandle on new/restored registrations, ReleaseHandle on unregister/revert (as SKSE). Persistence test still passes.
 - Papyrus: Substring treats len <= 0 as "to the end" (declaration default changed to 0 like SKSE, SE .pex rebuilt; LE .pex not rebuilt);
   RightShift is a logical (unsigned) shift, >= 32 or negative gives 0. SE/AE and LE.
+
+## LE: built-in Plugin Preloader, Crash Fixes v12, Load Game CTD Fix (2026-10-06)
+- le/preload.cpp, run from a GetCommandLineA IAT hook (CRT init, before static initializers; same point as the LE preloader d3dx9_42.dll):
+  SKSE.ini [Memory] heap sizes (as SKSE 1.7.3 Hooks_Memory, values checked before writing), Crash Fixes pre-apply options,
+  then LoadLibrary of every <name>.dll that has <name>_preload.txt (skipped when d3dx9_42.dll sits in the game folder).
+- le/crashfixes: Crash Fixes v12 headers copied unchanged; crashfixes.cpp replaces main.cpp. Missing ini keys fall back to the
+  shipped CrashFixPlugin.ini values. External CrashFixPlugin.dll is skipped while the built-in one is active (nocrashfixes.txt to stop).
+- le/loadgamefix.cpp: PreLoadGame -> SetProcessAffinityMask(lowest core); Loading Menu close (or failed load) -> restore.
+  Message hooks are now installed even without plugin DLLs. External LoadGameFix.dll skipped (noloadgamefix.txt to stop).
+- Verified: direct start from skyrimLE to the main menu (SKSE_MEMORY=PASS 768MB, CRASH_FIXES_PRELOAD/CRASH_FIXES=PASS, LOAD_GAME_FIX=on),
+  also with UseOSAllocators/OverwriteArrayAllocator/HighFrequencyOSTimer=1. Not verified: save load (affinity pin/restore), fix effects.
+
+## LE: built-in Bug Fixes v1 and Animation Loading Fix 1.1.0 (2026-10-06)
+- le/bugfixes: Bug Fixes v1 headers copied unchanged (inside namespace skyshim_le_bugfixes_src to avoid clashing with Crash Fixes globals);
+  own plugin_header.h (START_ASM/END_ASM, WriteJump, WriteMemory). Missing ini keys fall back to the shipped BugFixPlugin.ini
+  (all on except CapHavokFPS=0). External BugFixPlugin.dll skipped (nobugfixes.txt to stop).
+- le/animfix.cpp: rewrite of AnimationLoadingFix 1.1.0 (includes the animation limit fix): movsx->movzx at 0x00BE6CB7, QueuedPlayer vtable
+  slot 0x13 and call at 0x00651232 (player animation load ordering). Values checked before writing. noanimfix.txt to stop.
+- Verified: start to the main menu; BUG_FIXES=PASS (4 fixes), ANIM_FIX=PASS; patched bytes read back from the running process.
+
+## LE: SkyUI NewGame crash fixed (2026-10-06, problem 57)
+- Cause: le/game/scaleform.h declared only the array Invoke, so it was called as vtable slot 22, which is the variadic
+  Invoke(name, result, fmt, ...) (0x00971E30, this on the stack). The array Invoke is slot 23 (0x00972F70). Every UI.Invoke* failed or crashed.
+- Fix: declare InvokeFormat (22) and Invoke (23) explicitly. Papyrus NoWait flags now match SKSE 1.7.3 (NoWaitLikeSKSE in native.h).
+  Added PROCESS_EXIT logging and isolation switches (noscaleforminject/notranslations/noextenddata/nouiinvoke.txt).
+- Verified by the user in MO2 with SkyUI + Alternate Start and all built-in fixes: NewGame, widgets, MCM, save, item menus; 31 UI invokes succeeded.

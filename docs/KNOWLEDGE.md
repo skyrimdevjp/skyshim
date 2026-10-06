@@ -21,7 +21,7 @@
 |---|---|---|---|
 | SkyUI が動く(MCM、インベントリ、お気に入り、魔法、クラフト、マップなど) | ユーザーが画面で確認 | ユーザーが画面で確認 | ユーザーが「起動と動作を確認」(どの画面かの内訳は聞いていない) |
 | SKSE プラグインの読み込み | 実装。目標のプラグインで確認 | 実装。確認用のプラグインだけで確認 | 実装。確認用のプラグインだけで確認 |
-| プリロード(`<名前>_preload.txt` と `Initialize`) | 実装・確認 | 実装・確認(確認用のプラグイン) | 無し(LE はゲームのフォルダの `d3dx9_42.dll` が行う) |
+| プリロード(`<名前>_preload.txt` と `Initialize`) | 実装・確認 | 実装・確認(確認用のプラグイン) | 実装(2026-10-06。`LoadLibrary` だけ。ゲームのフォルダに `d3dx9_42.dll` があればそちらに任せる。`docs\LE.md`) |
 | SKSE と同じ時点のメッセージ(9 種類) | 実装・確認 | 実装・確認(確認用のプラグイン) | 実装。セーブ・ロード・ニューゲーム・削除は、ゲームの中では未確認 |
 | co-save(`.skse`) | 実装・確認 | 実装・確認(確認用のプラグイン) | **未実装** |
 | クラッシュの記録(`crash-<日時>.log`) | 内蔵・確認 | 内蔵・確認 | 無し(`skyshim.log` の 1 行の記録だけ) |
@@ -48,7 +48,9 @@
 
 ### LE(1.9.32)
 
-- 6 個とも**未確認**。DLL がこの PC に無い(ゲームのフォルダにプリローダーの `d3dx9_42.dll` があるだけ)。プラグインを読み込む仕組みは、確認用のプラグインで動いている。
+- 2026-10-06: SKSE Plugin Preloader、Crash Fixes v12、Load Game CTD Fix の 3 つを、Skyshim LE に内蔵した(`docs\BUILD.md` の 10.14)。起動してメインメニューまで進むことを確認。セーブのロードでの動作(Load Game CTD Fix の 1 コアへの固定と解除)と、各修正の効果は未確認。
+- 2026-10-06: Bug Fixes v1 と Animation Limit Crash Fix(Animation Loading Fix 1.1.0 のソースから)も内蔵した(`docs\BUILD.md` の 10.15)。書き換えが入ったことは、ゲームのメモリを読んで確認。効果は未確認。
+- 残りの Hyperion Suite V5 は**未確認**。DLL がこの PC に無い。プラグインを読み込む仕組みは、確認用のプラグインで動いている。LE 版の全体は `docs\LE.md`。
 
 ## 4. 残っている問題(未解決のもの、すべて)
 
@@ -129,7 +131,8 @@
 
 ### 5.3 LE(1.9.32)
 
-- 目標のプラグイン 6 個(DLL が無い)。
+- 目標のプラグインのうち、外部の DLL のままの 3 個(DLL が無い)。
+- 内蔵した 3 つ(10.14): セーブのロードでの 1 コアへの固定と解除、Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード。
 - セーブ、ロード、ニューゲーム、セーブの削除のメッセージが、ゲームの中で届くか(割り込みの設置は 6 か所とも `PASS`)。
 - 問題 38 が、Skyshim なしでも起きるか。
 - 今日(2026-10-05)の変更のあとの起動(LE のソースは変えていない。ビルドが通ることだけ確認)。
@@ -199,7 +202,10 @@
 |---|---|
 | `noplugins.txt`(ログのフォルダ) / `SKYSHIM_NO_PLUGINS` | 外部のプラグインを読み込まない(内蔵の Engine Fixes と Bug Fixes は動く) |
 | `noenginefixes.txt` / `SKYSHIM_NO_ENGINE_FIXES` | 内蔵の Engine Fixes を止める(外部の `EngineFixes.dll` があれば読み込む) |
-| `nobugfixes.txt` / `SKYSHIM_NO_BUG_FIXES` | 内蔵の Bug Fixes SSE を止める(外部の `BugFixesSSE.dll` があれば読み込む) |
+| `nobugfixes.txt` / `SKYSHIM_NO_BUG_FIXES` | 内蔵の Bug Fixes SSE(LE では Bug Fixes v1)を止める(外部の `BugFixesSSE.dll`、LE では `BugFixPlugin.dll` があれば読み込む) |
+| `noanimfix.txt` / `SKYSHIM_NO_ANIM_FIX` | LE: 内蔵の Animation Limit Crash Fix(Animation Loading Fix 1.1.0)を止める |
+| `nocrashfixes.txt` / `SKYSHIM_NO_CRASH_FIXES` | LE: 内蔵の Crash Fixes v12 を止める(外部の `CrashFixPlugin.dll` があれば読み込む) |
+| `noloadgamefix.txt` / `SKYSHIM_NO_LOAD_GAME_FIX` | LE: 内蔵の Load Game CTD Fix(ロード中の 1 コアへの固定)を止める(外部の `LoadGameFix.dll` があれば読み込む) |
 | `diag.txt` / `SKYSHIM_DIAG` | 診断行を出す(`BUG_FIXES_DIAG` など) |
 | `SKYSHIM_PLUGIN_DIR` | 追加で探すプラグインのフォルダ(MO2 を使わない確認用。`.pdb` も探す) |
 | `SKYSHIM_SELFTEST`(`1` / `crash`) | 自動の確認 / わざとクラッシュさせる確認 |
@@ -230,6 +236,10 @@
 | CommonLibSSE-NG(MIT のスナップショット) | MIT | `third_party` に含める。GPL になったあとの版からは写さない |
 | SSE Engine Fixes 7.0.20 | MIT | ソースを取り込み、ライセンス文を付ける |
 | Bug Fixes SSE | 表示なし | 作者の許可を得て取り込み(ユーザーが確認)。README に作者名と許可を書く |
+| Crash Fixes v12(LE、meh321) | 表示なし | ユーザーの指示(2026-10-06)でソースを `le\crashfixes\src` に取り込み(ファイルは元のまま)。配布するなら、作者の許可の確認が要る(Bug Fixes SSE と同じ扱い) |
+| Bug Fixes v1(LE、meh321) | 表示なし | ユーザーの指示(2026-10-06)でソースを `le\bugfixes\src` に取り込み(`plugin_header.h` だけ自作)。配布するなら、作者の許可の確認が要る |
+| Animation Loading Fix 1.1.0(LE) | 表示なし | コードは写さず、同じ書き換えを `le\animfix.cpp` に書き直した |
+| SKSE Plugin Preloader(LE)、Load Game CTD Fix | 表示なし / ソース無し | コードは写さず、同じ働きを自作(`le\preload.cpp`、`le\loadgamefix.cpp`) |
 | Crash Logger SSE | GPL-3.0 以降 | コードは写さない。同等の機能を自作。配布物には普段は入れない |
 | SSE Display Tweaks | MIT | DLL のまま同梱 |
 | SKSE / SKSE64 | 独自 | 動作と配置の参照だけ。コードは写さない |
@@ -247,7 +257,7 @@
 
 ## 11. 文書の所在と、古くなっている記述
 
-- `STATUS.md`(英語の作業記録、時系列)、`docs\BUILD.md`(手順と確認の結果。10 章がプラグイン、10.10 クラッシュの記録、10.11 Engine Fixes、10.12 Bug Fixes、10.13 AE、11 章が配布物)、`docs\PROBLEMS.md`(問題 1〜45。`E:\work\work_skyrim\独自SKSE\問題.md` と同じ内容)、`docs\PROVENANCE.md`(出所)。
+- `STATUS.md`(英語の作業記録、時系列)、`docs\BUILD.md`(手順と確認の結果。10 章がプラグイン、10.10 クラッシュの記録、10.11 Engine Fixes、10.12 Bug Fixes、10.13 AE、11 章が配布物)、`docs\PROBLEMS.md`(問題 1〜45。`E:\work\work_skyrim\独自SKSE\問題.md` と同じ内容)、`docs\PROVENANCE.md`(出所)、`docs\LE.md`(LE 版の説明。組み込んだもの、使い方、確認の状態)。
 - 古くなっている所(直していない):
   - `docs\BUILD.md` の 7 章: 「1.7.104 は実機で未確認」「AE 版ではメインスレッドのフックを付けない」「仮の実装の一覧」は、初期の記述のまま。いまは 1.7.104 も確認ずみで、フックも付く。
   - `docs\BUILD.md` の 10.9 の表: Engine Fixes の取り込みを「数日の作業」としているが、実際は合わない所が少なかった(同じ節の末尾に追記あり)。
