@@ -314,7 +314,7 @@ LE 版は、SKSE 1.7.3 の `PluginAPI.h` と同じ配置で、SKSE 1.7.3 と同�
 SE/AE との違い:
 
 - `SKSEPlugin_Query` と `SKSEPlugin_Load` を呼ぶ。プラグインには、SKSE 1.7.3(`0x01070030`、リリース番号 48)、ゲーム 1.9.32.0(`0x09200000`)と知らせる。
-- 渡す機能は、SKSE 1.7.3 と同じ 5 種類(Scaleform、Papyrus、Serialization、Task、Messaging)。トランポリンと Object は、SKSE 1.7.3 に無い。実装の状態は 10.3 の表と同じ(Serialization は未実装、`RegisterForInventory` は呼ばない、イベントの送り元は MOD イベントだけ)。
+- 渡す機能は、SKSE 1.7.3 と同じ 5 種類(Scaleform、Papyrus、Serialization、Task、Messaging)。トランポリンと Object は、SKSE 1.7.3 に無い。実装の状態は 10.3 の表と同じ(Serialization は 2026-10-07 に実装。10.17。`RegisterForInventory` は呼ばない、イベントの送り元は MOD イベントだけ)。
 - メッセージは、SKSE と同じ時点で、すべて送る。`Data\SKSE\Plugins` に DLL が 1 つでもあると、プラグインを読み込む前に、次の割り込みを設置する(プラグインが同じ場所に割り込んでも、つながるようにするため)。
 
 | `skyshim.log` の行 | 割り込み先(SKSE 1.7.3 の参照元) | 送るメッセージ |
@@ -738,6 +738,62 @@ Animation Limit Crash Fix(`le\animfix.cpp`):
 - 動いているゲームのメモリを読み、書き換えを確かめた: Bug Fixes の 8 か所は `E9`(skyshim_le.dll への jmp)、0x00483CBF は `EB`、0x0083FE92 は 0x01B4ADE4 を指す、0x00D0DB50 は元のまま(`CapHavokFPS=0`)、0x00BE6CB7 は `0F B7`、0x00651232 は skyshim_le.dll への call、仮想関数表の 0x13 番は skyshim_le.dll の関数。
 - 確かめていないこと: 各修正の効果(ゲームの中での操作が要る)、読み込みの順序の修正で実際に待つ場面。
 
+### 10.16 LE 版の割り当ての切り替え(Hyperion Suite V5 と同じ働き、2026-10-07)
+
+Hyperion Suite V5(Nexus の Skyrim LE の mod 121019)は、SKSE Plugin Preloader を使って、ゲームのヒープを別の割り当て(Windows の malloc、TBB malloc、mimalloc)に差し替える。この PC には配布物もソースも無いので、同じ働きを自作した。
+
+- 仕組み: 内蔵の Crash Fixes の `UseOSAllocators=1`(ゲームのヒープを OS の割り当てに差し替える)は、`malloc`、`free`、`realloc`、`_aligned_malloc`、`_aligned_free`、`_aligned_realloc` だけで割り当てる。`le\crashfixes\crashfixes.cpp` は、元のソースを取り込む前にこれらの名前(と、`free` と組になる `_strdup`)をマクロで `le\crashfixes\heap_backend.cpp` の関数に置き換える。元のソースのファイルは書き換えない。標準のヘッダーは先に読み込んでおき、宣言は置き換えない。
+- 選び方: `Data\SKSE\Plugins\CrashFixPlugin.ini` の `[Patch]` に `Allocator=0`(Windows の CRT。元の Crash Fixes と同じ。既定)、`1`(TBB の scalable_malloc)、`2`(mimalloc)。環境変数 `SKYSHIM_ALLOCATOR` が優先。1 か 2 のときは `UseOSAllocators` も有効にする。`skyshim.log` に `HEAP_ALLOCATOR=<名前> (Allocator=<値>, UseOSAllocators=<値>)`。
+- 使う側は、最初の割り当ての前に 1 回だけ決め、そのあとは変えない(別の側で取った領域を解放すると壊れるため)。
+- 内蔵の Crash Fixes を止めている(`nocrashfixes.txt`)ときは、切り替えも働かない。
+- `UseOSAllocators` が有効で、`enblocal.ini` の `ReduceSystemMemoryUsage` が `false` だと、Crash Fixes が警告のメッセージボックスを出す(元と同じ。`WarnBadENB=0` で止まる)。2026-10-07 にユーザーが `skyrimLE\enblocal.ini` を `true` にした(ENB の本体 `d3d9.dll` は置いていないので、動作には効かない)。
+- 依存: 32 ビットの静的ライブラリ(mimalloc 3.2.8、TBB 2022.3.0 の tbbmalloc)。リポジトリの外の vcpkg で `build-le\deps` に入れる(PowerShell から、vcvars の環境で。vcvars は Visual Studio の別の vcpkg を先に置くので、絶対パスで呼ぶ):
+
+```
+set VCPKG_ROOT=E:\work\work_skyrim\src\SE\skse\vcpkg
+"%VCPKG_ROOT%\vcpkg.exe" install mimalloc tbb --triplet x86-windows-static-md --classic --vcpkg-root "%VCPKG_ROOT%" --x-install-root="<リポジトリ>\build-le\deps"
+```
+
+  `le\CMakeLists.txt` は、`build-le\deps\x86-windows-static-md` に `mimalloc.h` と `tbb\scalable_allocator.h` が無いと、設定の時点で止まる。TBB のヘッダーの自動のリンク(`tbb12.lib`)は `__TBB_NO_IMPLICIT_LINKAGE` で止め、`tbbmalloc.lib` だけをリンクする。
+- 確認(2026-10-07、`skyrimLE` から直接起動。メインメニューの読み込み `DataLoaded` まで進んだら強制終了): `SKYSHIM_ALLOCATOR=2` で `HEAP_ALLOCATOR=mimalloc (Allocator=2, UseOSAllocators=1)`、`=1` で `tbb`、指定なしで `crt (Allocator=0, UseOSAllocators=0)`。どれも例外なし。
+- 確かめていないこと: ゲームの中(セーブのロード、長く遊んだとき)の安定性と、メモリの使い方や引っかかりの違い。Hyperion Suite の 4 つ目の割り当て(Nexus の説明に 4 つとある)は、名前が分からないので入れていない。
+
+### 10.17 LE 版のセーブへの保存(co-save、2026-10-07)
+
+`le\plugins\serialization.cpp`(SE 版の `src\plugins\serialization.cpp` を、CommonLib を使わずに LE 用に書き直したもの)。
+
+- プラグインに渡す `SKSESerializationInterface` は、SKSE 1.7.3 の `PluginAPI.h` と同じ配置(版 4)。`SetUniqueID`、初期化・保存・読み込み・フォームの削除の関数の登録、`WriteRecord` / `OpenRecord` / `WriteRecordData` / `GetNextRecordInfo` / `ReadRecordData` / `ResolveHandle` / `ResolveFormId` のすべてが動く(以前は登録を受けるだけで、何もしなかった)。
+- ファイル: `<Documents>\My Games\Skyrim\` + INI の `sLocalSavePath`(既定は `Saves\`)に、セーブと同じ名前で拡張子 `.skse`。形式は SKSE 1.7.3 と同じ(`'SKSE'` のヘッダー、プラグインごとの節、チャンク)。識別番号 0(SKSE 本体の領域)に、読み込まれているプラグインの一覧 `'MODS'`(個数 1 バイト、名前の長さ 2 バイト + 名前)を書き、ロード順が変わったときの `ResolveFormId` / `ResolveHandle` に使う(SKSE 1.7.3 の `SaveModList` と同じ形)。LE には軽量プラグインが無いので、SE 版の `'PLGN'` は使わない。
+- 時点は SKSE 1.7.3 と同じ(SE 版と違い、ゲームの処理の途中)。Papyrus の VM のデータの保存・読み込み・初期化の直後に割り込む(`Hooks_Papyrus.cpp` と同じ場所)。セーブの名前は、セーブとロードの割り込み(10.4 の `PLUGIN_SAVE_GAME_HOOK`、`PLUGIN_LOAD_GAME_HOOK`)で、その間だけ設定する。ニューゲームの前にも初期化する(SE 版と同じ)。セーブが消えたら、同じ名前の `.skse` も消す。
+
+| 割り込み | 場所(call) | 元の飛び先 | 役目 |
+|---|---|---|---|
+| `PLUGIN_COSAVE_REVERT_HOOK` / `_HOOK2` | 0x008D6990 + 0x17 / 0x008D6D00 + 0x116 | 0x008D5DF0(VM のデータの初期化) | 直後に、各プラグインと Skyshim の初期化 |
+| `PLUGIN_COSAVE_SAVE_HOOK` | 0x008D3750 + 0x101 | 0x008CD8F0(VM のデータの保存) | 直後に `.skse` を書く |
+| `PLUGIN_COSAVE_LOAD_HOOK` | 0x008D69C0 + 0x1B9 | 0x008D3DB0(VM のデータの読み込み) | 直後に `.skse` を読む |
+| `PLUGIN_FORM_DELETE_HOOK` | 0x008D6550 + 0x2A | 0x008D4C40(フォームの削除の後始末) | 直後に、Skyshim のイベントの登録を消し、`SetFormDeleteCallback` の関数を呼ぶ |
+
+- これらとメッセージ用の割り込みは、プラグインの DLL が無くても設置する(Skyshim 自身のイベントの登録も co-save に入るため)。
+- Skyshim 自身のデータ: Papyrus のイベントの登録(メニュー、キー、MOD イベント)を、識別番号 0 に `'SKMR'`、`'SKKR'`、`'SKME'`(版 1。SE 版と同じ形式)で書き、ロードで戻す(ロード順が変わっていれば直し、元の esp が無くなった登録は捨てる)。ロードとニューゲームの前に消す(保持も解放する)。フォームが消えたら、その登録を消す。
+- 保存するものが無いとき(保存の関数を登録したプラグインも、イベントの登録も無い)は `.skse` を作らず、同じ名前の古い `.skse` があれば消す(問題 44 と同じ)。
+- SKSE 1.7.3 との互換: SKSE が作った `.skse` は読める(プラグインの節と `'MODS'`)。ただし、SKSE 本体のイベントの登録(`'MENR'`、`'KEYR'`、`'MCBR'` など)は形式が違うので読まない(SkyUI などは、ロードのたびに登録し直すので、通常は困らない)。Skyshim が作った `.skse` を SKSE が読むと、`'SKMR'` などは SKSE が知らない記録として読み飛ばす。
+
+診断行(`skyshim.log`):
+
+| 行 | 意味 |
+|---|---|
+| `PLUGIN_COSAVE_HOOKS=PASS` | 上の 5 か所の割り込みを設置した |
+| `PLUGIN_COSAVE_SAVE=PASS <名前>.skse (sections=<数>)` | `.skse` を書いた。`=none (removed the stale ...)` は、保存するものが無く、古い `.skse` を消した |
+| `PLUGIN_COSAVE_LOAD=PASS <名前>.skse (sections=<数>, saved mods=<数>)` | `.skse` を読んだ。`=none` は、そのセーブに `.skse` が無い |
+| `PLUGIN_COSAVE_DELETE <名前>.skse` | セーブと一緒に `.skse` を消した |
+| `EVENT_REGS_SAVED menus=… keys=… modevents=…` / `EVENT_REGS_LOADED <種類> restored=<数>` | イベントの登録を保存した / 戻した |
+
+確認用のプラグイン(`tests\le_plugin`)も、co-save を使うようにした(識別番号 `'SKTP'`。セーブのたびに数を 1 つ増やして `'TCNT'` に書き、プレイヤーのフォーム ID を `'TFRM'` に書く。ロードで読んだ値と `ResolveFormId` の結果を `skyshim_test_plugin.log` の `COSAVE ...` に出す)。
+
+確認(2026-10-07):
+
+- ビルド(LE、32 ビット)が通る。ゲームのフォルダからの直接の起動(確認用のプラグインあり)で、5 か所の割り込みがすべて `PASS`、確認用のプラグインが版 4 の `Serialization` を受け取り、関数を登録した(`COSAVE callbacks registered uid=534B5450`)。
+- まだ: ゲームの中でのセーブ・ロード(LE には自動の確認が無い)。ユーザーの確認が要る(セーブ → `.skse` ができる、ロード → `PLUGIN_COSAVE_LOAD=PASS`、MCM のキーの登録などがロードのあとも効く、セーブの削除で `.skse` も消える)。
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。

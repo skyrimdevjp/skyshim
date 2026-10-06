@@ -9,8 +9,14 @@ namespace skyshim::le::game { class VMClassRegistry; class GFxMovieView; class G
 namespace skyshim::le::plugins
 {
 	// プラグインを読み込む。WinMain の前に、Skyshim の割り込みを設置したあとで 1 回だけ呼ぶ(SKSE と同じ時点)。
-	// DLL が 1 つでもあれば、先にメッセージ用の割り込み(データの読み込み、セーブ、ロード、ニューゲーム、セーブの削除)を設置する。
+	// 先に、メッセージ用の割り込み(データの読み込み、セーブ、ロード、ニューゲーム、セーブの削除)と、
+	// co-save 用の割り込み(Papyrus のデータの保存・読み込み・初期化、フォームの削除)を設置する。
+	// co-save には Skyshim 自身のイベントの登録も入るので、プラグインの DLL が無くても設置する。
 	void LoadAll(void (*a_log)(const char*, ...));
+
+	// Skyshim の中の機能が、フォームの削除(Papyrus の後始末の直後)を受け取る。LoadAll の前に登録する。
+	using FormDeleteListener = void (*)(std::uint64_t a_handle);
+	void AddFormDeleteListener(FormDeleteListener a_listener);
 
 	// Skyshim の中の機能(取り込んだ修正)が、プラグインと同じメッセージを受け取る。LoadAll の前に登録する。
 	// 登録があれば、プラグインの DLL が 1 つも無くても、メッセージ用の割り込みを設置する。a_type は SKSE の番号。

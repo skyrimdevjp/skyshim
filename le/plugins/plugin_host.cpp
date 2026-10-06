@@ -5,6 +5,7 @@
 //   2. 全部終わったら、kMessage_PostLoad、kMessage_PostPostLoad を送る。
 // そのあとのメッセージは、SKSE と同じ場所の call に割り込んで送る(Hooks_Data.cpp、Hooks_SaveLoad.cpp、Hooks_Event.cpp)。
 #include "plugin_host.h"
+#include "serialization.h"
 
 #include "../game/scaleform.h"
 #include "../game/types.h"
@@ -98,23 +99,6 @@ namespace skyshim::le::plugins
 			void          (*RegisterForInventory)(InventoryCallback);
 		};
 
-		struct SerializationInterface
-		{
-			std::uint32_t version;
-			void          (*SetUniqueID)(PluginHandle, std::uint32_t);
-			void          (*SetRevertCallback)(PluginHandle, void*);
-			void          (*SetSaveCallback)(PluginHandle, void*);
-			void          (*SetLoadCallback)(PluginHandle, void*);
-			void          (*SetFormDeleteCallback)(PluginHandle, void*);
-			bool          (*WriteRecord)(std::uint32_t, std::uint32_t, const void*, std::uint32_t);
-			bool          (*OpenRecord)(std::uint32_t, std::uint32_t);
-			bool          (*WriteRecordData)(const void*, std::uint32_t);
-			bool          (*GetNextRecordInfo)(std::uint32_t*, std::uint32_t*, std::uint32_t*);
-			std::uint32_t (*ReadRecordData)(void*, std::uint32_t);
-			bool          (*ResolveHandle)(std::uint64_t, std::uint64_t*);
-			bool          (*ResolveFormId)(std::uint32_t, std::uint32_t*);
-		};
-
 		struct TaskInterface
 		{
 			std::uint32_t interfaceVersion;
@@ -167,6 +151,7 @@ namespace skyshim::le::plugins
 		VMClassRegistry*                   g_registry = nullptr;
 		std::set<std::string>              g_notes;
 		std::vector<InternalListener>      g_internal;  // Skyshim の中の機能の受け口
+		std::vector<FormDeleteListener>    g_formDelete;  // フォームの削除を受け取る Skyshim の中の機能
 		std::vector<std::pair<std::wstring, std::string>> g_skipped;  // 読み込まない DLL の名前と理由
 
 		const char* NameOf(PluginHandle a_handle)
@@ -225,16 +210,7 @@ namespace skyshim::le::plugins
 			return true;
 		}
 
-		// ---- Serialization(セーブへの保存。未実装: 登録は受けるが、保存も読み込みも行わない)----
-		void          Ser_SetUniqueID(PluginHandle a_handle, std::uint32_t) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
-		void          Ser_SetCallback(PluginHandle a_handle, void*) { NoteOnce("Serialization (co-save is not written or read)", a_handle); }
-		bool          Ser_WriteRecord(std::uint32_t, std::uint32_t, const void*, std::uint32_t) { return false; }
-		bool          Ser_OpenRecord(std::uint32_t, std::uint32_t) { return false; }
-		bool          Ser_WriteRecordData(const void*, std::uint32_t) { return false; }
-		bool          Ser_GetNextRecordInfo(std::uint32_t*, std::uint32_t*, std::uint32_t*) { return false; }
-		std::uint32_t Ser_ReadRecordData(void*, std::uint32_t) { return 0; }
-		bool          Ser_ResolveHandle(std::uint64_t, std::uint64_t*) { return false; }
-		bool          Ser_ResolveFormId(std::uint32_t, std::uint32_t*) { return false; }
+		// ---- Serialization(セーブへの保存)は serialization.cpp ----
 
 		// ---- Task(メインスレッドで実行する処理)----
 		void Task_Add(TaskDelegate* a_task)
@@ -333,9 +309,7 @@ namespace skyshim::le::plugins
 		// ---- SKSEInterface ----
 		const ScaleformInterface     g_scaleformInterface{ 2, &Scaleform_Register, &Scaleform_RegisterForInventory };
 		const PapyrusInterface       g_papyrusInterface{ 1, &Papyrus_Register };
-		const SerializationInterface g_serializationInterface{ 4, &Ser_SetUniqueID, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback, &Ser_SetCallback,
-			&Ser_WriteRecord, &Ser_OpenRecord, &Ser_WriteRecordData, &Ser_GetNextRecordInfo, &Ser_ReadRecordData, &Ser_ResolveHandle, &Ser_ResolveFormId };
-		const TaskInterface          g_taskInterface{ 2, &Task_Add, &Task_Add };
+		const TaskInterface         g_taskInterface{ 2, &Task_Add, &Task_Add };
 		const MessagingInterface     g_messagingInterface{ 2, &Msg_RegisterListener, &Msg_Dispatch, &Msg_GetEventDispatcher };
 
 		void* QueryInterface(std::uint32_t a_id)
@@ -343,7 +317,7 @@ namespace skyshim::le::plugins
 			switch (a_id) {
 			case kInterface_Scaleform: return const_cast<ScaleformInterface*>(&g_scaleformInterface);
 			case kInterface_Papyrus: return const_cast<PapyrusInterface*>(&g_papyrusInterface);
-			case kInterface_Serialization: return const_cast<SerializationInterface*>(&g_serializationInterface);
+			case kInterface_Serialization: return serialization::Interface();
 			case kInterface_Task: return const_cast<TaskInterface*>(&g_taskInterface);
 			case kInterface_Messaging: return const_cast<MessagingInterface*>(&g_messagingInterface);
 			default:
@@ -369,35 +343,78 @@ namespace skyshim::le::plugins
 		}
 
 		// BGSSaveLoadManager のセーブ(0x00679200)の呼び出し(0x006814D0 + 0x1E2)。セーブの直前に kSaveGame(データはセーブの名前)。
+		// セーブの名前は、この間だけ co-save の名前にする(.skse は、セーブの途中の Papyrus の保存の直後に書く。SKSE 1.7.3 と同じ)。
 		void __fastcall SaveGame_Hook(void* a_self, void*, const char* a_name)
 		{
+			serialization::SetSaveName(a_name ? a_name : "");
 			Dispatch(kSaveGame, const_cast<char*>(a_name), a_name ? static_cast<std::uint32_t>(std::strlen(a_name)) : 0);
 			(reinterpret_cast<Dummy*>(a_self)->*MemberFn<void (Dummy::*)(const char*)>(0x00679200))(a_name);
+			serialization::SetSaveName({});
 		}
 
 		// BGSSaveLoadManager のロード(0x0067B720)の呼び出し(0x006821C0 + 0xB5)。前に kPreLoadGame、後に kPostLoadGame(データは成否)。
+		// .skse は、ロードの途中の Papyrus の読み込みの直後に読む(SKSE 1.7.3 と同じ)。
 		bool __fastcall LoadGame_Hook(void* a_self, void*, const char* a_name, bool a_unk)
 		{
+			serialization::SetSaveName(a_name ? a_name : "");
 			Dispatch(kPreLoadGame, const_cast<char*>(a_name), a_name ? static_cast<std::uint32_t>(std::strlen(a_name)) : 0);
 			const bool result = (reinterpret_cast<Dummy*>(a_self)->*MemberFn<bool (Dummy::*)(const char*, bool)>(0x0067B720))(a_name, a_unk);
 			Dispatch(kPostLoadGame, reinterpret_cast<void*>(static_cast<std::uintptr_t>(result ? 1 : 0)), 1);
+			serialization::SetSaveName({});
 			return result;
 		}
 
 		// TESQuest のニューゲームの処理(0x00575A20)の呼び出し(0x00876710 + 0x57)。後に kNewGame(データはそのクエスト)。
+		// その前に、保存データを初期化させる(同じ起動の中で、前のゲームの登録を持ち越さないように。SE 版と同じ)。
 		std::uint8_t __fastcall NewGame_Hook(void* a_self, void*, std::uint8_t* a_unk1, std::uint8_t a_unk2)
 		{
+			serialization::Revert();
 			const std::uint8_t result = (reinterpret_cast<Dummy*>(a_self)->*MemberFn<std::uint8_t (Dummy::*)(std::uint8_t*, std::uint8_t)>(0x00575A20))(a_unk1, a_unk2);
 			Dispatch(kNewGame, a_self, sizeof(void*));
 			return result;
 		}
 
 		// セーブの削除(0x00680350、__stdcall)の呼び出し(0x00677600 + 0x10 と、上書きセーブの 0x00677890 + 0x73)。前に kDeleteGame。
+		// セーブが消えたら、同じ名前の .skse も消す。
 		void __stdcall DeleteSavegame_Hook(const char* a_name, std::uint32_t a_unk)
 		{
 			std::string name = a_name ? a_name : "";
 			Dispatch(kDeleteGame, name.data(), static_cast<std::uint32_t>(name.size()));
 			reinterpret_cast<void (__stdcall*)(const char*, std::uint32_t)>(0x00680350)(a_name, a_unk);
+			serialization::DeleteSave(name);
+		}
+
+		// ---- co-save 用の割り込み(SKSE 1.7.3 の Hooks_Papyrus.cpp と同じ場所。SkyrimVM の関数、__thiscall)----
+		// Papyrus のデータの初期化(0x008D5DF0)。ロードの前(0x008D6990 + 0x17)と、スクリプトの読み直し(0x008D6D00 + 0x116)。
+		bool __fastcall RevertGlobalData_Hook(void* a_self, void*)
+		{
+			const bool result = (reinterpret_cast<Dummy*>(a_self)->*MemberFn<bool (Dummy::*)()>(0x008D5DF0))();
+			serialization::Revert();
+			return result;
+		}
+
+		// Papyrus のデータの保存(0x008CD8F0)の呼び出し(0x008D3750 + 0x101)。直後に .skse を書く。
+		bool __fastcall SaveGlobalData_Hook(void* a_self, void*, void* a_handleReaderWriter, void* a_storage)
+		{
+			const bool result = (reinterpret_cast<Dummy*>(a_self)->*MemberFn<bool (Dummy::*)(void*, void*)>(0x008CD8F0))(a_handleReaderWriter, a_storage);
+			serialization::Save();
+			return result;
+		}
+
+		// Papyrus のデータの読み込み(0x008D3DB0)の呼び出し(0x008D69C0 + 0x1B9)。直後に .skse を読む。
+		bool __fastcall LoadGlobalData_Hook(void* a_self, void*, void* a_handleReaderWriter, void* a_storage)
+		{
+			const bool result = (reinterpret_cast<Dummy*>(a_self)->*MemberFn<bool (Dummy::*)(void*, void*)>(0x008D3DB0))(a_handleReaderWriter, a_storage);
+			serialization::Load();
+			return result;
+		}
+
+		// フォームが消えたときの Papyrus の後始末(0x008D4C40)の呼び出し(0x008D6550 + 0x2A)。直後にプラグインへ知らせる。
+		void __fastcall OnFormDelete_Hook(void* a_self, void*, std::uint64_t a_handle)
+		{
+			(reinterpret_cast<Dummy*>(a_self)->*MemberFn<void (Dummy::*)(std::uint64_t)>(0x008D4C40))(a_handle);
+			for (const auto fn : g_formDelete) fn(a_handle);
+			serialization::FormDeleted(a_handle);
 		}
 
 		void InstallMessageHooks()
@@ -410,6 +427,14 @@ namespace skyshim::le::plugins
 			ok &= hook::WriteCall(0x00677600 + 0x0010, 0x00680350, reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), "PLUGIN_DELETE_GAME_HOOK", g_log);
 			ok &= hook::WriteCall(0x00677890 + 0x0073, 0x00680350, reinterpret_cast<std::uintptr_t>(&DeleteSavegame_Hook), "PLUGIN_DELETE_GAME_HOOK2", g_log);
 			g_log("PLUGIN_MESSAGE_HOOKS=%s", ok ? "PASS" : "FAIL");
+
+			bool cosave = true;
+			cosave &= hook::WriteCall(0x008D6990 + 0x0017, 0x008D5DF0, reinterpret_cast<std::uintptr_t>(&RevertGlobalData_Hook), "PLUGIN_COSAVE_REVERT_HOOK", g_log);
+			cosave &= hook::WriteCall(0x008D6D00 + 0x0116, 0x008D5DF0, reinterpret_cast<std::uintptr_t>(&RevertGlobalData_Hook), "PLUGIN_COSAVE_REVERT_HOOK2", g_log);
+			cosave &= hook::WriteCall(0x008D3750 + 0x0101, 0x008CD8F0, reinterpret_cast<std::uintptr_t>(&SaveGlobalData_Hook), "PLUGIN_COSAVE_SAVE_HOOK", g_log);
+			cosave &= hook::WriteCall(0x008D69C0 + 0x01B9, 0x008D3DB0, reinterpret_cast<std::uintptr_t>(&LoadGlobalData_Hook), "PLUGIN_COSAVE_LOAD_HOOK", g_log);
+			cosave &= hook::WriteCall(0x008D6550 + 0x002A, 0x008D4C40, reinterpret_cast<std::uintptr_t>(&OnFormDelete_Hook), "PLUGIN_FORM_DELETE_HOOK", g_log);
+			g_log("PLUGIN_COSAVE_HOOKS=%s", cosave ? "PASS" : "FAIL");
 		}
 
 		// ---- 読み込み ----
@@ -507,6 +532,7 @@ namespace skyshim::le::plugins
 						if (g_current < g_listeners.size()) g_listeners[g_current].clear();
 						if (g_scaleform.size() > scaleformBefore) g_scaleform.resize(scaleformBefore);
 						if (g_papyrus.size() > papyrusBefore) g_papyrus.resize(papyrusBefore);
+						serialization::Forget(g_current);
 						g_log("PLUGIN file=%s note: registrations made during SKSEPlugin_Load were removed; the DLL stays loaded", p.file.c_str());
 					}
 				}
@@ -553,13 +579,12 @@ namespace skyshim::le::plugins
 				files.insert(files.end(), found.begin(), found.end());
 			}
 		}
-		// DLL が無くても、Skyshim の中の機能がメッセージを受け取るなら、割り込みは設置する。
-		if (files.empty() && g_internal.empty()) return;
-
 		// プラグインは、ログを <Documents>\My Games\Skyrim\SKSE に書く。SKSE が作るフォルダなので、代わりに作っておく。
 		if (!files.empty() && !myGames.empty()) std::filesystem::create_directories(myGames / L"SKSE", ec);
 
-		// メッセージ用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
+		// メッセージ用と co-save 用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
+		// DLL が無くても設置する(co-save に Skyshim 自身のイベントの登録を保存するため)。
+		serialization::Init(a_log, kSkseVersion, kRuntimeVersion);
 		g_listeners.resize(1);
 		InstallMessageHooks();
 
@@ -576,6 +601,11 @@ namespace skyshim::le::plugins
 	void AddInternalListener(InternalListener a_listener)
 	{
 		if (a_listener) g_internal.push_back(a_listener);
+	}
+
+	void AddFormDeleteListener(FormDeleteListener a_listener)
+	{
+		if (a_listener) g_formDelete.push_back(a_listener);
 	}
 
 	void SetSkipped(const wchar_t* a_file, const char* a_reason)

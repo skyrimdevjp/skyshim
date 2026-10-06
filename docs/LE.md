@@ -142,7 +142,7 @@ cd /d <ゲームのフォルダ>
 - (確認ずみ)セーブのロードでの 1 コアへの固定と解除は、2026-10-07 にユーザーの MO2 で確認した(`LOAD_GAME_FIX pinned to 00000001 (was 0000FFFF)` → `post load (ok=1, Loading Menu open=1)` → `restored 0000FFFF (Loading Menu closed)`。ロードの処理が終わった時点では、ロード画面はまだ開いている)。
 - Crash Fixes、Bug Fixes、Animation Limit Crash Fix の各修正の効果。
 - `d3dx9_42.dll` が無い構成での、Skyshim 自身のプリロード(確認に使ったゲームのフォルダには置いてあるため)。
-- セーブへの保存(co-save、`.skse`)は、LE では未実装。
+- セーブへの保存(co-save、`.skse`)は、2026-10-07 に実装した(`docs\BUILD.md` の 10.17)。割り込みの設置までは確認ずみ。ゲームの中でのセーブ・ロードでの動作は未確認。
 
 注意:
 
@@ -158,7 +158,7 @@ cd /d <ゲームのフォルダ>
 | Load Game CTD Fix | 内蔵(2.2) |
 | Bug Fixes v1 | 内蔵(2.2) |
 | Animation Limit Crash Fix LE | 内蔵(2.2。Animation Loading Fix 1.1.0 のソースから) |
-| Hyperion Suite V5 | 未確認(DLL が手元に無い。外部の DLL として読み込む想定) |
+| Hyperion Suite V5 | 同じ働きを内蔵(2026-10-07。`CrashFixPlugin.ini` の `Allocator=1`(TBB)/`2`(mimalloc)。`docs\BUILD.md` の 10.16)。配布物は手元に無い |
 
 ## 8. 出所とライセンス
 

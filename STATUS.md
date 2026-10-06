@@ -676,3 +676,21 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - Fix: declare InvokeFormat (22) and Invoke (23) explicitly. Papyrus NoWait flags now match SKSE 1.7.3 (NoWaitLikeSKSE in native.h).
   Added PROCESS_EXIT logging and isolation switches (noscaleforminject/notranslations/noextenddata/nouiinvoke.txt).
 - Verified by the user in MO2 with SkyUI + Alternate Start and all built-in fixes: NewGame, widgets, MCM, save, item menus; 31 UI invokes succeeded.
+
+## LE: co-save (.skse) implemented (2026-10-07)
+- le/plugins/serialization.cpp: SKSESerializationInterface v4 (SKSE 1.7.3 layout), same file format as SKSE 1.7.3 ('MODS' list in uid 0 for
+  ResolveFormId/ResolveHandle). Written/read right after the Papyrus VM save/load (0x008D3750+0x101 -> 0x008CD8F0, 0x008D69C0+0x1B9 -> 0x008D3DB0),
+  revert after VM revert (0x008D6990+0x17, 0x008D6D00+0x116 -> 0x008D5DF0) and before NewGame; form delete hook 0x008D6550+0x2A -> 0x008D4C40.
+  Save name is set by the existing SaveGame/LoadGame message hooks. Hooks are installed even without plugin DLLs.
+- le/events: menu/key/mod-event registrations are saved as 'SKMR'/'SKKR'/'SKME' v1 (same as SE), reverted before load/new game, removed on form delete.
+- tests/le_plugin writes 'TCNT'/'TFRM' records under uid 'SKTP' and logs COSAVE lines.
+- Verified: build; direct launch shows all 5 hooks PASS and the test plugin registering callbacks. Not verified: in-game save/load (no LE self-test).
+
+## LE: heap allocator choice like Hyperion Suite V5 (2026-10-07)
+- le/crashfixes/heap_backend.cpp: CrashFixPlugin.ini [Patch] Allocator=0 crt (default) / 1 TBB scalable_malloc / 2 mimalloc, or SKYSHIM_ALLOCATOR.
+  crashfixes.cpp macro-redirects malloc/free/realloc/_aligned_*/_strdup of the original sources; 1 or 2 also turns on UseOSAllocators.
+- Deps: 32-bit static mimalloc 3.2.8 and tbbmalloc 2022.3.0 from vcpkg into build-le/deps (docs/BUILD.md 10.16).
+- Verified: direct start to DataLoaded with each choice (HEAP_ALLOCATOR=mimalloc/tbb/crt), no exception. Not verified: in-game stability.
+
+- 2026-10-07 in game (user, MO2): save created "<name>.skse" (EVENT_REGS_SAVED menus=9 keys=4 modevents=27, PLUGIN_COSAVE_SAVE=PASS); loading it restored the registrations
+  (PLUGIN_COSAVE_LOAD=PASS sections=1, saved mods=10). A save made before co-save existed loads normally (PLUGIN_COSAVE_LOAD=none).

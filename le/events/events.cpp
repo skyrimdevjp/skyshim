@@ -6,6 +6,7 @@
 #include "../game/vm.h"
 #include "../hook.h"
 #include "../plugins/plugin_host.h"
+#include "../plugins/serialization.h"
 
 #include <map>
 #include <mutex>
@@ -145,6 +146,56 @@ namespace skyshim::le::events
 				return out;
 			}
 
+			// ---- co-save 用 ----
+			// 全部の登録(鍵ごと)。
+			std::vector<std::pair<Key, std::vector<std::pair<UInt64, Param>>>> All()
+			{
+				std::lock_guard l(g_mutex);
+				std::vector<std::pair<Key, std::vector<std::pair<UInt64, Param>>>> out;
+				for (auto& [k, m] : _map) {
+					if (m.empty()) continue;
+					auto& list = out.emplace_back(k, std::vector<std::pair<UInt64, Param>>{}).second;
+					for (auto& [h, e] : m) list.emplace_back(h, e.param);
+				}
+				return out;
+			}
+			bool Empty()
+			{
+				std::lock_guard l(g_mutex);
+				for (auto& [k, m] : _map)
+					if (!m.empty()) return false;
+				return true;
+			}
+			// 全部消す。登録ごとの保持を解放する(SKSE の RegistrationSet の Clear と同じ)。
+			void Clear()
+			{
+				std::vector<UInt64> held;
+				{
+					std::lock_guard l(g_mutex);
+					for (auto& [k, m] : _map)
+						for (auto& [h, e] : m) held.push_back(h);
+					_map.clear();
+				}
+				if (auto* policy = ObjectHandlePolicy())
+					for (const auto h : held) policy->Release(h);
+			}
+			// 保存してあった登録を戻す(ハンドルのまま。新しく加えたときだけ保持する)。
+			void Restore(const Key& a_key, UInt64 a_handle, Param a_param)
+			{
+				if (!a_handle) return;
+				std::lock_guard l(g_mutex);
+				auto& m = _map[a_key];
+				if (m.find(a_handle) == m.end()) ObjectHandlePolicy()->AddRef(a_handle);
+				m[a_handle] = Entry{ a_param };
+			}
+			// このハンドルの登録を全部消す(フォームが消えたとき。SKSE の OnFormDelete_Hook の UnregisterAll と同じ)。
+			void UnregisterHandle(UInt64 a_handle)
+			{
+				std::lock_guard l(g_mutex);
+				for (auto& [k, m] : _map)
+					if (m.erase(a_handle)) ObjectHandlePolicy()->Release(a_handle);
+			}
+
 		private:
 			std::map<Key, std::map<UInt64, Entry>> _map;
 		};
@@ -152,6 +203,126 @@ namespace skyshim::le::events
 		Registry<std::string, std::string> g_modEvents;  // イベント名 → (ハンドル → 呼び出す関数名)
 		Registry<std::string>              g_menus;      // メニュー名 → ハンドル
 		Registry<std::int32_t>             g_keys;       // キー番号 → ハンドル
+
+		// ---- co-save(セーブへの保存)----
+		// 登録を、co-save の SKSE 本体の領域(識別番号 0)に保存し、ロードで戻す。ロードとニューゲームの前に消す。
+		// 記録の形式は SE 版と同じ Skyshim 専用(種類名 'SKMR'、'SKKR'、'SKME'、版 1。docs\PROBLEMS.md の問題 52)。
+		// SKSE 1.7.3 が書いた .skse の 'MENR' などは、形式が違うので読まない。
+		constexpr std::uint32_t Tag(char a, char b, char c, char d) { return (std::uint32_t(a) << 24) | (std::uint32_t(b) << 16) | (std::uint32_t(c) << 8) | std::uint32_t(d); }
+		constexpr std::uint32_t kRecMenus = Tag('S', 'K', 'M', 'R'), kRecKeys = Tag('S', 'K', 'K', 'R'), kRecModEvents = Tag('S', 'K', 'M', 'E');
+		constexpr std::uint32_t kRecVersion = 1;
+
+		void Put(std::vector<std::uint8_t>& a_out, const void* a_data, std::size_t a_size)
+		{
+			const auto* p = static_cast<const std::uint8_t*>(a_data);
+			a_out.insert(a_out.end(), p, p + a_size);
+		}
+		template <class T>
+		void PutValue(std::vector<std::uint8_t>& a_out, T a_value) { Put(a_out, &a_value, sizeof(a_value)); }
+		void PutString(std::vector<std::uint8_t>& a_out, const std::string& a_text)
+		{
+			PutValue(a_out, static_cast<std::uint16_t>(a_text.size()));
+			Put(a_out, a_text.data(), a_text.size());
+		}
+
+		template <class T>
+		bool GetValue(T& a_value) { return plugins::serialization::ReadCoreData(&a_value, sizeof(a_value)) == sizeof(a_value); }
+		bool GetString(std::string& a_text)
+		{
+			std::uint16_t len = 0;
+			if (!GetValue(len)) return false;
+			a_text.resize(len);
+			return plugins::serialization::ReadCoreData(a_text.data(), len) == len;
+		}
+		// ロード順が変わっていれば直す。元の esp が無くなっていれば 0(その登録は捨てる)。
+		bool GetHandle(std::uint64_t& a_handle)
+		{
+			std::uint64_t saved = 0;
+			if (!GetValue(saved)) return false;
+			if (!plugins::serialization::ResolveSavedHandle(saved, &a_handle)) a_handle = 0;
+			return true;
+		}
+
+		bool CoreHasData() { return !g_menus.Empty() || !g_keys.Empty() || !g_modEvents.Empty(); }
+
+		void CoreRevert()
+		{
+			g_menus.Clear();
+			g_keys.Clear();
+			g_modEvents.Clear();
+		}
+
+		void CoreSave()
+		{
+			std::vector<std::uint8_t> buf;
+			const auto menus = g_menus.All();
+			PutValue(buf, static_cast<std::uint32_t>(menus.size()));
+			for (const auto& [name, regs] : menus) {
+				PutString(buf, name);
+				PutValue(buf, static_cast<std::uint32_t>(regs.size()));
+				for (const auto& r : regs) PutValue(buf, static_cast<std::uint64_t>(r.first));
+			}
+			plugins::serialization::WriteCoreRecord(kRecMenus, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+
+			buf.clear();
+			const auto keys = g_keys.All();
+			PutValue(buf, static_cast<std::uint32_t>(keys.size()));
+			for (const auto& [key, regs] : keys) {
+				PutValue(buf, key);
+				PutValue(buf, static_cast<std::uint32_t>(regs.size()));
+				for (const auto& r : regs) PutValue(buf, static_cast<std::uint64_t>(r.first));
+			}
+			plugins::serialization::WriteCoreRecord(kRecKeys, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+
+			buf.clear();
+			const auto mods = g_modEvents.All();
+			PutValue(buf, static_cast<std::uint32_t>(mods.size()));
+			for (const auto& [name, regs] : mods) {
+				PutString(buf, name);
+				PutValue(buf, static_cast<std::uint32_t>(regs.size()));
+				for (const auto& r : regs) {
+					PutValue(buf, static_cast<std::uint64_t>(r.first));
+					PutString(buf, r.second);
+				}
+			}
+			plugins::serialization::WriteCoreRecord(kRecModEvents, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+			if (g_log) g_log("EVENT_REGS_SAVED menus=%u keys=%u modevents=%u", static_cast<unsigned>(menus.size()), static_cast<unsigned>(keys.size()), static_cast<unsigned>(mods.size()));
+		}
+
+		void CoreLoad(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t)
+		{
+			if (a_version != kRecVersion || (a_type != kRecMenus && a_type != kRecKeys && a_type != kRecModEvents)) return;
+			std::uint32_t count = 0, restored = 0;
+			if (!GetValue(count)) return;
+			for (std::uint32_t i = 0; i < count; ++i) {
+				std::string  name;
+				std::int32_t key = 0;
+				if (a_type == kRecKeys ? !GetValue(key) : !GetString(name)) return;
+				std::uint32_t n = 0;
+				if (!GetValue(n)) return;
+				for (std::uint32_t j = 0; j < n; ++j) {
+					std::uint64_t h = 0;
+					if (!GetHandle(h)) return;
+					if (a_type == kRecModEvents) {
+						std::string callback;
+						if (!GetString(callback)) return;
+						if (h && !callback.empty()) { g_modEvents.Restore(name, h, callback); ++restored; }
+					} else if (h) {
+						if (a_type == kRecMenus) g_menus.Restore(name, h, 0);
+						else g_keys.Restore(key, h, 0);
+						++restored;
+					}
+				}
+			}
+			if (g_log) g_log("EVENT_REGS_LOADED %s restored=%u", a_type == kRecMenus ? "menus" : (a_type == kRecKeys ? "keys" : "modevents"), restored);
+		}
+
+		void OnFormDelete(std::uint64_t a_handle)
+		{
+			g_menus.UnregisterHandle(a_handle);
+			g_keys.UnregisterHandle(a_handle);
+			g_modEvents.UnregisterHandle(a_handle);
+		}
 
 		// ---- キー番号(SKSE の InputMap): キーボード 0〜255、マウス 256〜265、ゲームパッド 266〜281 ----
 		constexpr std::int32_t kMouseOffset = 256, kGamepadOffset = 266, kMaxKeycode = 282;
@@ -331,6 +502,14 @@ namespace skyshim::le::events
 	bool Install(void (*a_log)(const char*, ...))
 	{
 		g_log = a_log;
+		// 登録の co-save への保存と、フォームの削除での後始末(plugins::LoadAll が設置する割り込みから呼ばれる)。
+		plugins::serialization::CoreData core;
+		core.hasData = &CoreHasData;
+		core.revert = &CoreRevert;
+		core.save = &CoreSave;
+		core.load = &CoreLoad;
+		plugins::serialization::SetCoreData(core);
+		plugins::AddFormDeleteListener(&OnFormDelete);
 		// 飛び先(PlayerControls のコンストラクタ)は、call の rel32 から読む。
 		const auto* p = reinterpret_cast<const unsigned char*>(kHookSite);
 		if (p[0] != 0xE8) { a_log("EVENT_HOOK=FAIL (byte at %08X is %02X)", static_cast<unsigned>(kHookSite), p[0]); return false; }

@@ -19,7 +19,42 @@ typedef signed short       SInt16;
 typedef signed long        SInt32;
 typedef signed long long   SInt64;
 
+// 割り当ての関数の切り替え(Hyperion Suite と同じ働き。heap_backend.h)。元のソースが使う標準のヘッダーを先に読み込んでから、
+// 元のソースの中の malloc などの呼び出しだけを、切り替えの関数に置き換える(標準のヘッダーの宣言は置き換えない)。
+#include <Windows.h>
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <chrono>
+#include <fstream>
+#include <list>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+#include "heap_backend.h"
+#define malloc           skyshim_heap_malloc
+#define free             skyshim_heap_free
+#define realloc          skyshim_heap_realloc
+#define _aligned_malloc  skyshim_heap_aligned_malloc
+#define _aligned_free    skyshim_heap_aligned_free
+#define _aligned_realloc skyshim_heap_aligned_realloc
+#define _strdup          skyshim_heap_strdup
+
 #include "src/plugin.h"
+
+#undef malloc
+#undef free
+#undef realloc
+#undef _aligned_malloc
+#undef _aligned_free
+#undef _aligned_realloc
+#undef _strdup
 
 #include "crashfixes.h"
 
@@ -166,6 +201,21 @@ namespace skyshim::le::crashfixes
 			return false;
 		}
 		g_preApplied = true;
+
+		// 割り当ての関数の切り替え(Hyperion Suite と同じ働き)。CrashFixPlugin.ini の [Patch] の Allocator(Skyshim の追加の項目)か、
+		// 環境変数 SKYSHIM_ALLOCATOR で選ぶ。0 = Windows の CRT(元の Crash Fixes と同じ)、1 = TBB、2 = mimalloc。
+		// 1 か 2 のときは、ゲームのヒープを差し替える UseOSAllocators も有効にする(差し替えが無いと、ゲームの割り当ては変わらない)。
+		{
+			int  choice = static_cast<int>(GetPrivateProfileIntA("Patch", "Allocator", 0, kIniPath));
+			char env[16]{};
+			if (GetEnvironmentVariableA("SKYSHIM_ALLOCATOR", env, sizeof(env)) > 0) choice = atoi(env);
+			if (choice < 0 || choice > 2) choice = 0;
+			const auto backend = static_cast<skyshim::le::heap::Backend>(choice);
+			const bool set = skyshim::le::heap::SetBackend(backend);
+			if (choice != 0 && set && ini::Get("UseOSAllocators", 0) <= 0) ini::Set("UseOSAllocators", 1);
+			a_log("HEAP_ALLOCATOR=%s (Allocator=%d%s, UseOSAllocators=%d)", skyshim::le::heap::BackendName(skyshim::le::heap::GetBackend()), choice,
+				set ? "" : ", NOT applied: memory was already allocated", ini::Get("UseOSAllocators", 0));
+		}
 
 		// 元の DllMain と同じ。ゲームの初期化が済んでいたら(フォームのヒープの初期化の印 0x01B418B0)、PreApply の修正は入れずに知らせる。
 		const bool didInit = *reinterpret_cast<char*>(0x1B418B0) != 0;

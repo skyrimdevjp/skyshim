@@ -18,9 +18,20 @@ add_library(skyshim_le SHARED
 	game/vm.cpp
 	papyrus/register.cpp papyrus/ui_api.cpp papyrus/equip_api.cpp
 	events/events.cpp
-	plugins/plugin_host.cpp
+	plugins/plugin_host.cpp plugins/serialization.cpp
 	scaleform/inject.cpp scaleform/extend_data.cpp)
 target_include_directories(skyshim_le PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# 割り当ての関数の切り替え(le/crashfixes/heap_backend.cpp、Hyperion Suite と同じ働き)が使う TBB と mimalloc(32 ビット、静的)。
+# vcpkg で build-le\deps に入れておく(docs\BUILD.md の 10.16)。
+set(SKYSHIM_LE_DEPS "${CMAKE_BINARY_DIR}/deps/x86-windows-static-md" CACHE PATH "32-bit TBB and mimalloc (vcpkg x86-windows-static-md)")
+if(NOT EXISTS "${SKYSHIM_LE_DEPS}/include/mimalloc.h" OR NOT EXISTS "${SKYSHIM_LE_DEPS}/include/tbb/scalable_allocator.h")
+	message(FATAL_ERROR "TBB と mimalloc の 32 ビット版が ${SKYSHIM_LE_DEPS} に無い。docs/BUILD.md の 10.16 の手順で vcpkg から入れる")
+endif()
+target_sources(skyshim_le PRIVATE crashfixes/heap_backend.cpp)
+target_include_directories(skyshim_le PRIVATE "${SKYSHIM_LE_DEPS}/include")
+target_link_libraries(skyshim_le PRIVATE "${SKYSHIM_LE_DEPS}/lib/mimalloc.lib" "${SKYSHIM_LE_DEPS}/lib/tbbmalloc.lib")
+# mimalloc の静的ライブラリは、Windows の版の情報などの関数を使う。
+target_link_libraries(skyshim_le PRIVATE advapi32 bcrypt psapi)
 # クラッシュの記録の skyshim_le.dll+0x... を関数名に直すための対応表(build-le\skyshim_le.map)。コードの配置は変わらない。
 target_link_options(skyshim_le PRIVATE /MAP)
 target_compile_definitions(skyshim_le PRIVATE SKYSHIM_LE=1 _CRT_SECURE_NO_WARNINGS)
