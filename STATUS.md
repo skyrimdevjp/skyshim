@@ -660,7 +660,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - le/loadgamefix.cpp: PreLoadGame -> SetProcessAffinityMask(lowest core); Loading Menu close (or failed load) -> restore.
   Message hooks are now installed even without plugin DLLs. External LoadGameFix.dll skipped (noloadgamefix.txt to stop).
 - Verified: direct start from skyrimLE to the main menu (SKSE_MEMORY=PASS 768MB, CRASH_FIXES_PRELOAD/CRASH_FIXES=PASS, LOAD_GAME_FIX=on),
-  also with UseOSAllocators/OverwriteArrayAllocator/HighFrequencyOSTimer=1. Not verified: save load (affinity pin/restore), fix effects.
+  also with UseOSAllocators/OverwriteArrayAllocator/HighFrequencyOSTimer=1. Not verified: fix effects. Save load pin/restore verified 2026-10-07 (pinned 00000001, restored 0000FFFF after the Loading Menu closed).
 
 ## LE: built-in Bug Fixes v1 and Animation Loading Fix 1.1.0 (2026-10-06)
 - le/bugfixes: Bug Fixes v1 headers copied unchanged (inside namespace skyshim_le_bugfixes_src to avoid clashing with Crash Fixes globals);

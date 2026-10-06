@@ -139,7 +139,7 @@ cd /d <ゲームのフォルダ>
 
 確認できていないこと:
 
-- セーブのロードでの、1 コアへの固定と解除(ゲームの中での操作が要る)。ロード画面が開くのとロードの処理の順番も、まだ見ていない。
+- (確認ずみ)セーブのロードでの 1 コアへの固定と解除は、2026-10-07 にユーザーの MO2 で確認した(`LOAD_GAME_FIX pinned to 00000001 (was 0000FFFF)` → `post load (ok=1, Loading Menu open=1)` → `restored 0000FFFF (Loading Menu closed)`。ロードの処理が終わった時点では、ロード画面はまだ開いている)。
 - Crash Fixes、Bug Fixes、Animation Limit Crash Fix の各修正の効果。
 - `d3dx9_42.dll` が無い構成での、Skyshim 自身のプリロード(確認に使ったゲームのフォルダには置いてあるため)。
 - セーブへの保存(co-save、`.skse`)は、LE では未実装。

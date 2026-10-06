@@ -48,7 +48,7 @@
 
 ### LE(1.9.32)
 
-- 2026-10-06: SKSE Plugin Preloader、Crash Fixes v12、Load Game CTD Fix の 3 つを、Skyshim LE に内蔵した(`docs\BUILD.md` の 10.14)。起動してメインメニューまで進むことを確認。セーブのロードでの動作(Load Game CTD Fix の 1 コアへの固定と解除)と、各修正の効果は未確認。
+- 2026-10-06: SKSE Plugin Preloader、Crash Fixes v12、Load Game CTD Fix の 3 つを、Skyshim LE に内蔵した(`docs\BUILD.md` の 10.14)。起動してメインメニューまで進むことを確認。セーブのロードでの Load Game CTD Fix の 1 コアへの固定と解除は、2026-10-07 に確認。各修正の効果は未確認。
 - 2026-10-06: Bug Fixes v1 と Animation Limit Crash Fix(Animation Loading Fix 1.1.0 のソースから)も内蔵した(`docs\BUILD.md` の 10.15)。書き換えが入ったことは、ゲームのメモリを読んで確認。効果は未確認。
 - 残りの Hyperion Suite V5 は**未確認**。DLL がこの PC に無い。プラグインを読み込む仕組みは、確認用のプラグインで動いている。LE 版の全体は `docs\LE.md`。
 
@@ -132,7 +132,7 @@
 ### 5.3 LE(1.9.32)
 
 - 目標のプラグインのうち、外部の DLL のままの 3 個(DLL が無い)。
-- 内蔵した 3 つ(10.14): セーブのロードでの 1 コアへの固定と解除、Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード。
+- 内蔵した 3 つ(10.14): Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード。
 - セーブ、ロード、ニューゲーム、セーブの削除のメッセージが、ゲームの中で届くか(割り込みの設置は 6 か所とも `PASS`)。
 - 問題 38 が、Skyshim なしでも起きるか。
 - 今日(2026-10-05)の変更のあとの起動(LE のソースは変えていない。ビルドが通ることだけ確認)。

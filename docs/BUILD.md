@@ -692,7 +692,8 @@ Load Game CTD Fix の代わり(`le\loadgamefix.cpp`):
 - `IAT_HOOK ... GetCommandLineA=1`、`SKSE_MEMORY=PASS default heap=768MB`(ゲームの `Data\SKSE\skse.ini` の値)、`CRASH_FIXES_PRELOAD=PASS (game initialized=0) applied: (none)`(既定では初期化前の修正は全部無効)、`CRASH_FIXES=PASS (40 options)`、`LOAD_GAME_FIX=on`、メッセージ用の割り込み 6 か所 `PASS`、メインメニューの `DataLoaded` まで進み、ゲームは応答していた。Crash Fixes のメッセージボックスは出なかった(`CrashFixPluginLog.txt` も作られていない)。
 - 初期化前の修正: 一時的に `Data\SKSE\Plugins\CrashFixPlugin.ini` に `UseOSAllocators=1`、`OverwriteArrayAllocator=1`、`HighFrequencyOSTimer=1` を書いて起動し、`CRASH_FIXES_PRELOAD=PASS ... applied: UseOSAllocators OverwriteArrayAllocator HighFrequencyOSTimer` のあと、メインメニューの `DataLoaded` まで進んだ(確認のあと、ini と作られたフォルダは消した)。
   - 最初は、元のプラグインと同じ警告「`UseOSAllocators recommends to set ReduceSystemMemoryUsage=true in enblocal.ini`」のメッセージボックス(このゲームのフォルダの `enblocal.ini` は `false`)で、起動が止まって見えた。ボックスを閉じるまで進まないのは元と同じ動作で、`WarnBadENB=0` で消える。
-- 確かめていないこと: セーブのロードでの 1 コアへの固定と解除(ゲームの中での操作が要る)、Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード(このゲームのフォルダには置いてあるため)。
+- 確かめていないこと: Crash Fixes の各修正の効果、`d3dx9_42.dll` が無い構成での Skyshim 自身のプリロード(このゲームのフォルダには置いてあるため)。
+- セーブのロードでの 1 コアへの固定と解除は、2026-10-07 にユーザーの MO2 で確認した(`LOAD_GAME_FIX pinned to 00000001 (was 0000FFFF)` → `post load (ok=1, Loading Menu open=1)` → `restored 0000FFFF (Loading Menu closed)`。ロードの処理が終わった時点では、ロード画面はまだ開いている)。
 
 ### 10.15 LE 版への Bug Fixes v1 と Animation Limit Crash Fix の内蔵(2026-10-06)
 
