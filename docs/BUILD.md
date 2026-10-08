@@ -815,6 +815,45 @@ Animation Queue Fix 1.0.2(Ersh。ソースは `E:\work\work_skyrim\src\SE\Animat
 - 確認(2026-10-07、自動の確認 `SKYSHIM_SELFTEST`。ゲームのフォルダからの直接の起動): 1.5.97(`skyrimSE`)の Riverwood、1.7.104(Steam 版)の qasmoke と Riverwood で、ゲームの開始、セーブ、ロードまで通り、例外なし。1.5.97 で、メインメニューの読み込みの時点から書き換えた処理が呼ばれることを確認した。
 - 確かめていないこと: 効果(アニメーションの遅れや止まりが減るか)。長く遊んだときの動作。
 
+### 10.19 SexLab 対応: SKSE の Papyrus の関数の追加(SE と AE、2026-10-08)
+
+SexLab Framework 1.63 SE beta 8 を MO2 から Skyshim で起動すると、MCM に「CRITICAL ERROR: File Integrity」が出てインストールできなかった(`docs\PROBLEMS.md` の問題 58)。SexLab が使う SKSE の関数を `src\papyrus\skse_api.cpp` に加えた。宣言と動作は SKSE64 の `.psc` と `Papyrus*.cpp` に合わせ、コードは写していない。
+
+| スクリプト | 加えた関数 | 登録する版 |
+|---|---|---|
+| StringUtil | GetNthChar、IsLetter、IsDigit、IsPunctuation、IsPrintable、Find、AsOrd、AsChar、Split | SE、AE |
+| Utility | GetINIBool、GetINIString、Create{Float,Int,Bool,String,Form,Alias}Array、Resize{同じ 6 種}Array | SE、AE |
+| ModEvent | Create、Send、Release、PushBool、PushInt、PushFloat、PushString、PushForm | SE、AE |
+| SKSE、Armor | GetPluginVersion、GetMaskForSlot | SE、AE |
+| Form、Alias、ActiveMagicEffect | イベントの登録(Key、Menu、ModEvent と、その UnregisterForAll*)、SendModEvent、RegisterForCrosshairRef / UnregisterForCrosshairRef | SE、AE(照準の通知は SE だけ) |
+| Quest | GetQuest、GetID、GetPriority、GetNumAliases、GetNthAlias、GetAliasByName、GetAliasById、GetAliases | SE |
+| Alias、ActiveMagicEffect | GetName、GetID / GetDuration、GetTimeElapsed、GetMagnitude | SE |
+| Actor | GetSpellCount、GetNthSpell、IsSwimming、SheatheWeapon、SetExpressionPhoneme、SetExpressionModifier、ResetExpressionOverrides | SE |
+| ArmorAddon、Spell、Enchantment、Potion、Ingredient、Scroll | GetSlotMask / GetNumEffects、GetNthEffectMagicEffect、GetNthEffectMagnitude、GetNthEffectArea、GetNthEffectDuration | SE |
+| Game、Camera、Input | GetModByName、GetModCount、GetModName、GetLightModCount、GetLightModByName、GetLightModName / GetCameraState / IsKeyPressed、GetNumKeysPressed、GetNthKeyPressed | SE |
+| ObjectReference | GetContainerForms、GetNumItems、GetNthForm、GetDisplayName | SE |
+
+- AE(1.7.104)では、ゲームの構造体を読む関数を登録しない。CommonLib(MIT 版)の配置は 1.5.97 のもので、1.7.104 では確かめていない(10.13 の `HoldBackUnverified` と同じ考え方)。ログは `SKSE_API registered (1.5.97: all)` / `(1.7.104: ... held back)`。
+- NoWait: SKSE が NoWait にしている関数は、`RegisterFunction` の最後の引数を `true` にした(既存の `SKSE.*`、`Utility.GetINI*`、`Math.*`、`StringUtil.*`、`Form` のイベントの登録も、同じ指定にそろえた)。指定が無いと、呼び出しのたびにメインスレッドの番(約 1 フレーム)を待つので、SexLab の繰り返しの処理(128 個の Alias をたどるなど)が非常に遅くなる。
+- イベント(`src\events\events.cpp`): 登録はオブジェクトのハンドルで管理しているので、Alias(`BGSBaseAlias::GetVMTypeID()`)と魔法効果(`ActiveEffect::VMTYPEID`)のハンドルを足すだけで、同じ登録表と co-save を使える。
+  - `ModEvent.Send` は、積んだ値だけを引数にして、登録したスクリプトの関数を呼ぶ(イベント名は渡さない。SKSE と同じ)。プラグインには知らせない。
+  - 照準の対象の変化(`OnCrosshairRefChange`)は、毎フレーム `CrosshairPickData` の対象を比べて送る(`mainthread::AddFrameCallback`)。SKSE はゲームの照準の処理に割り込むので、知らせる時点が最大 1 フレーム違う。登録は co-save の記録 `SKCR` に保存する。
+  - `Input.IsKeyPressed`: キーボードは入力の装置の状態(`BSWin32KeyboardDevice::curState` の最上位ビット)を読む。マウスとゲームパッドは、入力のイベントで押された・離されたを覚えておく。`BSWin32KeyboardDevice::IsPressed` を呼ぶと、その `.cpp` が定義の無い仮想関数を引き込んでリンクできないので、配列を直接読む。
+- 表情(`SetExpression*`)と `SheatheWeapon` は、SKSE と同じくメインスレッドで実行する(アクターはハンドルで持ち越す)。表情は、顔のアニメーションのデータのロックを取って値を書き、`BSFaceGenManager` の `isReset` を SKSE と同じく設定する。SKSE が最後に呼ぶ顔の模型の更新(`UpdateModelFace`)は CommonLib に無いので呼ばない(次のフレームの顔の更新で反映される想定。見た目はユーザーの確認待ち)。
+- Papyrus の文字列は、大文字と小文字を区別せずに共有される。同じ綴りが先にあれば、その書き方で返る(`GetNthChar("abc", 1)` が `"B"` になることがある)。SKSE でも同じ。
+
+**確認**(2026-10-08、1.5.97、ゲームのフォルダ `skyrimSE` からの直接の起動)
+
+- 自動の確認に `SKYSHIM_SELFTEST_PAPYRUS` を加えた(`src\selftest_papyrus.cpp`)。ゲームの開始後に、上の関数を Papyrus の VM を通して呼び(`DispatchStaticCall` / `DispatchMethodCall`)、結果を `SELFTEST papyrus PASS/FAIL ...` で書く。ゲームの `Data\Scripts` にある SKSE の `.pex` の宣言と結び付くか、も同時に確かめられる。
+  ```
+  set SKYSHIM_SELFTEST=1
+  set SKYSHIM_SELFTEST_PAPYRUS=1
+  build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
+  ```
+- 結果: 58 項目すべて PASS(`SELFTEST papyrus checks finished: 0 failed`)。MQ101 の Alias は 136 個で、`GetNthAlias(0)` の名前 `Helgen` から `GetAliasByName` で同じ Alias が返る。Alias からの `RegisterForModEvent` と `UnregisterForAllModEvents`、Form の照準とキーの登録と解除が登録表に反映される。Papyrus のログに `Unbound native` は 0 件。
+- SexLab の DLL: `SKYSHIM_PLUGIN_DIR` に SexLab の `SexLabUtil.dll` と、MO2 で優先される `PapyrusUtil SE` の `PapyrusUtil.dll` の写しを置いて同じ確認をした。`PLUGINS_LOADED=2 of 2`、`PLUGIN_PAPYRUS callbacks=2`、セーブとロードで co-save の領域 3 つ(`PLUGIN_COSAVE_SAVE/LOAD=PASS`)、例外なし。
+- 確かめていないこと: ユーザーの MO2 での SexLab のインストールと、実際のアニメーション(表情、照準での相手の選択、フックのイベント)。AE での SexLab(構造体を読む関数を登録していない)。
+
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。

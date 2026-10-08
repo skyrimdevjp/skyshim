@@ -14,6 +14,7 @@ namespace skyshim::mainthread
 		std::vector<std::function<void()>> g_tasks;
 		std::uintptr_t                      g_original = 0;
 		std::vector<std::pair<int, std::function<void()>>> g_delayed;  // frames left, task
+		std::vector<void (*)()>             g_frameCallbacks;  // 毎フレーム呼ぶ関数(g_mutex で守る)
 
 		// Same signature as the original call target: void().
 		void Hook()
@@ -32,8 +33,14 @@ namespace skyshim::mainthread
 					if (--it->first <= 0) { due.push_back(std::move(it->second)); it = g_delayed.erase(it); } else ++it;
 				}
 			}
+			std::vector<void (*)()> callbacks;
+			{
+				std::lock_guard l(g_mutex);
+				callbacks = g_frameCallbacks;
+			}
 			for (auto& t : tasks) t();
 			for (auto& t : due) t();
+			for (auto* fn : callbacks) fn();
 		}
 	}
 
@@ -80,5 +87,14 @@ namespace skyshim::mainthread
 	{
 		std::lock_guard l(g_mutex);
 		g_delayed.emplace_back(a_frames, std::move(a_task));
+	}
+}
+
+namespace skyshim::mainthread
+{
+	void AddFrameCallback(void (*a_fn)())
+	{
+		std::lock_guard l(g_mutex);
+		g_frameCallbacks.push_back(a_fn);
 	}
 }

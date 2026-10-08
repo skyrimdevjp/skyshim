@@ -42,13 +42,19 @@ namespace skyshim::events
 		}
 
 		// 0 means "no handle" (invalid).
-		std::uint64_t HandleOf(RE::TESForm* a_form)
+		std::uint64_t HandleFor(RE::VMTypeID a_type, const void* a_object)
 		{
 			auto* vm = VM();
-			if (!vm || !a_form) return 0;
+			if (!vm || !a_object) return 0;
 			auto* policy = vm->GetObjectHandlePolicy();
-			return policy ? policy->GetHandleForObject(a_form->GetFormType(), a_form) : 0;
+			return policy ? policy->GetHandleForObject(a_type, a_object) : 0;
 		}
+
+		// 照準の対象の変化を受け取るオブジェクトと、最後に知らせた対象(毎フレーム比べる)。g_mutex で守る。
+		std::set<std::uint64_t> g_crosshair;
+		RE::ObjectRefHandle     g_lastCrosshair;
+		// いま押されているマウスとゲームパッドのボタン(SKSE のキー番号)。キーボードは、入力の装置の状態を直接読む。
+		std::set<std::int32_t> g_pressedButtons;
 
 		template <class... Args>
 		void Send(std::uint64_t a_handle, const std::string& a_function, Args&&... a_args)
@@ -153,6 +159,11 @@ namespace skyshim::events
 							static_cast<unsigned>(button->GetIDCode()), key, button->QUserEvent().c_str() ? button->QUserEvent().c_str() : "");
 
 					if (key < 0) continue;
+					if (key >= kMouseOffset) {
+						std::lock_guard l(g_mutex);
+						if (button->IsDown()) g_pressedButtons.insert(key);
+						else g_pressedButtons.erase(key);
+					}
 					const std::string control = button->QUserEvent().c_str() ? button->QUserEvent().c_str() : "";
 					if (button->IsDown()) {
 						OnKeyDownForRemap(key, button->GetDevice() == RE::INPUT_DEVICE::kGamepad, control);
@@ -196,14 +207,65 @@ namespace skyshim::events
 		}
 	}
 
-	void RegisterModEvent(RE::TESForm* a_form, const std::string& a_event, const std::string& a_callback)
+	std::uint64_t HandleOf(RE::TESForm* a_form) { return a_form ? HandleFor(static_cast<RE::VMTypeID>(a_form->GetFormType()), a_form) : 0; }
+	std::uint64_t HandleOf(RE::BGSBaseAlias* a_alias) { return a_alias ? HandleFor(a_alias->GetVMTypeID(), a_alias) : 0; }
+	std::uint64_t HandleOf(RE::ActiveEffect* a_effect) { return HandleFor(RE::ActiveEffect::VMTYPEID, a_effect); }
+
+	void RegisterModEvent(std::uint64_t a_handle, const std::string& a_event, const std::string& a_callback)
 	{
-		if (const auto h = HandleOf(a_form); h && g_modEvents.Register(a_event, h, a_callback)) PersistHandle(h);
+		if (a_handle && g_modEvents.Register(a_event, a_handle, a_callback)) PersistHandle(a_handle);
 	}
 
-	void UnregisterModEvent(RE::TESForm* a_form, const std::string& a_event)
+	void UnregisterModEvent(std::uint64_t a_handle, const std::string& a_event)
 	{
-		if (const auto h = HandleOf(a_form); h && g_modEvents.Unregister(a_event, h)) ReleaseHandle(h);
+		if (a_handle && g_modEvents.Unregister(a_event, a_handle)) ReleaseHandle(a_handle);
+	}
+
+	void UnregisterAllModEvents(std::uint64_t a_handle)
+	{
+		if (!a_handle) return;
+		for (auto n = g_modEvents.UnregisterAll(a_handle); n > 0; --n) ReleaseHandle(a_handle);
+	}
+
+	void RegisterModEvent(RE::TESForm* a_form, const std::string& a_event, const std::string& a_callback) { RegisterModEvent(HandleOf(a_form), a_event, a_callback); }
+	void UnregisterModEvent(RE::TESForm* a_form, const std::string& a_event) { UnregisterModEvent(HandleOf(a_form), a_event); }
+
+	namespace
+	{
+		// ModEvent.Send の引数(積んだ順)。VM が送るときに Variable へ詰める。送り先ごとに 1 つ作る(VM が使い終わると消す)。
+		class CustomArgs : public RE::BSScript::IFunctionArguments
+		{
+		public:
+			explicit CustomArgs(const std::vector<ModEventArg>& a_args) : _args(a_args) {}
+
+			bool operator()(RE::BSScrapArray<RE::BSScript::Variable>& a_dst) const override
+			{
+				a_dst.resize(static_cast<std::uint32_t>(_args.size()));
+				for (std::size_t i = 0; i < _args.size(); ++i) {
+					auto& dst = a_dst[static_cast<std::uint32_t>(i)];
+					std::visit([&](const auto& v) {
+						using T = std::decay_t<decltype(v)>;
+						if constexpr (std::is_same_v<T, bool>) dst.SetBool(v);
+						else if constexpr (std::is_same_v<T, std::int32_t>) dst.SetSInt(v);
+						else if constexpr (std::is_same_v<T, float>) dst.SetFloat(v);
+						else if constexpr (std::is_same_v<T, std::string>) dst.SetString(v);
+						else dst.Pack(static_cast<RE::TESForm*>(v));
+					}, _args[i]);
+				}
+				return true;
+			}
+
+		private:
+			std::vector<ModEventArg> _args;
+		};
+	}
+
+	void SendCustomModEvent(const std::string& a_event, const std::vector<ModEventArg>& a_args)
+	{
+		auto* vm = VM();
+		if (!vm) return;
+		for (const auto& r : g_modEvents.Snapshot(a_event))
+			vm->SendEvent(r.handle, RE::BSFixedString(r.callback.c_str()), new CustomArgs(a_args));
 	}
 
 	// SKSE passes (eventName, strArg, numArg, sender) to the callback each object registered.
@@ -214,40 +276,110 @@ namespace skyshim::events
 		skyshim::plugins::NotifyModEvent(a_event, a_str, a_num, a_sender);  // SKSE プラグインの受け口へ
 	}
 
-	void RegisterMenu(RE::TESForm* a_form, const std::string& a_menu)
+	namespace
 	{
-		const auto h = HandleOf(a_form);
-		if (!h) return;
+		// 登録表(名前やキー番号 → ハンドルの集合)への追加と削除。登録 1 つにつき、ハンドルの保持 1 回。
+		template <class Map, class Key>
+		void AddTo(Map& a_map, const Key& a_key, std::uint64_t a_handle)
+		{
+			if (!a_handle) return;
+			bool added = false;
+			{ std::lock_guard l(g_mutex); added = a_map[a_key].insert(a_handle).second; }
+			if (added) PersistHandle(a_handle);
+		}
+
+		template <class Map, class Key>
+		void RemoveFrom(Map& a_map, const Key& a_key, std::uint64_t a_handle)
+		{
+			if (!a_handle) return;
+			bool removed = false;
+			{ std::lock_guard l(g_mutex); if (auto it = a_map.find(a_key); it != a_map.end()) removed = it->second.erase(a_handle) != 0; }
+			if (removed) ReleaseHandle(a_handle);
+		}
+
+		template <class Map>
+		void RemoveAll(Map& a_map, std::uint64_t a_handle)
+		{
+			if (!a_handle) return;
+			std::size_t removed = 0;
+			{ std::lock_guard l(g_mutex); for (auto& [key, handles] : a_map) removed += handles.erase(a_handle); }
+			for (; removed > 0; --removed) ReleaseHandle(a_handle);
+		}
+	}
+
+	void RegisterMenu(std::uint64_t a_handle, const std::string& a_menu) { AddTo(g_menus, a_menu, a_handle); }
+	void UnregisterMenu(std::uint64_t a_handle, const std::string& a_menu) { RemoveFrom(g_menus, a_menu, a_handle); }
+	void UnregisterAllMenus(std::uint64_t a_handle) { RemoveAll(g_menus, a_handle); }
+	void RegisterKey(std::uint64_t a_handle, std::int32_t a_key) { AddTo(g_keys, a_key, a_handle); }
+	void UnregisterKey(std::uint64_t a_handle, std::int32_t a_key) { RemoveFrom(g_keys, a_key, a_handle); }
+	void UnregisterAllKeys(std::uint64_t a_handle) { RemoveAll(g_keys, a_handle); }
+
+	void RegisterMenu(RE::TESForm* a_form, const std::string& a_menu) { RegisterMenu(HandleOf(a_form), a_menu); }
+	void UnregisterMenu(RE::TESForm* a_form, const std::string& a_menu) { UnregisterMenu(HandleOf(a_form), a_menu); }
+	void RegisterKey(RE::TESForm* a_form, std::int32_t a_key) { RegisterKey(HandleOf(a_form), a_key); }
+	void UnregisterKey(RE::TESForm* a_form, std::int32_t a_key) { UnregisterKey(HandleOf(a_form), a_key); }
+
+	void RegisterCrosshairRef(std::uint64_t a_handle)
+	{
+		if (!a_handle) return;
 		bool added = false;
-		{ std::lock_guard l(g_mutex); added = g_menus[a_menu].insert(h).second; }
-		if (added) PersistHandle(h);
+		{ std::lock_guard l(g_mutex); added = g_crosshair.insert(a_handle).second; }
+		if (added) PersistHandle(a_handle);
 	}
 
-	void UnregisterMenu(RE::TESForm* a_form, const std::string& a_menu)
+	void UnregisterCrosshairRef(std::uint64_t a_handle)
 	{
-		const auto h = HandleOf(a_form);
-		if (!h) return;
+		if (!a_handle) return;
 		bool removed = false;
-		{ std::lock_guard l(g_mutex); removed = g_menus[a_menu].erase(h) != 0; }
-		if (removed) ReleaseHandle(h);
+		{ std::lock_guard l(g_mutex); removed = g_crosshair.erase(a_handle) != 0; }
+		if (removed) ReleaseHandle(a_handle);
 	}
 
-	void RegisterKey(RE::TESForm* a_form, std::int32_t a_key)
+	namespace
 	{
-		const auto h = HandleOf(a_form);
-		if (!h) return;
-		bool added = false;
-		{ std::lock_guard l(g_mutex); added = g_keys[a_key].insert(h).second; }
-		if (added) PersistHandle(h);
+		// 毎フレーム(メインスレッド): 照準の対象が変わったら、登録しているスクリプトに OnCrosshairRefChange を送る。
+		// SKSE はゲームの照準の処理に割り込んで送る。ここでは、照準の情報(CrosshairPickData)の対象を、フレームごとに比べる。
+		void PollCrosshair()
+		{
+#if !defined(SKYRIM_SUPPORT_AE)  // CrosshairPickData の配置は 1.5.97 でしか確かめていない
+			auto* pick = RE::CrosshairPickData::GetSingleton();
+			if (!pick) return;
+			const auto current = pick->target;
+			std::set<std::uint64_t> targets;
+			{
+				std::lock_guard l(g_mutex);
+				if (current == g_lastCrosshair) return;
+				g_lastCrosshair = current;
+				targets = g_crosshair;
+			}
+			if (targets.empty()) return;
+			auto ref = current.get();
+			for (auto h : targets) Send(h, "OnCrosshairRefChange", static_cast<RE::TESObjectREFR*>(ref.get()));
+#endif
+		}
 	}
 
-	void UnregisterKey(RE::TESForm* a_form, std::int32_t a_key)
+	bool IsKeyPressed(std::int32_t a_key)
 	{
-		const auto h = HandleOf(a_form);
-		if (!h) return;
-		bool removed = false;
-		{ std::lock_guard l(g_mutex); removed = g_keys[a_key].erase(h) != 0; }
-		if (removed) ReleaseHandle(h);
+		if (a_key < 0 || a_key >= kMaxKeycode) return false;
+		if (a_key < kMouseOffset) {
+			auto* devices = RE::BSInputDeviceManager::GetSingleton();
+			auto* keyboard = devices ? devices->GetKeyboard() : nullptr;
+			// BSWin32KeyboardDevice::IsPressed は使わない(その .cpp が、定義の無い仮想関数を引き込んでリンクできない)。同じく、状態の最上位ビットを見る。
+			return keyboard && (keyboard->curState[a_key] & 0x80) != 0;
+		}
+		std::lock_guard l(g_mutex);
+		return g_pressedButtons.contains(a_key);
+	}
+
+	std::vector<std::int32_t> PressedKeys()
+	{
+		std::vector<std::int32_t> keys;
+		for (std::int32_t k = 0; k < kMouseOffset; ++k)
+			if (IsKeyPressed(k)) keys.push_back(k);
+		std::lock_guard l(g_mutex);
+		keys.insert(keys.end(), g_pressedButtons.begin(), g_pressedButtons.end());
+		return keys;
 	}
 
 	// ---- セーブへの保存と復元(SKSE64 の Core_RevertCallback / Core_SaveCallback / Core_LoadCallback と同じ役目) ----
@@ -259,6 +391,8 @@ namespace skyshim::events
 	{
 		constexpr std::uint32_t Tag(char a, char b, char c, char d) { return (std::uint32_t(a) << 24) | (std::uint32_t(b) << 16) | (std::uint32_t(c) << 8) | std::uint32_t(d); }
 		constexpr std::uint32_t kRecMenus = Tag('S', 'K', 'M', 'R'), kRecKeys = Tag('S', 'K', 'K', 'R'), kRecModEvents = Tag('S', 'K', 'M', 'E');
+		// 照準の対象の変化(RegisterForCrosshairRef)の登録。SexLab 対応で追加した(この記録の無い古い co-save は、登録なしとして読む)。
+		constexpr std::uint32_t kRecCrosshair = Tag('S', 'K', 'C', 'R');
 		constexpr std::uint32_t kRecVersion = 1;
 
 		void Put(std::vector<std::uint8_t>& a_out, const void* a_data, std::size_t a_size)
@@ -298,6 +432,7 @@ namespace skyshim::events
 				std::lock_guard l(g_mutex);
 				for (const auto& [name, handles] : g_menus) if (!handles.empty()) return true;
 				for (const auto& [key, handles] : g_keys) if (!handles.empty()) return true;
+				if (!g_crosshair.empty()) return true;
 			}
 			for (const auto& [name, regs] : g_modEvents.All()) if (!regs.empty()) return true;
 			return false;
@@ -311,8 +446,10 @@ namespace skyshim::events
 				std::lock_guard l(g_mutex);
 				for (const auto& [name, handles] : g_menus) held.insert(held.end(), handles.begin(), handles.end());
 				for (const auto& [key, handles] : g_keys) held.insert(held.end(), handles.begin(), handles.end());
+				held.insert(held.end(), g_crosshair.begin(), g_crosshair.end());
 				g_menus.clear();
 				g_keys.clear();
+				g_crosshair.clear();
 			}
 			for (const auto& [name, regs] : g_modEvents.All())
 				for (const auto& r : regs) held.push_back(r.handle);
@@ -358,6 +495,14 @@ namespace skyshim::events
 				}
 			}
 			skyshim::plugins::serialization::WriteCoreRecord(kRecModEvents, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
+
+			buf.clear();
+			{
+				std::lock_guard l(g_mutex);
+				PutValue(buf, static_cast<std::uint32_t>(g_crosshair.size()));
+				for (const auto h : g_crosshair) PutValue(buf, h);
+			}
+			skyshim::plugins::serialization::WriteCoreRecord(kRecCrosshair, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
 		}
 
 		void CoreLoad(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t)
@@ -397,6 +542,13 @@ namespace skyshim::events
 						if (h && g_modEvents.Register(name, h, callback)) PersistHandle(h);
 					}
 				}
+			} else if (a_type == kRecCrosshair) {
+				if (!GetValue(count)) return;
+				for (std::uint32_t i = 0; i < count; ++i) {
+					std::uint64_t h = 0;
+					if (!GetHandle(h)) return;
+					if (h) RegisterCrosshairRef(h);
+				}
 			}
 		}
 	}
@@ -408,6 +560,7 @@ namespace skyshim::events
 			std::lock_guard l(g_mutex);
 			for (const auto& [name, handles] : g_menus) if (!handles.empty()) out += "menu:" + name + "=" + std::to_string(handles.size()) + " ";
 			for (const auto& [key, handles] : g_keys) if (!handles.empty()) out += "key:" + std::to_string(key) + "=" + std::to_string(handles.size()) + " ";
+			if (!g_crosshair.empty()) out += "crosshair=" + std::to_string(g_crosshair.size()) + " ";
 		}
 		for (const auto& [name, regs] : g_modEvents.All()) if (!regs.empty()) out += "modevent:" + name + "=" + std::to_string(regs.size()) + " ";
 		return out.empty() ? "(none)" : out;
@@ -429,6 +582,7 @@ namespace skyshim::events
 		// 入力は、リストの先頭に追加する。SkyUI の入力処理は、メニューへのキー入力のたびに skse.GetLastKeycode / GetLastControl を読む。
 		// そのため、「最後に押したキー」の記録が、メニューの入力処理より先に更新されている必要がある。
 		if (auto* input = RE::BSInputDeviceManager::GetSingleton()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(input)->PrependEventSink(&g_inputSink);
+		mainthread::AddFrameCallback(&PollCrosshair);
 	}
 }
 

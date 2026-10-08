@@ -83,29 +83,29 @@ namespace skyshim::papyrus
 	bool RegisterAll(RE::BSScript::IVirtualMachine* a_vm)
 	{
 		if (!a_vm) return false;
-		a_vm->RegisterFunction("GetVersion", "SKSE", GetVersion);
-		a_vm->RegisterFunction("GetVersionMinor", "SKSE", GetVersionMinor);
-		a_vm->RegisterFunction("GetVersionBeta", "SKSE", GetVersionBeta);
-		a_vm->RegisterFunction("GetVersionRelease", "SKSE", GetVersionRelease);
-		a_vm->RegisterFunction("GetScriptVersionRelease", "SKSE", GetScriptVersionRelease);
+		a_vm->RegisterFunction("GetVersion", "SKSE", GetVersion, true);
+		a_vm->RegisterFunction("GetVersionMinor", "SKSE", GetVersionMinor, true);
+		a_vm->RegisterFunction("GetVersionBeta", "SKSE", GetVersionBeta, true);
+		a_vm->RegisterFunction("GetVersionRelease", "SKSE", GetVersionRelease, true);
+		a_vm->RegisterFunction("GetScriptVersionRelease", "SKSE", GetScriptVersionRelease, true);
 		a_vm->RegisterFunction("GetType", "Form", FormGetType);
-		a_vm->RegisterFunction("GetINIInt", "Utility", GetINIInt);
-		a_vm->RegisterFunction("GetINIFloat", "Utility", GetINIFloat);
-		a_vm->RegisterFunction("RegisterForModEvent", "Form", FormRegisterForModEvent);
-		a_vm->RegisterFunction("UnregisterForModEvent", "Form", FormUnregisterForModEvent);
-		a_vm->RegisterFunction("SendModEvent", "Form", FormSendModEvent);
-		a_vm->RegisterFunction("RegisterForMenu", "Form", FormRegisterForMenu);
-		a_vm->RegisterFunction("UnregisterForMenu", "Form", FormUnregisterForMenu);
-		a_vm->RegisterFunction("RegisterForKey", "Form", FormRegisterForKey);
-		a_vm->RegisterFunction("UnregisterForKey", "Form", FormUnregisterForKey);
-		a_vm->RegisterFunction("LeftShift", "Math", MathLeftShift);
-		a_vm->RegisterFunction("RightShift", "Math", MathRightShift);
-		a_vm->RegisterFunction("LogicalAnd", "Math", MathLogicalAnd);
-		a_vm->RegisterFunction("LogicalOr", "Math", MathLogicalOr);
-		a_vm->RegisterFunction("LogicalXor", "Math", MathLogicalXor);
-		a_vm->RegisterFunction("LogicalNot", "Math", MathLogicalNot);
-		a_vm->RegisterFunction("GetLength", "StringUtil", StrGetLength);
-		a_vm->RegisterFunction("Substring", "StringUtil", StrSubstring);
-		return RegisterUI(a_vm) && RegisterEquip(a_vm);
+		a_vm->RegisterFunction("GetINIInt", "Utility", GetINIInt, true);
+		a_vm->RegisterFunction("GetINIFloat", "Utility", GetINIFloat, true);
+		a_vm->RegisterFunction("RegisterForModEvent", "Form", FormRegisterForModEvent, true);
+		a_vm->RegisterFunction("UnregisterForModEvent", "Form", FormUnregisterForModEvent, true);
+		a_vm->RegisterFunction("SendModEvent", "Form", FormSendModEvent, true);
+		a_vm->RegisterFunction("RegisterForMenu", "Form", FormRegisterForMenu, true);
+		a_vm->RegisterFunction("UnregisterForMenu", "Form", FormUnregisterForMenu, true);
+		a_vm->RegisterFunction("RegisterForKey", "Form", FormRegisterForKey, true);
+		a_vm->RegisterFunction("UnregisterForKey", "Form", FormUnregisterForKey, true);
+		a_vm->RegisterFunction("LeftShift", "Math", MathLeftShift, true);
+		a_vm->RegisterFunction("RightShift", "Math", MathRightShift, true);
+		a_vm->RegisterFunction("LogicalAnd", "Math", MathLogicalAnd, true);
+		a_vm->RegisterFunction("LogicalOr", "Math", MathLogicalOr, true);
+		a_vm->RegisterFunction("LogicalXor", "Math", MathLogicalXor, true);
+		a_vm->RegisterFunction("LogicalNot", "Math", MathLogicalNot, true);
+		a_vm->RegisterFunction("GetLength", "StringUtil", StrGetLength, true);
+		a_vm->RegisterFunction("Substring", "StringUtil", StrSubstring, true);
+		return RegisterUI(a_vm) && RegisterEquip(a_vm) && RegisterSKSE(a_vm);
 	}
 }

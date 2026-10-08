@@ -6,6 +6,7 @@
 #include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
 #include "plugins/plugin_host.h"
+#include "selftest_papyrus.h"
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
@@ -129,6 +130,8 @@ namespace skyshim::engine
 			bool ok = RunOnMain(a_log, "coc", 60, [cell] { RunConsole(("coc " + cell).c_str()); });
 			if (ok) {
 				std::this_thread::sleep_for(45s);
+				// SKYSHIM_SELFTEST_PAPYRUS: SexLab 対応で加えた SKSE の関数を、Papyrus の VM を通して呼ぶ(selftest_papyrus.cpp)。
+				if (std::getenv("SKYSHIM_SELFTEST_PAPYRUS")) skyshim::selftest::RunPapyrusChecks(a_log);
 				ok = RunOnMain(a_log, "save", 60, [a_log, events] {
 					// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
 					auto*       ui = RE::UI::GetSingleton();

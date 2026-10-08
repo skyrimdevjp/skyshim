@@ -1518,3 +1518,30 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - `le\game\scaleform.h`、`le\papyrus\native.h`、`le\papyrus\ui_api.cpp`、`le\runtime.cpp`、`le\engine.cpp`。
 - SkyUI のソース `E:\work\work_skyrim\SkyUI-Community\source\scripts\SKI_WidgetBase.psc`(`OnGameReload` → `OnVersionUpdate` → `Modes` の設定 → `UpdateWidgetModes`)。
 - MO2 経由の SKSE が `skse.log` の `imagebase` の行で止まる件は、この問題とは別(10-03 から起きている。Skyshim は読み込まれない)。
+
+### 問題 58. SexLab の MCM に「CRITICAL ERROR: File Integrity」が出て、インストールできない(SKSE の Papyrus の関数の不足)
+
+**症状**
+- MO2(SE 1.5.97、`skyrimSECK`)で SexLab Framework 1.63 SE beta 8(`0300(sexlab)sexlab system`)を有効にして Skyshim で起動すると、MCM の SexLab のページに「CRITICAL ERROR: File Integrity」が出る。前提の確認の行は灰色のまま、インストールのボタンが出ない。
+- 同じ MO2 の構成を SKSE で起動すると、正しくインストールできる。
+
+**原因**
+- MCM のスクリプト `sslConfigMenu.LoadLibs` は、`SystemAlias = SexLab.GetNthAlias(0) as sslSystemAlias` で、SexLab の中心のクエストの Alias を取る。`Quest.GetNthAlias` は SKSE が加える関数で、Skyshim(SE)は登録していなかった。登録の無い関数は None を返すので `SystemAlias` が None になり、`InstallMenu` の `if !SexLab || !SystemAlias || ...` で、このエラーを出していた。
+- そのほかにも、インストールの判定 `CheckSystem` の `Quest.GetQuest("SKI_ConfigManagerInstance")`(SkyUI の確認)、フックのイベントの `ModEvent.*`、`Utility.Create*Array`、`Game.GetCameraState`(SKSE の `Game.pex` から `Camera.GetCameraState`)、表情の `Actor.SetExpression*`、`ReferenceAlias` からの `RegisterForModEvent` などが無かった。
+- Skyshim(SE)の Papyrus の関数は、SkyUI と目標のプラグインに必要な 51 個だけだった。SexLab は目標の範囲の外だった。
+
+**修正**
+- SexLab のスクリプトのソースと SKSE64 の `.psc` を照らし合わせ、SexLab が使う SKSE の関数を `src\papyrus\skse_api.cpp` に加えた(一覧は `docs\BUILD.md` の 10.19)。ゲームの構造体を読む関数は 1.5.97 だけで登録する。
+- Alias と魔法効果からのイベントの登録、照準の対象の変化の通知(co-save の記録 `SKCR`)、`ModEvent` の値を積んで送る処理を `src\events\events.cpp` に加えた。
+- SKSE が NoWait にしている関数は、同じく NoWait で登録する(既存の関数もそろえた)。
+- 確認: 自動の確認 `SKYSHIM_SELFTEST_PAPYRUS` で、加えた関数を Papyrus の VM を通して呼び、58 項目がすべて通った。SexLab の `SexLabUtil.dll` と `PapyrusUtil.dll` も、Skyshim で読み込まれ、co-save まで通った。ユーザーの MO2 でのインストールは確認待ち。
+
+**教訓**
+- 「SKSE で動くが Skyshim で動かない」MOD は、まず SKSE の関数の不足を疑う。MOD のスクリプトのソースから呼び出しを集め、SKSE64 の `scripts\modified\*.psc`(SKSE が加えた宣言だけが入っている)の関数名と突き合わせると、足りない関数の候補がすぐに出る。名前だけで照らし合わせるので候補は少し多めに出る。呼び出し箇所で型を確かめて絞る。
+- 登録の無い関数は、エラーにならずに None や 0 を返すことがある。MOD のメッセージ(ここでは「ファイルの上書き」)が原因を指しているとは限らない。Papyrus のログの `Unbound native function` を見る。
+- NoWait の指定を落とすと、動くが遅い。SKSE の `SetFunctionFlags` の指定に合わせる。
+
+**参照元**
+- SexLab のソース `E:\work\work_skyrim\mod_se\mods\0300(sexlab)sexlab system\Source\Scripts`(`sslConfigMenu.psc` の `LoadLibs` と `InstallMenu`、`sslSystemConfig.psc` の `CheckSystemPart`)。
+- SKSE64 2.0.17 の `E:\work\work_skyrim\src\SE\skse\skse64\scripts\modified\*.psc` と `skse64\Papyrus*.cpp`(宣言、動作、NoWait の指定。コードは写していない)。
+- `src\papyrus\skse_api.cpp`、`src\events\events.cpp`、`src\selftest_papyrus.cpp`。

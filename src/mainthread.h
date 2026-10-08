@@ -12,4 +12,7 @@ namespace skyshim::mainthread
 
 	// Queues a task that runs on the main thread after a_frames more frames.
 	void PostAfterFrames(int a_frames, std::function<void()> a_task);
+
+	// 毎フレーム、メインスレッドで呼ぶ関数を加える(照準の対象の変化の確認など)。外すことはできない。
+	void AddFrameCallback(void (*a_fn)());
 }

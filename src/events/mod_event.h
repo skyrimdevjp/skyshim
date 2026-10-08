@@ -40,6 +40,15 @@ namespace skyshim
 			return std::erase_if(it->second, [&](auto& e) { return e.handle == a_handle; }) != 0;
 		}
 
+		// このオブジェクトの登録を、すべてのイベントから消す。消した数を返す。
+		std::size_t UnregisterAll(std::uint64_t a_handle)
+		{
+			std::lock_guard l(_m);
+			std::size_t n = 0;
+			for (auto& [name, v] : _map) n += std::erase_if(v, [&](auto& e) { return e.handle == a_handle; });
+			return n;
+		}
+
 		std::vector<Registration> Snapshot(const std::string& a_event) const
 		{
 			std::lock_guard l(_m);
