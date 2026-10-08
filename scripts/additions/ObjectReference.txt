@@ -1,0 +1,10 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ)
+
+; 入れ物(アクターの持ち物を含む)の中身で、数が 1 以上のもの。
+Form[] Function GetContainerForms() native
+int Function GetNumItems() native
+Form Function GetNthForm(int index) native
+; 表示名(名前を変えた品物などは、その名前)。
+string Function GetDisplayName() native

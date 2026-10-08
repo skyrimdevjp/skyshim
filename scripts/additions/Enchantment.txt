@@ -1,0 +1,10 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ)
+
+; 効果の数と、番号での効果、強さ、範囲、長さ。
+int Function GetNumEffects() native
+MagicEffect Function GetNthEffectMagicEffect(int index) native
+float Function GetNthEffectMagnitude(int index) native
+int Function GetNthEffectArea(int index) native
+int Function GetNthEffectDuration(int index) native

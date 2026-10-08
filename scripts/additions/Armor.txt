@@ -2,3 +2,7 @@
 ; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
 ; 防具が使う部位のビットマスクを返す(盾は 512)。
 int Function GetSlotMask() native
+
+; 実装: src\papyrus\skse_api.cpp
+; 部位の番号(30〜61)から、部位のマスクを求める。範囲外は 0。
+int Function GetMaskForSlot(int slot) global native

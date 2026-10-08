@@ -152,6 +152,9 @@ namespace skyshim::selftest
 		c.Static("Game", "GetModByName", MakeFunctionArguments(std::string("NoSuchFile.esp")), "255");
 		c.Static("Game", "GetModName", MakeFunctionArguments(std::int32_t(0)), "\"Skyrim.esm\"");
 		c.Static("Game", "GetCameraState", MakeFunctionArguments());  // SKSE の Game.pex は Camera.GetCameraState を呼ぶ
+		auto race = c.Static("Race", "GetRace", MakeFunctionArguments(std::string("NordRace")));
+		c.Note("Race.GetRace(NordRace) is an object", static_cast<bool>(race->object), race->text);
+		c.Static("Race", "GetRace", MakeFunctionArguments(std::string("NoSuchRace")), "None");
 		c.Static("Input", "IsKeyPressed", MakeFunctionArguments(std::int32_t(0x3B)), "false");
 		c.Static("Input", "GetNumKeysPressed", MakeFunctionArguments());
 

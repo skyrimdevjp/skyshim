@@ -4,3 +4,16 @@
 
 ; アイテムがお気に入りに入っているかを返す。
 bool Function IsObjectFavorited(Form akItem) global native
+
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ)
+; 読み込んだ esp / esm の番号(無ければ 255。ESL は 256 + 番号)と、数と、名前。
+int Function GetModByName(string name) global native
+int Function GetModCount() global native
+string Function GetModName(int modIndex) global native
+int Function GetLightModCount() global native
+int Function GetLightModByName(string name) global native
+string Function GetLightModName(int index) global native
+; カメラの状態(0 = 一人称、8 = 三人称 など)。SKSE と同じく Camera.GetCameraState を呼ぶ。
+int Function GetCameraState() global
+	return Camera.GetCameraState()
+EndFunction

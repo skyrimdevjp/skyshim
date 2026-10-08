@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -254,6 +255,18 @@ namespace skyshim::papyrus
 			}
 			return nullptr;
 		}
+		// エディター ID で種族を探す(大文字と小文字は区別しない)。SexLab が、生き物の種族の一覧を作るのに使う。
+		RE::TESRace* RaceGetRace(RE::StaticFunctionTag*, RE::BSFixedString a_editorID)
+		{
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (!data || !a_editorID.data()) return nullptr;
+			for (auto* form : data->GetFormArray<RE::TESRace>()) {
+				auto* race = form ? form->As<RE::TESRace>() : nullptr;
+				if (race && race->formEditorID.c_str() && _stricmp(race->formEditorID.c_str(), a_editorID.c_str()) == 0) return race;
+			}
+			return nullptr;
+		}
+
 		std::string QuestGetID(RE::TESQuest* a_self) { return (a_self && a_self->formEditorID.c_str()) ? std::string(a_self->formEditorID.c_str()) : std::string(); }
 		std::int32_t QuestGetPriority(RE::TESQuest* a_self) { return a_self ? a_self->data.priority : 0; }
 		std::int32_t QuestGetNumAliases(RE::TESQuest* a_self) { return a_self ? static_cast<std::int32_t>(a_self->aliases.size()) : 0; }
@@ -465,6 +478,21 @@ namespace skyshim::papyrus
 	{
 		if (!a_vm) return false;
 
+		// ArmorAddon は SKSE が加えるスクリプト(Form を継承)。ゲーム本体は、この名前を知らないので、
+		// EquipSlot と同じく(equip_api.cpp)、フォームの種類(ARMA)に型の名前を結び付けてから、ID と名前で解決しておく。
+		// これが無いと、ArmorAddon を引数に持つスクリプト(NiOverride など)が型を解決できない。
+		{
+			const auto typeID = static_cast<RE::VMTypeID>(RE::FormType::Armature);
+			const bool registered = a_vm->RegisterObjectType(typeID, "ArmorAddon");
+			RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> byID, byName;
+			const bool gotByID = a_vm->GetScriptObjectType(typeID, byID) && byID;
+			const bool gotByName = a_vm->GetScriptObjectType("ArmorAddon", byName) && byName;
+			char buf[120];
+			std::snprintf(buf, sizeof(buf), "ARMORADDON_TYPE register=%d typeID=%u byID=%d byName=%d", registered ? 1 : 0,
+				static_cast<unsigned>(typeID), gotByID ? 1 : 0, gotByName ? 1 : 0);
+			engine::LogCall(buf);
+		}
+
 		// StringUtil(GetLength と Substring は register.cpp)
 		a_vm->RegisterFunction("GetNthChar", "StringUtil", StrGetNthChar, true);
 		a_vm->RegisterFunction("IsLetter", "StringUtil", StrIsLetter, true);
@@ -519,6 +547,8 @@ namespace skyshim::papyrus
 		a_vm->RegisterFunction("GetAliasByName", "Quest", QuestGetAliasByName);
 		a_vm->RegisterFunction("GetAliasById", "Quest", QuestGetAliasById);
 		a_vm->RegisterFunction("GetAliases", "Quest", QuestGetAliases);
+
+		a_vm->RegisterFunction("GetRace", "Race", RaceGetRace);
 
 		a_vm->RegisterFunction("GetName", "Alias", AliasGetName);
 		a_vm->RegisterFunction("GetID", "Alias", AliasGetID);

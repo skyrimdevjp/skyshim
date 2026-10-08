@@ -160,8 +160,8 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
 
 | 種類 | スクリプト | 作り方 |
 |---|---|---|
-| 新規 | `SKSE`、`UI`、`Input`、`StringUtil`、`EquipSlot` | `scripts\*.psc` を、そのままコンパイルする |
-| バニラの拡張 | `Form`、`Game`、`Utility`、`Math`、`Actor`、`Armor`、`Weapon`、`Spell` | バニラの `.psc` に、`scripts\additions\<名前>.txt`(自作の最小限の宣言)を足して、コンパイルする |
+| 新規 | `SKSE`、`UI`、`Input`、`StringUtil`、`EquipSlot`、`Camera`、`ModEvent`、`ArmorAddon` | `scripts\*.psc` を、そのままコンパイルする |
+| バニラの拡張 | `Form`、`Game`、`Utility`、`Math`、`Actor`、`Armor`、`Weapon`、`Spell`、`Quest`、`Alias`、`ActiveMagicEffect`、`ObjectReference`、`Enchantment`、`Potion`、`Ingredient`、`Scroll`、`Race` | バニラの `.psc` に、`scripts\additions\<名前>.txt`(自作の最小限の宣言)を足して、コンパイルする |
 
 - バニラの `.psc` は、このリポジトリに含めない。Creation Kit 付属の `Data\Source\Scripts` のものを使う。
 - SKSE が入れた完全版(`Data\Scripts\Source` の `Form.psc` など)は、SkyUI が使わない関数と SKSE の説明を含むため、使わない。
@@ -177,7 +177,16 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
 ```
 
 - `-SkyUISource` は省略できる。指定すると、SkyUI の全スクリプトを、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する。
-- 成功すると、`OK  Form.pex (...)` など 13 行と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。
+- 成功すると、`OK  Form.pex (...)` など 25 行(2026-10-08 の SexLab 対応で 13 個から増えた)と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。出力先には絶対パスも渡せる(以前は、絶対パスを渡すと壊れたパスになって止まった)。
+- `-CheckSource <フォルダ>`(複数可)と `-CheckImport <フォルダ>`(複数可)を指定すると、そのフォルダの `.psc` を、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する(`-SkyUISource` と同じ考え方)。`-CheckImport` は、コンパイルに要るほかの MOD のスクリプト(コンパイルはしない)。SexLab の確認の例(2026-10-08、52 個がすべてコンパイルできた):
+  ```
+  & .\scripts\build_pex.ps1 -Compiler "E:\work\work_skyrim\skyrimSECK\Papyrus Compiler\PapyrusCompiler.exe" `
+    -VanillaSource "E:\work\work_skyrim\skyrimSECK\Data\Source\Scripts" -Out <出力先> `
+    -CheckSource @("<SexLab>\Source\Scripts", "<FNIS Behavior SE>\source\scripts") `
+    -CheckImport @("E:\work\work_skyrim\SkyUI-Community\source\scripts", "<NetImmerse Override>\Scripts\Source", "<FNIS Creature Pack SE 7.0>\source\scripts")
+  ```
+  配列を渡すので、`powershell -File` ではなく、PowerShell の中から `&` で呼ぶ。
+- LE の `.pex` も同じスクリプトで作るので、同じ 25 個になる。LE の Skyshim は、SexLab 対応で加えた関数を実装していない(呼ぶと Papyrus のログに `Unbound native function`)。
 - スクリプトは、できた `.pex` に、`additions` の宣言が入っているかを、自分で検証する。入っていなければ、エラーで止まる。
 - 追加する宣言を増やしたとき(新しいネイティブ関数を実装したとき)は、`additions\<名前>.txt` に宣言を足して、ビルドし直す。
 
@@ -854,6 +863,14 @@ SexLab Framework 1.63 SE beta 8 を MO2 から Skyshim で起動すると、MCM 
 - SexLab の DLL: `SKYSHIM_PLUGIN_DIR` に SexLab の `SexLabUtil.dll` と、MO2 で優先される `PapyrusUtil SE` の `PapyrusUtil.dll` の写しを置いて同じ確認をした。`PLUGINS_LOADED=2 of 2`、`PLUGIN_PAPYRUS callbacks=2`、セーブとロードで co-save の領域 3 つ(`PLUGIN_COSAVE_SAVE/LOAD=PASS`)、例外なし。
 - 確かめていないこと: ユーザーの MO2 での SexLab のインストールと、実際のアニメーション(表情、照準での相手の選択、フックのイベント)。AE での SexLab(構造体を読む関数を登録していない)。
 
+**追加(同日): 自作の `.pex` への宣言**(問題 59)
+
+- 別の PC(SKSE を入れていない)の MO2 では、上の版でもインストールできなかった。関数は登録されていたが、自作の `.pex`(配布物の `Data\Scripts`)に宣言が無く、スクリプトから呼べなかった。上の確認は、SKSE の本物の `.pex` が入ったゲームのフォルダで行っていたので、見つからなかった。
+- `scripts\additions` と `scripts\*.psc` に、上の関数の宣言を加えた(`.pex` は 13 個から 25 個)。SKSE の `Game.GetCameraState` は、`Camera.GetCameraState` を呼ぶ Papyrus の関数なので、同じ形で書いた。
+- コンパイルで確かめて、さらに 2 つ見つけて加えた: `Race.GetRace(editorId)`(SexLab の `sslBaseAnimation.psc`。生き物の種族の一覧)と、`ArmorAddon` の型(NiOverride のスクリプトが引数の型に使う)。`ArmorAddon` は SKSE が加えるスクリプトなので、EquipSlot と同じく、フォームの種類(ARMA = 102)に型の名前を結び付ける(ログ `ARMORADDON_TYPE register=1 typeID=102 byID=1 byName=1`)。
+- 確認: `build_pex.ps1 -CheckSource` で、SexLab と FNIS のスクリプト 52 個が、自作の宣言だけでコンパイルできた。自動の確認で `Race.GetRace("NordRace")` が NordRace(0x13746)を返し、全項目が通った。新しい配布物 `dist\Skyshim-SE-1.5.97-20261008.zip`。
+- `make_package.ps1`: プラグインのソースの場所の既定値を `E:\work\work_skyrim\src\SE` に直した(10-07 のフォルダの移動のあと、配布物が作れなくなっていた)。
+
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 
 ユーザーの方針(2026-10-05): プラグインのソースは Skyshim に取り込まず(10.9)、別の DLL のまま一緒に配る。`scripts\make_package.ps1` が、配布物のフォルダを作る。
@@ -864,7 +881,7 @@ SexLab Framework 1.63 SE beta 8 を MO2 から Skyshim で起動すると、MCM 
 ```
 
 - 出力: `dist\Skyshim-SE-1.5.97-<日付>\`(と `.zip`)。`dist\` は git の対象外。`-Edition AE` で `build-ae` と 1.7.104 用になる(そのときは `-EngineFixesDir` に AE 用の `EngineFixes.dll` があるフォルダを渡す)。
-- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 13 個。`build-<版>\Scripts` から)、`Data\SKSE\Plugins\`(SSE Display Tweaks の DLL と ini。SE 用には、内蔵の Engine Fixes の設定ファイル `EngineFixes.toml` と `EngineFixes_SNCT.ini`)、`licenses\`、`README.txt`。
+- 中身: `Skyshim\`(`skyshim_loader.exe`、`skyshim.dll`)、`Data\Scripts\`(自作の `.pex` 25 個。`build-<版>\Scripts` から。`make_package.ps1` は 25 個そろっていないと止まる)、`Data\SKSE\Plugins\`(SSE Display Tweaks の DLL と ini。SE 用には、内蔵の Engine Fixes の設定ファイル `EngineFixes.toml` と `EngineFixes_SNCT.ini`)、`licenses\`、`README.txt`。
 - Bug Fixes SSE も、SE 用の `skyshim.dll` に内蔵した(2026-10-05、作者の許可を得て。10.12)。DLL は入れず、設定ファイル `BugFixesSSE.json`(作者のリポジトリの 1.5.97 用のコミット `1183d0b` のものを、`git show` で取り出す)だけを入れる。
 - SSE Engine Fixes の DLL は入れない(2026-10-05 から。SE 用の `skyshim.dll` に内蔵。10.11)。設定ファイルは、Engine Fixes のリポジトリのもの(`-EngineFixesConfigDir`。既定は `E:\work\work_skyrim\src\SE\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins`)を写す。AE 用には入れない。
 - Crash Logger SSE は、普段は入れない(2026-10-05 から。クラッシュの記録は Skyshim 自身が書く。10.10)。`-WithCrashLogger` を付けると、`CrashLogger.dll` と `msdia140.dll`、GPL の文(`COPYING`)、ソースの入手先(タグ `v1.25.0`、コミット)と「求めがあればソースを提供する」旨の `CrashLogger-NOTICE.txt` が入る。

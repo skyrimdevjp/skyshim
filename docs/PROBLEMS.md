@@ -1545,3 +1545,30 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - SexLab のソース `E:\work\work_skyrim\mod_se\mods\0300(sexlab)sexlab system\Source\Scripts`(`sslConfigMenu.psc` の `LoadLibs` と `InstallMenu`、`sslSystemConfig.psc` の `CheckSystemPart`)。
 - SKSE64 2.0.17 の `E:\work\work_skyrim\src\SE\skse\skse64\scripts\modified\*.psc` と `skse64\Papyrus*.cpp`(宣言、動作、NoWait の指定。コードは写していない)。
 - `src\papyrus\skse_api.cpp`、`src\events\events.cpp`、`src\selftest_papyrus.cpp`。
+
+### 問題 59. 問題 58 を直しても、SKSE を入れていない PC では SexLab をインストールできない(自作の `.pex` に宣言が無い)
+
+**症状**
+- 問題 58 の修正(SKSE の関数の追加)のあと、別の PC(1.5.97、`D:\work\skyrimSEFix`、SKSE は入れていない)の MO2 から Skyshim で起動しても、SexLab のインストールが動かなかった。
+- `skyshim.log` には `SKSE_API registered (1.5.97: all)`、`PLUGINS_LOADED=2 of 2`(PapyrusUtil と SexLabUtil)が出ていて、関数の登録までは正しく進んでいた。
+
+**原因**
+- Papyrus のスクリプトが関数を呼べるのは、その関数がスクリプト(`.pex`)に `native` と宣言されているときだけ。DLL の側で登録しても、宣言が無ければ呼べない。
+- SKSE を入れていない環境では、Skyshim の配布物の自作の `.pex`(13 個)が SKSE のスクリプトの代わりになる。この `.pex` は SkyUI に必要な宣言だけで、`Quest.GetNthAlias`、`ModEvent`、`Alias` のイベントの登録などの宣言が無かった。
+- 問題 58 の確認は、このPC のゲームのフォルダ `skyrimSE` で行った。そこには SKSE の本物の `.pex` が入っているので、宣言の不足に気づかなかった。
+- コンパイルで確かめて、問題 58 で見落としていた関数も見つかった。`Race.GetRace(editorId)`(SKSE の静的な関数。呼び出し側では、バニラの `ActorBase.GetRace()` と名前だけで見分けられなかった)と、NiOverride が使う `ArmorAddon` 型(SKSE が加えるスクリプト)。
+
+**修正**
+- `scripts\additions`(バニラのスクリプトへの追加)に、Quest、Alias、ActiveMagicEffect、ObjectReference、Enchantment、Potion、Ingredient、Scroll、Race を加えた。既存の Form、Game、Utility、Actor、Armor、Spell と、`scripts\StringUtil.psc`、`Input.psc`、`SKSE.psc` に追記した。新しいスクリプトとして `Camera.psc`、`ModEvent.psc`、`ArmorAddon.psc` を加えた(`.pex` は 25 個)。
+- `src\papyrus\skse_api.cpp` に `Race.GetRace` を加え、`ArmorAddon` の型の名前をフォームの種類(ARMA)に結び付けた(EquipSlot と同じ手順)。
+- `scripts\build_pex.ps1` に `-CheckSource` と `-CheckImport` を加えた。ほかの MOD のスクリプトを、自作の宣言だけでコンパイルして、足りない宣言を見つける。あわせて、出力先に絶対パスを渡すと止まる不具合を直した。
+- 確認: SexLab と FNIS のスクリプト 52 個が、自作の宣言だけでコンパイルできた。自動の確認(1.5.97)で `Race.GetRace` も含めて全項目が通った。別の PC での確認は、ユーザーの確認待ち。
+
+**教訓**
+- Skyshim に Papyrus の関数を加えたら、自作の `.pex` の宣言も同時に加える。確認は、SKSE の `.pex` が無い環境で行う。SKSE が入ったフォルダで通っても、配布物では動かないことがある。
+- 「どの関数が足りないか」は、名前の照らし合わせより、MOD のソースを自作の宣言だけでコンパイルするほうが確実。型も見るので、見落としが残らない(`build_pex.ps1 -CheckSource`)。
+
+**参照元**
+- `scripts\build_pex.ps1`、`scripts\additions\*.txt`、`scripts\*.psc`、`src\papyrus\skse_api.cpp`。
+- 別の PC の `skyshim.log`(ユーザーが 2026-10-08 に貼ったもの)。
+- SKSE64 の `scripts\modified\Race.psc`、`ArmorAddon.psc`(宣言の確認だけ)。

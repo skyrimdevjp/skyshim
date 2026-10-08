@@ -9,3 +9,6 @@ int Function GetVersionMinor() global native
 int Function GetVersionBeta() global native
 int Function GetVersionRelease() global native
 int Function GetScriptVersionRelease() global native
+
+; 読み込んだ SKSE プラグインの版(名前は大文字と小文字を区別しない)。無ければ -1。実装: src\papyrus\skse_api.cpp
+int Function GetPluginVersion(string name) global native

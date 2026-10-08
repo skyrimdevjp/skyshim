@@ -18,7 +18,7 @@ param(
     [string] $EngineFixesConfigDir = 'E:\work\work_skyrim\src\SE\EngineFixesSkyrim64\Skyrim\Data\SKSE\Plugins',   # EngineFixes.toml と EngineFixes_SNCT.ini(Engine Fixes のリポジトリのもの)
     [string] $CrashLoggerDir = 'E:\work\work_skyrim\mod_se\mods\0000(CDT)CrashLogger\SKSE\Plugins',
     [string] $DisplayTweaksDir = 'E:\work\work_skyrim\mod_se\mods\0000(CDT)SSE Display Tweaks\SKSE\Plugins',
-    [string] $SourceRoot = 'E:\work\work_skyrim\src',
+    [string] $SourceRoot = 'E:\work\work_skyrim\src\SE',   # SE のプラグインのソース(2026-10-07 に src\SE へ移った)
     [string] $DisplayTweaksVersion = '0.5.25',   # DLL に版の情報が無いので、ログ(SSEDisplayTweaks version ...)の値を書く
     [switch] $WithCrashLogger,
     [switch] $Zip
@@ -59,7 +59,7 @@ $skyshim = @()
 $skyshim += CopyTo (Join-Path $build 'skyshim_loader.exe') (Join-Path $dst 'Skyshim')
 $skyshim += CopyTo (Join-Path $build 'skyshim.dll') (Join-Path $dst 'Skyshim')
 $pex = Get-ChildItem (Need (Join-Path $build 'Scripts')) -Filter *.pex
-if ($pex.Count -lt 13) { throw ".pex が 13 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
+if ($pex.Count -lt 25) { throw ".pex が 25 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
 New-Item -ItemType Directory -Force (Join-Path $dst 'Data\Scripts') | Out-Null
 $pex | Copy-Item -Destination (Join-Path $dst 'Data\Scripts') -Force
 

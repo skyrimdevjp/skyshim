@@ -1,0 +1,16 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\skse_api.cpp(SexLab が使う。1.5.97 だけ)
+
+; エディター ID でクエストを探す(大文字と小文字は区別しない)。無ければ None。
+Quest Function GetQuest(string editorId) global native
+; このクエストのエディター ID。
+string Function GetID() native
+; 優先度。
+int Function GetPriority() native
+; Alias の数と、番号・名前・ID での取り出し。
+int Function GetNumAliases() native
+Alias Function GetNthAlias(int index) native
+Alias Function GetAliasByName(string name) native
+Alias Function GetAliasById(int aliasId) native
+Alias[] Function GetAliases() native

@@ -1,0 +1,6 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\skse_api.cpp(SexLab が生き物の種族の一覧を作るのに使う。1.5.97 だけ)
+
+; エディター ID で種族を探す(大文字と小文字は区別しない)。無ければ None。
+Race Function GetRace(string editorId) global native

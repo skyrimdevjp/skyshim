@@ -21,3 +21,12 @@ Function UnregisterForKey(int keyCode) native
 
 ; フォームの名前を返す(表示名があれば、それ)。
 string Function GetName() native
+
+; 実装: src\papyrus\skse_api.cpp、src\events\events.cpp
+; すべてのキー、メニュー、ModEvent の登録を解除する。
+Function UnregisterForAllKeys() native
+Function UnregisterForAllMenus() native
+Function UnregisterForAllModEvents() native
+; 照準の対象が変わると、OnCrosshairRefChange(ObjectReference ref) が呼ばれる。
+Function RegisterForCrosshairRef() native
+Function UnregisterForCrosshairRef() native

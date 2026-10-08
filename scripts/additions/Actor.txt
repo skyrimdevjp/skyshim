@@ -17,3 +17,16 @@ Function EquipItemEx(Form item, int equipSlot = 0, bool preventUnequip = false, 
 Function EquipItemById(Form item, int itemId, int equipSlot = 0, bool preventUnequip = false, bool equipSound = true) native
 ; アイテムを外す。
 Function UnequipItemEx(Form item, int equipSlot = 0, bool preventEquip = false) native
+
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ)
+; 加えられた呪文の数と、番号での呪文。
+int Function GetSpellCount() native
+Spell Function GetNthSpell(int n) native
+; 泳いでいるか。
+bool Function IsSwimming() native
+; 武器をしまう。
+Function SheatheWeapon() native
+; 表情: 口の形(phoneme)と目や眉(modifier)の値を設定する。ResetExpressionOverrides で元に戻す。
+Function SetExpressionPhoneme(int index, float value) native
+Function SetExpressionModifier(int index, float value) native
+Function ResetExpressionOverrides() native

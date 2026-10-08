@@ -1,7 +1,7 @@
 ﻿# scripts のスクリプトをコンパイルして .pex を作る。
 #
-# 1) 新規スクリプト(SKSE / UI / Input / StringUtil / EquipSlot)は、scripts の .psc をそのままコンパイルする。
-# 2) バニラのスクリプト(Form / Game / Utility / Math / Actor / Armor / Weapon / Spell)は、バニラの .psc をコピーして、
+# 1) 新規スクリプト($newNames)は、scripts の .psc をそのままコンパイルする。
+# 2) バニラのスクリプト($vanillaNames)は、バニラの .psc をコピーして、
 #    additions\<名前>.txt(自作の最小限の宣言)を末尾に足してからコンパイルする。
 #    バニラの .psc は、このリポジトリに含めない(Creation Kit 付属のものを使う)。
 #
@@ -14,8 +14,17 @@ param(
     [Parameter(Mandatory = $true)] [string] $VanillaSource,
     [Parameter(Mandatory = $true)] [string] $Out,
     # 指定すると、SkyUI のスクリプト(sourcescripts)を、この追加宣言だけでコンパイルして、足りない関数が無いか確認する。
-    [string] $SkyUISource = ""
+    [string] $SkyUISource = "",
+    # 指定すると、そのフォルダの .psc(SexLab のスクリプトなど)を、この追加宣言だけでコンパイルして、足りない関数が無いか確認する。
+    # -CheckImport は、そのコンパイルに要る、ほかの MOD のスクリプトのフォルダ(SkyUI、FNIS など。こちらはコンパイルしない)。
+    [string[]] $CheckSource = @(),
+    [string[]] $CheckImport = @()
 )
+
+# 新規のスクリプトと、バニラに宣言を足すスクリプト。
+$newNames = @('SKSE', 'UI', 'Input', 'StringUtil', 'EquipSlot', 'Camera', 'ModEvent', 'ArmorAddon')
+$vanillaNames = @('Form', 'Game', 'Utility', 'Math', 'Actor', 'Armor', 'Weapon', 'Spell',
+    'Quest', 'Alias', 'ActiveMagicEffect', 'ObjectReference', 'Enchantment', 'Potion', 'Ingredient', 'Scroll', 'Race')
 
 $ErrorActionPreference = 'Stop'
 
@@ -36,20 +45,21 @@ function Remove-Comments([string] $path) {
 $here = $PSScriptRoot
 $startDir = Get-Location
 # 出力先は絶対パスにする(この先で作業フォルダを移すので、相対パスだと、コンパイルの出力と検証で別の場所を指す)。
-$Out = [IO.Path]::GetFullPath((Join-Path $startDir $Out))
+if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $startDir $Out }  # 絶対パスに Join-Path すると、壊れたパスになる
+$Out = [IO.Path]::GetFullPath($Out)
 $work = Join-Path ([IO.Path]::GetTempPath()) ("skyshim_psc_" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $work, $Out | Out-Null
 
 try {
     # バニラ + 追加宣言(UTF-8、BOM なし)
-    foreach ($name in 'Form', 'Game', 'Utility', 'Math', 'Actor', 'Armor', 'Weapon', 'Spell') {
+    foreach ($name in $vanillaNames) {
         $vanilla = Join-Path $VanillaSource "$name.psc"
         if (-not (Test-Path $vanilla)) { throw "バニラのソースが見つかりません: $vanilla" }
         $text = [IO.File]::ReadAllText($vanilla) + "`r`n" + (Remove-Comments (Join-Path $here "additions\$name.txt"))
         [IO.File]::WriteAllText((Join-Path $work "$name.psc"), $text, (New-Object Text.UTF8Encoding($false)))
     }
     # 新規スクリプト
-    foreach ($name in 'SKSE', 'UI', 'Input', 'StringUtil', 'EquipSlot') {
+    foreach ($name in $newNames) {
         [IO.File]::WriteAllText((Join-Path $work "$name.psc"), (Remove-Comments (Join-Path $here "$name.psc")), (New-Object Text.UTF8Encoding($false)))
     }
 
@@ -60,7 +70,7 @@ try {
     $flags = Join-Path $VanillaSource "TESV_Papyrus_Flags.flg"
     $import = "$work;$VanillaSource"
     $failed = 0
-    foreach ($name in 'SKSE', 'UI', 'Input', 'StringUtil', 'EquipSlot', 'Form', 'Game', 'Utility', 'Math', 'Actor', 'Armor', 'Weapon', 'Spell') {
+    foreach ($name in ($newNames + $vanillaNames)) {
         & $Compiler (Join-Path $work "$name.psc") "-f=$flags" "-i=$import" "-o=$Out" | Out-Null
         $pex = Join-Path $Out "$name.pex"
         if ($LASTEXITCODE -ne 0 -or -not (Test-Path $pex)) { Write-Host "NG  $name" -ForegroundColor Red; $failed++ }
@@ -70,7 +80,7 @@ try {
 
     # 追加した宣言が、できた .pex に入っているか確認する(バニラの版が使われると、入らない)。
     $missing = 0
-    foreach ($name in 'Form', 'Game', 'Utility', 'Math', 'Actor', 'Armor', 'Weapon', 'Spell') {
+    foreach ($name in $vanillaNames) {
         $bytes = [IO.File]::ReadAllBytes((Join-Path $Out "$name.pex"))
         $strings = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
         $declared = [regex]::Matches((Remove-Comments (Join-Path $here "additions\$name.txt")), '(?im)^\s*(?:\w+(?:\[\])?\s+)?Function\s+(\w+)') | ForEach-Object { $_.Groups[1].Value }
@@ -104,6 +114,33 @@ try {
         }
         if ($bad -gt 0) { throw "SkyUI のスクリプト $bad 個がコンパイルできません(足りない SKSE の関数があります)" }
         Write-Host "SkyUI のスクリプト $checked 個は、すべてコンパイルできました。"
+    }
+
+    # ほかの MOD(SexLab など)のスクリプトで確認する。考え方は SkyUI の確認と同じ。
+    if ($CheckSource.Count -gt 0) {
+        foreach ($dir in $CheckSource + $CheckImport) {
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw "-CheckSource / -CheckImport のパスが存在しません: $dir" }
+        }
+        Set-Location $work
+        $check = Join-Path $work "mod_check"
+        New-Item -ItemType Directory -Force $check | Out-Null
+        $importAll = (@($work) + $CheckSource + $CheckImport + @($VanillaSource)) -join ';'
+        $bad = 0
+        $checked = 0
+        $ErrorActionPreference = 'Continue'
+        foreach ($dir in $CheckSource) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter *.psc)) {
+                $checked++
+                $msg = & $Compiler $f.FullName "-f=$flags" "-i=$importAll" "-o=$check" 2>&1
+                if (-not (Test-Path (Join-Path $check "$($f.BaseName).pex"))) {
+                    $bad++
+                    Write-Host "NG  $($f.Name)" -ForegroundColor Red
+                    $msg | Where-Object { $_ -match "\(\d+,\d+\)" } | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" }
+                }
+            }
+        }
+        if ($bad -gt 0) { throw "-CheckSource のスクリプト $bad 個がコンパイルできません(足りない SKSE の関数があります)" }
+        Write-Host "-CheckSource のスクリプト $checked 個は、すべてコンパイルできました。"
     }
 }
 finally {
