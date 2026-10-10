@@ -220,6 +220,49 @@ namespace skyshim::selftest
 			c.Note("Spell.GetNthEffectMagicEffect(0) is an object", static_cast<bool>(effect->object), effect->text);
 		}
 
+		// Enhanced Character Edit と AddItemMenuSE が使う関数(form_api.cpp)。書き換えたものは、元の値に戻す。
+		c.Static("Game", "GetFormEx", MakeFunctionArguments(std::int32_t(0x14)));
+		if (auto* npc = player ? player->GetActorBase() : nullptr) {
+			const auto nh = events::HandleOf(npc);
+			auto preset = c.Method(nh, "ActorBase", "GetFacePreset", MakeFunctionArguments(std::int32_t(0)));
+			const std::int32_t original = preset->number;
+			c.Method(nh, "ActorBase", "SetFacePreset", MakeFunctionArguments(std::int32_t(5), std::int32_t(0)));
+			c.Method(nh, "ActorBase", "GetFacePreset", MakeFunctionArguments(std::int32_t(0)), "5");
+			if (original >= 0) c.Method(nh, "ActorBase", "SetFacePreset", MakeFunctionArguments(std::int32_t(original), std::int32_t(0)));
+			auto hair = c.Method(nh, "ActorBase", "GetHairColor", MakeFunctionArguments());
+			if (const auto hh = HandleOfObject(hair->object)) {
+				auto color = c.Method(hh, "ColorForm", "GetColor", MakeFunctionArguments());
+				c.Method(hh, "ColorForm", "SetColor", MakeFunctionArguments(std::int32_t(0x00102030)));
+				c.Method(hh, "ColorForm", "GetColor", MakeFunctionArguments(), "1056816");  // 0x00102030
+				c.Method(hh, "ColorForm", "SetColor", MakeFunctionArguments(std::int32_t(color->number)));
+				c.Method(nh, "ActorBase", "SetHairColor", MakeFunctionArguments(static_cast<RE::BGSColorForm*>(npc->headRelatedData->hairColor)));
+				c.Static("Game", "UpdateHairColor", MakeFunctionArguments());
+			}
+		}
+		// 名前の変更(鉄のダガー 0x0001397E。変えて、確かめて、戻す)
+		if (auto* dagger = RE::TESForm::LookupByID(0x0001397E)) {
+			const auto dh = events::HandleOf(dagger);
+			auto before = c.Method(dh, "Form", "GetName", MakeFunctionArguments());
+			c.Method(dh, "Form", "SetName", MakeFunctionArguments(std::string("SkyshimDagger")));
+			c.Method(dh, "Form", "GetName", MakeFunctionArguments(), "\"SkyshimDagger\"");
+			if (before->text.size() >= 2) c.Method(dh, "Form", "SetName", MakeFunctionArguments(before->text.substr(1, before->text.size() - 2)));
+		}
+		c.Method(ph, "ObjectReference", "SetDisplayName", MakeFunctionArguments(std::string("SkyshimPlayer"), false));
+		c.Method(ph, "ObjectReference", "GetDisplayName", MakeFunctionArguments(), "\"SkyshimPlayer\"");
+
+		// CustomMenu(UIExtensions の listmenu.swf を開いて、閉じる)と UI の読み書き
+		c.Static("UI", "OpenCustomMenu", MakeFunctionArguments(std::string("listmenu"), std::int32_t(0)));
+		std::this_thread::sleep_for(std::chrono::seconds(3));
+		c.Static("UI", "IsMenuOpen", MakeFunctionArguments(std::string("CustomMenu")), "true");
+		c.Static("UI", "SetBool", MakeFunctionArguments(std::string("CustomMenu"), std::string("_root.skyshimTest"), true));
+		std::this_thread::sleep_for(std::chrono::seconds(1));
+		c.Static("UI", "GetBool", MakeFunctionArguments(std::string("CustomMenu"), std::string("_root.skyshimTest")), "true");
+		c.Static("UI", "InvokeForm", MakeFunctionArguments(std::string("CustomMenu"), std::string("_root.skyshimNoSuchFunction"), static_cast<RE::TESForm*>(player)));
+		c.Static("UI", "InvokeBoolA", MakeFunctionArguments(std::string("CustomMenu"), std::string("_root.skyshimNoSuchFunction"), std::vector<bool>{ true, false }));
+		c.Static("UI", "CloseCustomMenu", MakeFunctionArguments());
+		std::this_thread::sleep_for(std::chrono::seconds(2));
+		c.Static("UI", "IsMenuOpen", MakeFunctionArguments(std::string("CustomMenu")), "false");
+
 		a_log("SELFTEST papyrus checks finished: %d failed", c.Failed());
 	}
 }

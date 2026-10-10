@@ -77,6 +77,42 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | 確認 | 書き換えた命令列が、配布物の `BugFixesSSE.dll` 6 が書くものと同じことを、ゲームのメモリを読んで比べた(`docs\BUILD.md` の 10.12) |
 | 配布物での表示 | `README.txt` に「Bug Fixes SSE(作者: KernalsEgg。skyshim.dll に内蔵)作者の許可を得て取り込んだもの」と書く。設定ファイル `BugFixesSSE.json`(作者のリポジトリのもの)を入れる |
 
+## powerofthree's Tweaks の取り込み(`src\po3tweaks\`、2026-10-09)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/powerof3/po3-Tweaks` のコミット `c53dc8a`(2026-07-12「Fix editorID cache」。`vcpkg.json` の版は 1.16.0)。手元の `E:\work\work_skyrim\src\po3-Tweaks`(ユーザーが置いたもの。`git archive c53dc8a` で取り出した) |
+| ライセンス | MIT(`Copyright (c) 2021-2026 powerofthree`)。ライセンス文を `src\po3tweaks\LICENSE` に置いた。配布物にも入れる(`licenses\po3Tweaks-LICENSE.txt`) |
+| **GPL の境界** | 次のコミット `c6e8ff6`(2026-08-24「Initial 1.7.99 refactor」)から、`LICENSE` が GPL-3.0 に、`vcpkg.json` が `GPL-3.0-or-later` になった。それ以降(1.17.x)のコードは取り込まない・写さない(ユーザーの選択、2026-10-09)。上流の新しい修正は、症状だけを手がかりに自作する |
+| そのまま写したファイル | `src\*.cpp`、`src\*.h`、`src\Fixes\*`、`src\Tweaks\*`、`src\Experimental\*`(`main.cpp` と VR 用の 2 ファイルを除く)。`Skyrim\Data\scripts\po3_Tweaks.pex` とそのソース。変えた所には `// Skyshim:` の注記を付けた |
+| 書き直したファイル | `PCH.h`(ログ、中継メモリ、`RE::DebugNotification`)、`Version.h`、`po3tweaks.h` と `po3tweaks.cpp`(元の `main.cpp`)、`clib.h`(ClibUtil の 4 つの関数。MIT、powerof3/CLibUtil のコミット `2efbbac`) |
+| 追加したもの | 中継用の `po3_Tweaks.dll`(`src\po3tweaks\forwarder`。自作) |
+| 対象 | Skyrim SE 1.5.97 だけ。AE 側の ID は 1.6 用で、1.7.104 では確かめていない |
+| 追加の依存(vcpkg、`vcpkg.json`) | simpleini(MIT)、boost-unordered(BSL-1.0) |
+
+## Scrambled Bugs 17 の取り込み(`src\scrambledbugs\`、2026-10-09)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/KernalsEgg/SKSE64Plugins` の `ScrambledBugs` と `Shared`、1.5.97 用のコミット `1183d0baafd4ca50737f20716b1364b76d915b26`(2022-03-10。プラグインの版は 17)。手元の `E:\work\work_skyrim\src\SKSE64Plugins`(ユーザーが置いたもの。`main` は AE 用なので、このコミットを `git archive` で取り出した) |
+| ライセンス | リポジトリにライセンスの表示が無い。**ユーザーから「作者(KernalsEgg)の許可あり」と聞いた**(2026-10-09。やり取りの文面は、このリポジトリには無い。ユーザーの手元に残しておくこと) |
+| そのまま写したファイル | `ScrambledBugs\HeaderFiles`、`ScrambledBugs\SourceFiles`(`src\scrambledbugs\ScrambledBugs`)、`Shared\HeaderFiles`、`Shared\SourceFiles`(`src\kernalsegg_shared\Shared`。Actor Limit Fix と共通)、`ScrambledBugs.json`。空の `PCH.cpp` 2 つは除いた。変えた所には `// Skyshim:` の注記を付けた(`docs\BUILD.md` の 10.21、10.22) |
+| 追加したもの | `src\scrambledbugs\scrambledbugs.h`、`scrambledbugs.cpp`(内蔵のプラグインとしての登録)、`src\kernalsegg_shared\skyshim_kernalsegg.cpp`、`.def`(取り込んだソースを入れる `skyshim_kernalsegg.dll`。問題 61)。どれも自作 |
+| 対象 | Skyrim SE 1.5.97 だけ |
+| 追加の依存(vcpkg、`vcpkg.json`) | fmt(MIT)、nlohmann-json(MIT) |
+| 配布物での表示 | `README.txt` に「Scrambled Bugs(作者: KernalsEgg。skyshim.dll に内蔵)作者の許可を得て取り込んだもの」と書く。設定ファイル `ScrambledBugs.json`(作者のリポジトリのもの)を入れる |
+
+## Actor Limit Fix 5 の取り込み(`src\actorlimitfix\`、2026-10-09)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/KernalsEgg/SKSE64Plugins` の `ActorLimitFix`、1.5.97 用のコミット `1183d0baafd4ca50737f20716b1364b76d915b26`(プラグインの版は 5)。手元の `E:\work\work_skyrim\src\SKSE64Plugins`(`git archive` で取り出した)。`Shared` は Scrambled Bugs と同じコミットのもの(中身が同じことを `diff -r` で確かめた) |
+| ライセンス | リポジトリにライセンスの表示が無い。**ユーザーから「作者(KernalsEgg)の許可あり」と聞いた**(2026-10-09。やり取りの文面は、このリポジトリには無い) |
+| そのまま写したファイル | `ActorLimitFix\HeaderFiles`、`ActorLimitFix\SourceFiles`(空の `PCH.cpp` を除く)、`ActorLimitFix.json`。変えた所(`ActorLimitFix.cpp`)には `// Skyshim:` の注記を付けた |
+| 追加したもの | `src\actorlimitfix\actorlimitfix.h`、`actorlimitfix.cpp`(内蔵のプラグインとしての登録。自作) |
+| 対象 | Skyrim SE 1.5.97 だけ |
+| 配布物での表示 | `README.txt` に「Actor Limit Fix(作者: KernalsEgg。skyshim.dll に内蔵)作者の許可を得て取り込んだもの」と書く。設定ファイル `ActorLimitFix.json`(作者のリポジトリのもの)を入れる |
+
 ## Skyrim LE 用(2026-10-03 から)
 
 | 参照元 | 場所 | 使い方 |

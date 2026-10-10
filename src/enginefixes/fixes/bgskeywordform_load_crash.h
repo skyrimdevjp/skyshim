@@ -4,7 +4,7 @@ namespace Fixes::BGSKeywordFormLoadCrash
 {
     namespace detail
     {
-        inline REL::Relocation<bool(RE::TESFile*, std::uint32_t)> TESFile_SetOffsetChunk{ RELOCATION_ID(13899, 13985) };
+        inline REL::Relocation<bool(RE::TESFile*, std::uint32_t)> TESFile_SetOffsetChunk;  // Skyshim: 値は Install() で入れる(DLL の読み込み時に Address Library を読まない。MO2 の仮想フォルダが用意される前に読まれるため。問題 58)
 
         inline SafetyHookInline orig_BGSKeywordForm_Load;
 
@@ -47,6 +47,7 @@ namespace Fixes::BGSKeywordFormLoadCrash
 
         inline void Install()
         {
+            TESFile_SetOffsetChunk = decltype(TESFile_SetOffsetChunk){ RELOCATION_ID(13899, 13985) };
             orig_BGSKeywordForm_Load = safetyhook::create_inline(RELOCATION_ID(14147, 14255).address(), BGSKeywordForm_Load);
         }
     }

@@ -351,6 +351,8 @@ namespace skyshim::plugins
 		}
 #endif
 
+		void RunPlugin(Plugin p, void* query, void* load, void* version, std::uint32_t a_runtime);
+
 		void LoadOne(const std::wstring& a_path, std::uint32_t a_runtime)
 		{
 			Plugin p;
@@ -367,7 +369,13 @@ namespace skyshim::plugins
 			void* const load = win::Export(p.module, "SKSEPlugin_Load");
 			void* const version = win::Export(p.module, "SKSEPlugin_Version");
 			if (win::Export(p.module, "SKSEPlugin_Preload")) Log("PLUGIN file=%s note: SKSEPlugin_Preload is not called", p.file.c_str());
+			RunPlugin(std::move(p), query, load, version, a_runtime);
+		}
 
+		// SKSEPlugin_Query(または SKSEPlugin_Version)と SKSEPlugin_Load を、SKSE と同じ手順で呼ぶ。DLL のプラグインと、Skyshim に内蔵したプラグイン
+		// (取り込んだ Scrambled Bugs など。p.module は nullptr)で共通。
+		void RunPlugin(Plugin p, void* query, void* load, void* version, std::uint32_t a_runtime)
+		{
 			g_current = static_cast<PluginHandle>(g_plugins.size() + 1);
 			const char* status = nullptr;
 			bool        keepLoaded = false;  // 途中まで実行したプラグインは、割り込みが残っているかもしれないので外さない
@@ -422,9 +430,18 @@ namespace skyshim::plugins
 				g_plugins.push_back(std::move(p));
 			} else {
 				Log("PLUGIN file=%s name=%s status=%s", p.file.c_str(), p.info.name ? p.info.name : "-", status);
-				if (!keepLoaded) win::Free(p.module);
+				if (!keepLoaded && p.module) win::Free(p.module);
 			}
 		}
+
+		// Skyshim に内蔵したプラグイン(AddInternalPlugin で登録したもの)。DLL のプラグインより先に、同じ手順で読み込む。
+		struct InternalPlugin
+		{
+			std::string file;
+			void*       query;
+			void*       load;
+		};
+		std::vector<InternalPlugin> g_internalPlugins;
 
 		// ロードの完了を、kPostLoadGame として知らせる(SKSE はロード処理の呼び出しを包んで送る。ここではゲームのイベントで代用する)。
 		class LoadGameSink : public RE::BSTEventSink<RE::TESLoadGameEvent>
@@ -620,10 +637,16 @@ namespace skyshim::plugins
 		InstallMessageHooks();
 
 		g_loading = true;
+		for (const auto& ip : g_internalPlugins) {
+			Plugin p;
+			p.file = ip.file;
+			RunPlugin(std::move(p), ip.query, ip.load, nullptr, a_runtime);
+		}
 		for (const auto& f : files) LoadOne(f, a_runtime);
 		g_loading = false;
 		g_current = 0;
-		Log("PLUGINS_LOADED=%zu of %zu (reported SKSE %08X, runtime %08X)", g_plugins.size(), files.size(), kSkseVersion, a_runtime);
+		// 数には、内蔵のプラグイン(AddInternalPlugin)も含める。
+		Log("PLUGINS_LOADED=%zu of %zu (built-in %zu; reported SKSE %08X, runtime %08X)", g_plugins.size(), files.size() + g_internalPlugins.size(), g_internalPlugins.size(), kSkseVersion, a_runtime);
 
 		Dispatch(kPostLoad, nullptr, 0);
 		Dispatch(kPostPostLoad, nullptr, 0);
@@ -645,6 +668,17 @@ namespace skyshim::plugins
 	{
 		std::lock_guard l(g_mutex);
 		g_internal.push_back(a_fn);
+	}
+
+	void AddInternalPlugin(const char* a_file, void* a_query, void* a_load)
+	{
+		std::lock_guard l(g_mutex);
+		g_internalPlugins.push_back({ a_file, a_query, a_load });
+	}
+
+	void AddInternalPapyrus(bool (*a_fn)(RE::BSScript::IVirtualMachine*))
+	{
+		Papyrus_Register(reinterpret_cast<void*>(a_fn));
 	}
 
 	void SetSkipped(const wchar_t* a_fileName, const char* a_reason)

@@ -3,6 +3,7 @@
 #include "events/events.h"
 #include "mainthread.h"
 #include "vm_layout.h"
+#include "scaleform/custom_menu.h"
 #include "scaleform/extend_data.h"
 #include "scaleform/inject.h"
 #include "plugins/plugin_host.h"
@@ -11,6 +12,9 @@
 #include "bugfixes/bugfixes.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
+#endif
+#if defined(SKYSHIM_PO3_TWEAKS)
+#include "po3tweaks/po3tweaks.h"
 #endif
 
 #include "RE/Skyrim.h"
@@ -222,6 +226,9 @@ namespace skyshim::engine
 			if (skyshim::enginefixes::Active()) a_emit("(Skyshim に内蔵) SSE Engine Fixes 7.0.20", a_ctx);
 #endif
 			if (skyshim::bugfixes::Active()) a_emit("(Skyshim に内蔵) Bug Fixes SSE", a_ctx);
+#if defined(SKYSHIM_PO3_TWEAKS)
+			if (skyshim::po3tweaks::Active()) a_emit("(Skyshim に内蔵) powerofthree's Tweaks 1.16.0", a_ctx);
+#endif
 			struct Ctx { skyshim::crash::EmitFn emit; void* ctx; } c{ a_emit, a_ctx };
 			skyshim::plugins::ForEachLoaded([](const char* a_file, const char* a_name, std::uint32_t a_version, void* a_c) {
 				auto* cc = static_cast<Ctx*>(a_c);
@@ -279,6 +286,7 @@ namespace skyshim::engine
 					tr = ImportModTranslations(a_log);
 					skyshim::events::SetLog(Diag() ? a_log : nullptr);  // 入力とメニューの診断行は、診断が有効なときだけ
 					skyshim::events::InstallSinks();  // menu-open/close and input sinks (Phase 6)
+					skyshim::scaleform::RegisterCustomMenu(a_log);  // 先に登録して、下の包みが _global.skse を入れるようにする
 					skyshim::scaleform::InstallMenuWrappers(a_log);
 					skyshim::scaleform::InstallExtendData(a_log);
 					a_log("EVENT_SINKS_INSTALLED=PASS (menu open/close, input)");

@@ -40,9 +40,9 @@
 | SSE Engine Fixes 7.0.20 | **内蔵**(`src\enginefixes`)。外部の `EngineFixes.dll` は読み飛ばす。外部の DLL のままでも動く(内蔵を止めたとき) |
 | Bug Fixes SSE 6 | **内蔵**(`src\bugfixes`。作者の許可を得た、とユーザーから聞いた)。外部の `BugFixesSSE.dll` は読み飛ばす |
 | Crash Logger 1.25.0 | 同等の記録を**内蔵**(`src\crash`。GPL のコードは写していない)。外部の DLL を入れても動く |
-| powerofthree's Tweaks 1.15.1 | 外部の DLL で動く(ソースからビルドしたもので、開始・セーブ・ロードまで確認) |
-| Scrambled Bugs 17 | 外部の DLL で動く(同上。co-save の関数が呼ばれることも確認) |
-| Actor Limit Fix 5 | 外部の DLL で動く(同上) |
+| powerofthree's Tweaks 1.15.1 | 外部の DLL で動く(ソースからビルドしたもので、開始・セーブ・ロードまで確認)。2026-10-09 に、MIT の最後の版(1.16.0、コミット `c53dc8a`)を SE 用(1.5.97)に**内蔵**した(`src\po3tweaks`。`docs\BUILD.md` の 10.20)。外部の `po3_Tweaks.dll` は読み飛ばし、`GetFormEditorID` は中継用の `po3_Tweaks.dll` で引ける。1.17 以降は GPL なので取り込まない |
+| Scrambled Bugs 17 | 外部の DLL で動く(同上。co-save の関数が呼ばれることも確認)。2026-10-09 に、SE 用(1.5.97)に**内蔵**した(`src\scrambledbugs`。作者の許可あり、とユーザーから聞いた。`docs\BUILD.md` の 10.21)。内蔵のプラグインとして Skyshim の SKSE のインターフェイスを通すので、co-save も同じ。外部の `ScrambledBugs.dll` は読み飛ばす |
+| Actor Limit Fix 5 | 外部の DLL で動く(同上)。2026-10-09 に、SE 用(1.5.97)に**内蔵**した(`src\actorlimitfix`。作者の許可あり、とユーザーから聞いた。`docs\BUILD.md` の 10.22)。Scrambled Bugs と同じ形で、`Shared` はプラグインごとに別にビルドする。外部の `ActorLimitFix.dll` は読み飛ばす |
 | SSE Display Tweaks 0.5.25 | 外部の DLL で動く(配布物の DLL。ユーザーの MO2 と自動の確認)。ソースはビルドできない(土台の `sse-build-resources` が手に入らない) |
 | Animation Queue Fix 1.0.2 | 外部の DLL で動く(ユーザーの MO2 の MOD にあった。2026-10-05 夜、Riverwood + ほかのプラグインと一緒に確認)。2026-10-07 に、同じ働きを Skyshim に内蔵した(自作。`docs\BUILD.md` の 10.18)。有効なときは外部の DLL を読み込まない |
 

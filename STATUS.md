@@ -700,3 +700,37 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
   BSResource::EntryDB<BShkbHkxDB::DBTraits> vfunc 3 +0x2B (ID 62584/63517), take the AnimationFileManager singleton lock (+0x14)
   and call its UpdateQueue (ID 63080/63995). Sites checked in both 1.5.97 and 1.7.104 images. External AnimationQueueFix.dll is skipped.
 - Verified: SKYSHIM_SELFTEST 1.5.97 Riverwood, 1.7.104 qasmoke and Riverwood (start, save, load, no exception); hook is called (first call logged).
+
+## SE: built-in powerofthree's Tweaks 1.16.0 (2026-10-09)
+- User asked to adapt E:\work\work_skyrim\src\po3-Tweaks to Skyshim. That repo became GPL-3.0 at c6e8ff6 (2026-08-24); the user chose the last MIT
+  commit c53dc8a (1.16.0) and built-in integration. Sources copied to src/po3tweaks (MIT LICENSE kept); main.cpp replaced by po3tweaks.cpp.
+- Own logger (po3_Tweaks.log; spdlog default logger belongs to Engine Fixes), own trampoline (re-creating SKSE::GetTrampoline would free EF's),
+  plugins::AddInternalPapyrus for IsTweakInstalled/ScriptSpeedup, AddInternalListener for PostLoad/PostPostLoad/DataLoaded. External po3_Tweaks.dll skipped.
+- GetFormEditorID is exported from skyshim.dll; a 2 KB forwarder po3_Tweaks.dll next to skyshim.dll keeps GetModuleHandle(L"po3_Tweaks") users working.
+- Fixed: Xbyak 7.28 rejects call(qword[...]) -> ptr[...] (problem 60). SE 1.5.97 only. Off switch: nopo3tweaks.txt / SKYSHIM_NO_PO3_TWEAKS.
+- Verified: self-test 1.5.97 Riverwood with the other target plugins: all default fixes "Installed", start/save/load, no exception. BUILD.md 10.20.
+
+## SE: built-in Scrambled Bugs 17 (2026-10-09)
+- User asked to integrate E:\work\work_skyrim\src\SKSE64Plugins\ScrambledBugs; no license in the repo, user says the author (KernalsEgg) gave permission.
+  Base: 1.5.97 commit 1183d0b (v17). ScrambledBugs + the author's Shared library (~4.5k lines at that commit) copied verbatim into src/scrambledbugs and
+  built as a static lib with namespace macros (SKSE/Skyrim/Relocation/Utility -> ScrambledBugsShared_*) to avoid clashing with CommonLib.
+- New plugins::AddInternalPlugin: the original SKSEPlugin_Query/Load (renamed, not exported) run through Skyshim's SKSE interface before the DLLs,
+  so plugin handle, co-save and trampoline work exactly like the DLL. External ScrambledBugs.dll skipped. Off: noscrambledbugs.txt / SKYSHIM_NO_SCRAMBLED_BUGS.
+- Changes: plugin path -> <game>\Data\SKSE\Plugins\ScrambledBugs.dll (json location as original), log -> Skyshim folder, fmt::runtime for fmt 12.
+- Verified: self-test 1.5.97 Riverwood: loaded as handle 1, settings from json, Saving/Saved + Loading/Loaded, no exception. BUILD.md 10.21.
+
+## SE: built-in Actor Limit Fix 5 (2026-10-09)
+- Same author/commit as Scrambled Bugs (1183d0b, permission per the user). Shared moved to src/kernalsegg_shared and built once per plugin
+  (skyshim_add_kernalsegg_plugin in CMakeLists.txt) with its own namespace prefix (SKSE/Skyrim/Relocation/Utility/Math), because each original DLL
+  has its own Shared singletons (plugin path, log, Trampoline, SKSE::Cache); a shared copy would make the second Trampoline::Commit redo the first's patches.
+  Plugin file name and log-path function come in as KERNALSEGG_PLUGIN_FILE / KERNALSEGG_LOG_PATH_FN. Settings() made static in both plugins.
+- Verified: self-test 1.5.97 Riverwood: ActorLimitFix handle 1 + ScrambledBugs handle 2 (built-in 2), separate logs with their json values,
+  start/save/load, no exception. dumpbin: no unintended common symbols left. BUILD.md 10.22.
+
+## SE: KernalsEgg plugins moved to skyshim_kernalsegg.dll (2026-10-09, problem 61)
+- From MO2, the built-in Scrambled Bugs stopped with "AddressLibrary.cpp(116,31): Failed to open ...\Data\SKSE\Plugins\version-1-5-97-0.bin" and
+  skyshim.log was never written: Addresses.h resolves IDs in namespace-scope inline variables (static init), which ran inside skyshim.dll's DllMain
+  while the loader had the game suspended, before MO2's usvfs was in the process (Address Library only exists in the VFS).
+- Fix: both static libs now link into skyshim_kernalsegg.dll (next to skyshim.dll, .def exports the 4 entry points); Register() LoadLibrary's it
+  just before plugin loading, so static init happens at the same point as the original DLLs. Package script copies it.
+- Verified from the user's MO2: ADDRESS_DB_FILE via VFS, both built-ins loaded, 7 MO2 plugins, DataLoaded, no exception.

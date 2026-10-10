@@ -8,6 +8,7 @@
 // 一覧の各アイテムに項目を足し、SkyUI の処理済みの印(skyui_itemDataProcessed)を戻して、一覧を再処理させる。
 // ゲーム本体の関数の先頭を書き換える方法は使わない(仮想関数の表の書き換えだけ)。
 #include "extend_data.h"
+#include "custom_menu.h"
 #include "../item_id.h"
 #include "../engine.h"
 
@@ -431,5 +432,19 @@ namespace skyshim::scaleform
 		Hook<RE::MagicMenu>::Install(RE::VTABLE_MagicMenu[0], "MagicMenu");
 		Hook<RE::CraftingMenu>::Install(RE::VTABLE_CraftingMenu[0], "CraftingMenu");
 		return true;
+	}
+
+	void FillFormData(RE::GFxMovieView* a_view, RE::GFxValue& a_obj, RE::TESForm* a_form)
+	{
+		if (!a_view || !a_form || !a_obj.IsObject()) return;
+		// 名前: 参照なら表示名、それ以外はフォームの名前(FULL)。
+		const char* name = nullptr;
+		if (auto* ref = a_form->As<RE::TESObjectREFR>()) {
+			name = ref->GetDisplayFullName();
+		} else if (auto* full = a_form->As<RE::TESFullName>()) {
+			name = full->GetFullName();
+		}
+		if (name) a_obj.SetMember("name", RE::GFxValue(name));
+		ExtendEntry(a_view, a_obj, a_form, nullptr);
 	}
 }

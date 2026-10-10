@@ -17,3 +17,9 @@ string Function GetLightModName(int index) global native
 int Function GetCameraState() global
 	return Camera.GetCameraState()
 EndFunction
+
+; 実装: src\papyrusorm_api.cpp
+; Game.GetForm と同じだが、0x80000000 以上のフォーム ID も探す。
+Form Function GetFormEx(int formId) global native
+; プレイヤーの髪の色を、表示中の 3D に反映する(1.5.97 だけ)。
+Function UpdateHairColor() global native

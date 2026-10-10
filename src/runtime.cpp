@@ -20,6 +20,15 @@
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
+#if defined(SKYSHIM_PO3_TWEAKS)
+#include "po3tweaks/po3tweaks.h"
+#endif
+#if defined(SKYSHIM_SCRAMBLED_BUGS)
+#include "scrambledbugs/scrambledbugs.h"
+#endif
+#if defined(SKYSHIM_ACTOR_LIMIT_FIX)
+#include "actorlimitfix/actorlimitfix.h"
+#endif
 
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
@@ -302,6 +311,64 @@ namespace
 		if (skyshim::animqueuefix::Install(&Log)) skyshim::plugins::SetSkipped(L"AnimationQueueFix.dll", "built-in Animation Queue Fix is active");
 	}
 
+	// 取り込んだ powerofthree's Tweaks 1.16.0(src/po3tweaks。1.5.97 用。MIT)を入れる。SKSE がプラグインを読み込むのと同じ時点で、ほかのプラグインより先に行う
+	// (修正そのものは、元と同じく PostLoad などのメッセージで入る)。有効なら、外部の po3_Tweaks.dll は読み込まない(同じ場所を 2 回書き換えない)。
+	// ほかの MOD が GetModuleHandle(L"po3_Tweaks") と GetProcAddress("GetFormEditorID") で EditorID を引くので、skyshim.dll と同じフォルダの
+	// 中継用の po3_Tweaks.dll(skyshim.dll の GetFormEditorID へ転送するだけの DLL。src/po3tweaks/forwarder)を読み込んでおく。
+	// 止める方法: ログのフォルダに nopo3tweaks.txt を置くか、環境変数 SKYSHIM_NO_PO3_TWEAKS を設定する(そのときは、外部の po3_Tweaks.dll が今までどおり読み込まれる)。
+	void InstallPo3Tweaks()
+	{
+#if defined(SKYSHIM_PO3_TWEAKS)
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"nopo3tweaks.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_PO3_TWEAKS", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("PO3_TWEAKS=off (nopo3tweaks.txt=%d SKYSHIM_NO_PO3_TWEAKS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+		bool ok = false;
+		try {
+			ok = skyshim::po3tweaks::Install(&Log, g_logDir.c_str());
+		} catch (...) {
+			Log("PO3_TWEAKS=FAIL (exception while installing)");
+		}
+		if (!ok) return;
+		skyshim::plugins::SetSkipped(L"po3_Tweaks.dll", "built-in powerofthree's Tweaks is active");
+
+		wchar_t self[MAX_PATH]{};
+		GetModuleFileNameW(g_self, self, MAX_PATH);
+		const auto forwarder = std::filesystem::path(self).parent_path() / L"po3_Tweaks.dll";
+		if (LoadLibraryW(forwarder.c_str())) Log("PO3_TWEAKS forwarder loaded (%s)", forwarder.string().c_str());
+		else Log("PO3_TWEAKS forwarder not loaded (error %lu, %s); other mods cannot find GetFormEditorID", GetLastError(), forwarder.string().c_str());
+#endif
+	}
+
+	// 取り込んだ Scrambled Bugs 17(src/scrambledbugs。1.5.97 用。作者の許可を得て取り込んだもの)を、内蔵のプラグインとして登録する。
+	// プラグインの読み込みの中で、DLL のプラグインより先に、元と同じ手順(SKSEPlugin_Query → SKSEPlugin_Load)で入る。co-save も DLL のときと同じ。
+	// 有効なら、外部の ScrambledBugs.dll は読み込まない。
+	// 止める方法: ログのフォルダに noscrambledbugs.txt を置くか、環境変数 SKYSHIM_NO_SCRAMBLED_BUGS を設定する(そのときは、外部の ScrambledBugs.dll が今までどおり読み込まれる)。
+	void InstallScrambledBugs()
+	{
+#if defined(SKYSHIM_SCRAMBLED_BUGS)
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noscrambledbugs.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_SCRAMBLED_BUGS", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("SCRAMBLED_BUGS=off (noscrambledbugs.txt=%d SKYSHIM_NO_SCRAMBLED_BUGS=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+		skyshim::scrambledbugs::Register(&Log, g_logDir.c_str());
+#endif
+	}
+
+	// 取り込んだ Actor Limit Fix 5(src/actorlimitfix。1.5.97 用。作者の許可を得て取り込んだもの)を、内蔵のプラグインとして登録する(Scrambled Bugs と同じ形)。
+	// 有効なら、外部の ActorLimitFix.dll は読み込まない。
+	// 止める方法: ログのフォルダに noactorlimitfix.txt を置くか、環境変数 SKYSHIM_NO_ACTOR_LIMIT_FIX を設定する(そのときは、外部の ActorLimitFix.dll が今までどおり読み込まれる)。
+	void InstallActorLimitFix()
+	{
+#if defined(SKYSHIM_ACTOR_LIMIT_FIX)
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() && std::filesystem::exists(g_logDir / L"noactorlimitfix.txt", ec);
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_ACTOR_LIMIT_FIX", nullptr, 0) != 0;
+		if (offFile || offEnv) { Log("ACTOR_LIMIT_FIX=off (noactorlimitfix.txt=%d SKYSHIM_NO_ACTOR_LIMIT_FIX=%d)", offFile ? 1 : 0, offEnv ? 1 : 0); return; }
+		skyshim::actorlimitfix::Register(&Log, g_logDir.c_str());
+#endif
+	}
+
 	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
 	{
 		const bool loadDlls = !PluginsDisabled();
@@ -366,6 +433,9 @@ namespace
 		if (!skyshim::engine::Phase3Init(&Log)) return;
 		InstallBugFixes();
 		InstallAnimQueueFix();
+		InstallPo3Tweaks();
+		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
+		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);
 		if (skyshim::engine::Diag()) skyshim::bugfixes::DumpState(&Log);  // 書き換え先の命令列(内蔵のものと、外部の DLL のものの見比べ用)
 		// クラッシュの記録(crash-<日時>.log)。プラグインのあとに登録し、プラグインが登録した受け口があれば、そちらにも渡す。

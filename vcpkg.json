@@ -1,5 +1,5 @@
 {
   "name": "skyshim",
   "version-string": "0.1.0",
-  "dependencies": [ "rsm-binary-io", "spdlog", "xbyak", "safetyhook", "tbb" ]
+  "dependencies": [ "rsm-binary-io", "spdlog", "xbyak", "safetyhook", "tbb", "simpleini", "boost-unordered", "fmt", "nlohmann-json" ]
 }

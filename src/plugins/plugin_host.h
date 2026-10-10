@@ -46,6 +46,14 @@ namespace skyshim::plugins
 	// Skyshim の中の受け口を登録する(取り込んだ Engine Fixes など)。プラグインが 1 つも無くても、メッセージが届く。LoadAll より前に呼ぶ。
 	void AddInternalListener(void (*a_fn)(Message));
 
+	// Skyshim に内蔵した SKSE プラグイン(取り込んだ Scrambled Bugs など)を登録する。LoadAll が、DLL のプラグインより先に、
+	// DLL と同じ手順(SKSEPlugin_Query → SKSEPlugin_Load、プラグインのハンドル、co-save)で呼ぶ。a_file はログと一覧に出す名前。LoadAll より前に呼ぶ。
+	// 1.5.97 用の形(a_query と a_load)だけ。noplugins.txt のときも呼ぶ。
+	void AddInternalPlugin(const char* a_file, void* a_query, void* a_load);
+
+	// Skyshim の中の Papyrus の関数の登録(取り込んだ po3 Tweaks など)。プラグインの登録と同じく、VM ができたときに呼ばれる。LoadAll より前に呼ぶ。
+	void AddInternalPapyrus(bool (*a_fn)(RE::BSScript::IVirtualMachine*));
+
 	// この名前の DLL を、LoadAll で読み込まない(同じ機能を Skyshim が持っているとき)。a_reason はログに出す。LoadAll より前に呼ぶ。
 	void SetSkipped(const wchar_t* a_fileName, const char* a_reason);
 

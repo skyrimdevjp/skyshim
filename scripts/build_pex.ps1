@@ -22,9 +22,9 @@ param(
 )
 
 # 新規のスクリプトと、バニラに宣言を足すスクリプト。
-$newNames = @('SKSE', 'UI', 'Input', 'StringUtil', 'EquipSlot', 'Camera', 'ModEvent', 'ArmorAddon')
+$newNames = @('SKSE', 'UI', 'Input', 'StringUtil', 'EquipSlot', 'Camera', 'ModEvent', 'ArmorAddon', 'ColorForm')
 $vanillaNames = @('Form', 'Game', 'Utility', 'Math', 'Actor', 'Armor', 'Weapon', 'Spell',
-    'Quest', 'Alias', 'ActiveMagicEffect', 'ObjectReference', 'Enchantment', 'Potion', 'Ingredient', 'Scroll', 'Race')
+    'Quest', 'Alias', 'ActiveMagicEffect', 'ObjectReference', 'Enchantment', 'Potion', 'Ingredient', 'Scroll', 'Race', 'ActorBase')
 
 $ErrorActionPreference = 'Stop'
 

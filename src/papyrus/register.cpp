@@ -106,6 +106,6 @@ namespace skyshim::papyrus
 		a_vm->RegisterFunction("LogicalNot", "Math", MathLogicalNot, true);
 		a_vm->RegisterFunction("GetLength", "StringUtil", StrGetLength, true);
 		a_vm->RegisterFunction("Substring", "StringUtil", StrSubstring, true);
-		return RegisterUI(a_vm) && RegisterEquip(a_vm) && RegisterSKSE(a_vm);
+		return RegisterUI(a_vm) && RegisterEquip(a_vm) && RegisterSKSE(a_vm) && RegisterForm(a_vm);
 	}
 }

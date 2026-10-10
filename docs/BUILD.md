@@ -177,7 +177,7 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
 ```
 
 - `-SkyUISource` は省略できる。指定すると、SkyUI の全スクリプトを、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する。
-- 成功すると、`OK  Form.pex (...)` など 25 行(2026-10-08 の SexLab 対応で 13 個から増えた)と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。出力先には絶対パスも渡せる(以前は、絶対パスを渡すと壊れたパスになって止まった)。
+- 成功すると、`OK  Form.pex (...)` など 27 行(2026-10-08 の SexLab 対応で 13 個から 25 個、2026-10-10 の AddItemMenuSE と ECE の対応で 27 個)と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。出力先には絶対パスも渡せる(以前は、絶対パスを渡すと壊れたパスになって止まった)。
 - `-CheckSource <フォルダ>`(複数可)と `-CheckImport <フォルダ>`(複数可)を指定すると、そのフォルダの `.psc` を、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する(`-SkyUISource` と同じ考え方)。`-CheckImport` は、コンパイルに要るほかの MOD のスクリプト(コンパイルはしない)。SexLab の確認の例(2026-10-08、52 個がすべてコンパイルできた):
   ```
   & .\scripts\build_pex.ps1 -Compiler "E:\work\work_skyrim\skyrimSECK\Papyrus Compiler\PapyrusCompiler.exe" `
@@ -186,7 +186,7 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
     -CheckImport @("E:\work\work_skyrim\SkyUI-Community\source\scripts", "<NetImmerse Override>\Scripts\Source", "<FNIS Creature Pack SE 7.0>\source\scripts")
   ```
   配列を渡すので、`powershell -File` ではなく、PowerShell の中から `&` で呼ぶ。
-- LE の `.pex` も同じスクリプトで作るので、同じ 25 個になる。LE の Skyshim は、SexLab 対応で加えた関数を実装していない(呼ぶと Papyrus のログに `Unbound native function`)。
+- LE の `.pex` も同じスクリプトで作るので、同じ 27 個になる。LE の Skyshim は、SexLab 対応で加えた関数を実装していない(呼ぶと Papyrus のログに `Unbound native function`)。
 - スクリプトは、できた `.pex` に、`additions` の宣言が入っているかを、自分で検証する。入っていなければ、エラーで止まる。
 - 追加する宣言を増やしたとき(新しいネイティブ関数を実装したとき)は、`additions\<名前>.txt` に宣言を足して、ビルドし直す。
 
@@ -870,6 +870,123 @@ SexLab Framework 1.63 SE beta 8 を MO2 から Skyshim で起動すると、MCM 
 - コンパイルで確かめて、さらに 2 つ見つけて加えた: `Race.GetRace(editorId)`(SexLab の `sslBaseAnimation.psc`。生き物の種族の一覧)と、`ArmorAddon` の型(NiOverride のスクリプトが引数の型に使う)。`ArmorAddon` は SKSE が加えるスクリプトなので、EquipSlot と同じく、フォームの種類(ARMA = 102)に型の名前を結び付ける(ログ `ARMORADDON_TYPE register=1 typeID=102 byID=1 byName=1`)。
 - 確認: `build_pex.ps1 -CheckSource` で、SexLab と FNIS のスクリプト 52 個が、自作の宣言だけでコンパイルできた。自動の確認で `Race.GetRace("NordRace")` が NordRace(0x13746)を返し、全項目が通った。新しい配布物 `dist\Skyshim-SE-1.5.97-20261008.zip`。
 - `make_package.ps1`: プラグインのソースの場所の既定値を `E:\work\work_skyrim\src\SE` に直した(10-07 のフォルダの移動のあと、配布物が作れなくなっていた)。
+
+### 10.20 powerofthree's Tweaks の内蔵(SE 1.5.97 だけ。`src\po3tweaks\`、2026-10-09)
+
+ユーザーの指示(2026-10-09): `E:\work\work_skyrim\src\po3-Tweaks` を Skyshim に適応する。リポジトリは、コミット `c6e8ff6`(2026-08-24「Initial 1.7.99 refactor」)から GPL-3.0 になっている。ユーザーの選択で、MIT の最後のコミット `c53dc8a`(2026-07-12、版 1.16.0)を土台にし、Skyshim に内蔵した(GPL のコードは取り込んでいない。出所は `docs\PROVENANCE.md`)。
+
+- 入っているもの: 元と同じ修正(Fixes)、調整(Tweaks)、実験的な機能(Experimental)。VR 用の 2 つのファイル(`CrosshairRefEventVR.cpp`、`RememberLockPickAngleVR.cpp`)は除いた。どれを入れるかは、元と同じ設定ファイル `Data\SKSE\Plugins\po3_Tweaks.ini`(無ければ既定値で作る。元と同じく、読んだあとで書き戻す)。Papyrus の関数 `po3_Tweaks.IsTweakInstalled` も登録する(宣言の `.pex` は、po3 Tweaks のリポジトリの `po3_Tweaks.pex` を配布物に入れる)。
+- いつ入れるか: 元の `SKSEPlugin_Load` に当たる処理(中継メモリ 450 バイトの確保、Papyrus とメッセージの受け口の登録)を、プラグインの読み込みの直前に行う(`runtime.cpp` の `InstallPo3Tweaks` → `po3tweaks::Install`)。修正そのものは、元と同じく `PostLoad`、`PostPostLoad`、`DataLoaded` のメッセージで入れる(Skyshim の中の受け口 `plugins::AddInternalListener`)。`PostLoad` はプラグインの読み込みのあとに届くので、元と同じく、ほかのプラグイン(DisableFastTravel、AmmoEnchanting、hdtSMP64)の有無と、Scrambled Bugs の書き換えの有無を見て動きを変える。
+- Papyrus: Skyshim の中の登録(`plugins::AddInternalPapyrus`。プラグインの登録と同じく、VM ができたときに呼ぶ)。
+- 外部の `po3_Tweaks.dll`: 内蔵が有効なら読み込まない(`PLUGIN file=po3_Tweaks.dll status=skipped (built-in powerofthree's Tweaks is active)`)。
+- 中継用の `po3_Tweaks.dll`: ほかの MOD(SexLab P+、ClibUtil の `editorID.hpp` を使う MOD など)は、`GetModuleHandle(L"po3_Tweaks")` と `GetProcAddress("GetFormEditorID")` で、po3 Tweaks の EditorID の記録を引く。内蔵にすると `po3_Tweaks` という名前の DLL が無くなるので、`skyshim.dll` の `GetFormEditorID` へ転送するだけの DLL(`src\po3tweaks\forwarder`、2 KB。SKSE プラグインではない)を作り、`skyshim.dll` と同じフォルダに置いて、Skyshim が読み込む(`PO3_TWEAKS forwarder loaded (...)`)。無いと、修正は入るが、ほかの MOD が EditorID を引けない(`PO3_TWEAKS forwarder not loaded ...`)。
+  - 転送の表を作るには、転送先の関数を `skyshim.lib`(`skyshim.dll` の取り込み用ライブラリ)で解決できる必要がある。無いと、リンカーは `GetFormEditorID=skyshim.GetFormEditorID` を転送と見ず、「外部シンボル GetFormEditorID は未解決」で止まる(CMake で `skyshim` をリンクする)。
+- ログ: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\po3_Tweaks.log`(元は `SKSE\po3_Tweaks.log`。書式は元と同じ)。`skyshim.log` には `PO3_TWEAKS=PASS (built-in powerofthree's Tweaks 1.16.0; ...)`。メッセージの処理の中の例外は止めて、`PO3_TWEAKS exception during message <番号>: <内容>` を出す(元は止めない)。
+- 止め方: ログのフォルダに `nopo3tweaks.txt`(中身は空)を置くか、環境変数 `SKYSHIM_NO_PO3_TWEAKS` を設定する(`PO3_TWEAKS=off`。`po3_Tweaks.dll` があれば、今までどおり読み込む)。個々の修正は `po3_Tweaks.ini` で切り替える。
+- 対象の版: SE 用のビルド(1.5.97)だけ。元の AE 側の ID とオフセットは 1.6 用で、1.7.104 では確かめていないので、AE 用のビルドには入れていない(10.13 と同じ確かめ方が要る)。AE 用では、外部の `po3_Tweaks.dll` が今までどおり読み込まれる。
+- ビルド: `vcpkg.json` に simpleini と boost-unordered を足した。`skyshim_po3tweaks`(静的ライブラリ。専用のプリコンパイル済みヘッダー `src\po3tweaks\PCH.h`)を作り、`skyshim.dll` にリンクする。`GetFormEditorID` は `/INCLUDE:GetFormEditorID` で `skyshim.dll` から公開する。
+
+元との違い(ビルドを通すための修正と、SKSE の代わり。動作は同じ):
+
+| 場所 | 元 | Skyshim |
+|---|---|---|
+| 入口(`main.cpp` → `po3tweaks.cpp`) | SKSE プラグインの `SKSEPlugin_Query`、`SKSEPlugin_Load`、`MessageHandler` | `po3tweaks::Install` と、Skyshim の中の受け口。メッセージごとの処理は同じ |
+| ログ(`PCH.h` の `logger::`) | spdlog の既定のロガー | po3 Tweaks 専用のロガー(既定のロガーは、内蔵の Engine Fixes が `EngineFixes.log` に使っている) |
+| 中継メモリ(`PCH.h` の `write_thunk_call`、3 ファイルの `SKSE::GetTrampoline()`) | CommonLib の共有の中継メモリ | 専用の中継メモリ(`po3tweaks::GetTrampoline`)。共有のものに `create` をもう一度呼ぶと、内蔵の Engine Fixes が確保した領域が解放されるため |
+| `Experimental\ScriptSpeedup.cpp` | `SKSE::GetPapyrusInterface()->Register` | `po3tweaks::RegisterPapyrus` |
+| `RE::DebugNotification`(3 ファイル) | powerof3 版の CommonLibSSE の関数 | `PCH.h` で、CommonLibSSE-NG の `RE::SendHUDMessage::ShowHUDMessage`(同じ ID 52050 の関数)を呼ぶ |
+| `Fixes\UseFurnitureInCombat.cpp` | `call(qword[rax + 0x830])` | `call(ptr[rax + 0x830])`。vcpkg の Xbyak 7.28 が `qword` を受け付けない(問題 60)。できる命令は同じ `FF 90 30 08 00 00` |
+| ClibUtil(`simpleINI.hpp`、`string.hpp`) | vcpkg の port(powerof3/CLibUtil) | 使う 4 つの関数だけを `clib.h` に写した(MIT)。SimpleIni は vcpkg のもの |
+| `Version.h` | `cmake/Version.h.in` から作る | 1.16.0 に固定 |
+
+確認(2026-10-09、1.5.97、ゲームのフォルダからの自動の確認 `SKYSHIM_SELFTEST`、`SKYSHIM_PLUGIN_DIR` に目標のプラグイン 6 個の DLL のフォルダ):
+
+- `PO3_TWEAKS=PASS`、中継用の DLL を読み込み、外部の `po3_Tweaks.dll`、`EngineFixes.dll`、`BugFixesSSE.dll` は `skipped`、残りの 3 個(Actor Limit Fix、Crash Logger、Scrambled Bugs)は `loaded`。
+- `po3_Tweaks.log` に、既定の設定で入る修正がすべて「Installed ...」で出た(PostLoad 15 行、PostPostLoad、Papyrus の関数の登録、DataLoaded)。Scrambled Bugs の確認は「AttachHitEffect patch not enabled or found」(Scrambled Bugs の設定による)。
+- Riverwood でのゲームの開始、セーブ(co-save)、ロードまで通り、`EXCEPTION` なし。
+- `skyshim.dll` の公開関数に `GetFormEditorID`、中継用の `po3_Tweaks.dll` に `GetFormEditorID (forwarded to skyshim.GetFormEditorID)` があることを `dumpbin /exports` で確かめた。
+- 確かめていないこと: 個々の修正と調整の効果(ゲームの中の操作が要る)。ほかの MOD から `GetFormEditorID` を呼んだときの結果。ユーザーの MO2 からの起動。設定ファイルで既定で無効の調整を有効にしたとき。
+
+### 10.21 Scrambled Bugs の内蔵(SE 1.5.97 だけ。`src\scrambledbugs\`、2026-10-09)
+
+ユーザーの指示(2026-10-09): `E:\work\work_skyrim\src\SKSE64Plugins\ScrambledBugs` を Skyshim に統合する。リポジトリにはライセンスの表示が無いが、ユーザーから「作者(KernalsEgg)の許可あり」と聞いた(Bug Fixes SSE と同じ扱い。`docs\PROVENANCE.md`)。
+`main` は AE 用なので、1.5.97 用の最後のコミット `1183d0b`(Scrambled Bugs 17。10.5 の注)を土台にした。
+
+- 取り込み方: Bug Fixes SSE(10.12)と違い、書き直さずにソースをそのまま取り込んだ。Scrambled Bugs(`src\scrambledbugs\ScrambledBugs`、約 4,300 行)と、それが使う作者の共通ライブラリ `Shared`(`src\kernalsegg_shared\Shared`。このコミットの時点では約 4,500 行。Actor Limit Fix と共通なので、10.22 のときに `src\scrambledbugs\Shared` から移した)を、静的ライブラリ `skyshim_scrambledbugs` でビルドし、別の DLL `skyshim_kernalsegg.dll`(`skyshim.dll` と同じフォルダ)に入れる(10.22 の追加と問題 61。はじめは `skyshim.dll` に入れていたが、MO2 から起動すると止まった)。ゲームの構造体は `Shared` のものを使い、CommonLib は使わない。
+- 名前空間: `Shared` は `SKSE`、`Skyrim`、`Relocation`、`Utility` の名前空間を自前で持っていて、CommonLib の `SKSE::SerializationInterface` などと同じ名前の関数ができる(リンクで混ざる)。このライブラリだけ、コンパイラのマクロで `SKSE=ScrambledBugsShared_SKSE` などと名前を変えている(ソースは変えない。最上位の名前空間 `SKSE`、`Skyrim`、`Relocation`、`Utility`、`Math` の 5 つ。CMakeLists.txt の `skyshim_add_kernalsegg_plugin`)。
+- 内蔵のプラグイン: 元の `SKSEPlugin_Query` と `SKSEPlugin_Load` を、Skyshim の SKSE のインターフェイスにそのまま通す(`plugins::AddInternalPlugin`。DLL のプラグインより先に、DLL と同じ手順で呼ぶ)。プラグインのハンドル、co-save(識別番号、保存・読み込みの関数)、中継メモリは、DLL のときと同じ。ログには `PLUGIN file=ScrambledBugs (built-in) name=ScrambledBugs version=00000011 handle=1 status=loaded`、`PLUGINS_LOADED=<数> of <数> (built-in 1; ...)`。
+- 外部の `ScrambledBugs.dll`: 内蔵が有効なら読み込まない(`PLUGIN file=ScrambledBugs.dll status=skipped (built-in Scrambled Bugs is active)`)。
+- 設定: 元と同じ `Data\SKSE\Plugins\ScrambledBugs.json`。元と同じく、無ければすべての修正が無効になるので、配布物には作者の `ScrambledBugs.json`(1183d0b のもの。`src\scrambledbugs\ScrambledBugs.json`)を入れる。
+- ログ: `<ドキュメント>\My Games\Skyrim Special Edition\Skyshim\ScrambledBugs.log`(元は DLL と同じ場所の `ScrambledBugs.log`)。時刻は元と同じく UTC。
+- 止め方: ログのフォルダに `noscrambledbugs.txt`、または環境変数 `SKYSHIM_NO_SCRAMBLED_BUGS`(`SCRAMBLED_BUGS=off`。`ScrambledBugs.dll` があれば、今までどおり読み込む)。
+- 対象の版: SE 用のビルド(1.5.97)だけ。AE 用は、作者の AE 用のソース(`main`)と 1.7.104 での確認が要る。
+- ビルド: `vcpkg.json` に fmt と nlohmann-json を足した。
+
+元との違い(変えた所には `// Skyshim:` の注記):
+
+| 場所 | 元 | Skyshim |
+|---|---|---|
+| `ScrambledBugs\SourceFiles\ScrambledBugs.cpp` | 公開関数 `SKSEPlugin_Query`、`SKSEPlugin_Load` | 公開しない `ScrambledBugs_SKSEPlugin_Query`、`ScrambledBugs_SKSEPlugin_Load`(`skyshim.dll` が SKSE プラグインに見えないように)。中身は同じ |
+| `ScrambledBugs\SourceFiles\ScrambledBugs.cpp` の `Settings()` | 外部から見える関数 | `static`(Actor Limit Fix も同じ名前の関数を持つため。10.22) |
+| `Shared\SourceFiles\Shared\Relocation\Module.cpp` | プラグインの場所 = DLL の場所 | `<ゲームのフォルダ>\Data\SKSE\Plugins\<KERNALSEGG_PLUGIN_FILE>`(`ScrambledBugs.dll`。実在しなくてよい)。名前と設定ファイルの場所が元と同じになる |
+| `Shared\SourceFiles\Shared\Utility\Log.cpp` | DLL と同じ場所の `.log` | Skyshim のログのフォルダ(`KERNALSEGG_LOG_PATH_FN` = `scrambledbugs.cpp` の `ScrambledBugsLogPath`) |
+| `Shared\HeaderFiles\Shared\Utility\Log.h`、`MessageBox.h` | `fmt::format(message.stringView, ...)` | `fmt::format(fmt::runtime(message.stringView), ...)`。元は fmt 8.1.1、vcpkg の fmt 12 では書式を実行時に渡すとき `fmt::runtime` が要る(無いと `error C7595`) |
+
+確認(2026-10-09、1.5.97、自動の確認 `SKYSHIM_SELFTEST`。作者の `ScrambledBugs.json` を一時的にゲームの `Data\SKSE\Plugins` に置き、`SKYSHIM_PLUGIN_DIR` に目標のプラグインの DLL のフォルダ):
+
+- 内蔵の Scrambled Bugs がハンドル 1 で `loaded`、外部の `ScrambledBugs.dll` は `skipped`。`ScrambledBugs.log` に、設定の読み込み(`Initializing...` と `Initialized.`。JSON の値のとおり)。
+- Riverwood でのゲームの開始、セーブ、ロードまで通り、`EXCEPTION` なし。`ScrambledBugs.log` に `Saving... Saved.` と `Loading... Loaded.`(co-save の関数が、Skyshim から呼ばれた)。
+- 内蔵の po3 Tweaks の Scrambled Bugs の確認(AttachHitEffect)は「not enabled or found」(作者の JSON でこの修正が無効なため)。
+- `skyshim.dll` の公開関数に `SKSEPlugin_*` が無いことを `dumpbin /exports` で確かめた。
+- 確かめていないこと: 個々の修正の効果。設定で既定で無効のパッチを有効にしたとき(`attachHitEffectArt` を有効にしたときの po3 Tweaks との連携を含む)。ユーザーの MO2 からの起動。
+
+### 10.22 Actor Limit Fix の内蔵(SE 1.5.97 だけ。`src\actorlimitfix\`、2026-10-09)
+
+ユーザーの指示(2026-10-09): `E:\work\work_skyrim\src\SKSE64Plugins\ActorLimitFix` を Skyshim に統合する。作者は Scrambled Bugs と同じ KernalsEgg で、ライセンスの表示は無いが、ユーザーから「作者の許可あり」と聞いた。
+土台は同じく 1.5.97 用のコミット `1183d0b`(Actor Limit Fix 5。約 580 行)。取り込み方は 10.21 と同じ(ソースをそのまま、内蔵のプラグインとして `plugins::AddInternalPlugin` で読み込む)。
+
+- 働き: 顔の表情を更新する人数の上限(`morphLimit`、元は 10)、動きを更新する人数の上限(`moverLimit`、元は 128)、プレイヤーからの距離の順に並べる人の配列の大きさ(`replaceStaticArray`、64 → 512)を変える。値は元と同じ `Data\SKSE\Plugins\ActorLimitFix.json`(配布物に作者のもの = 128、256、true を入れる)。
+- `Shared` はプラグインごとに別にビルドする: 元の DLL は、それぞれが `Shared` の写しを持ち、プラグインの場所、ログ、中継メモリ(`Utility::Trampoline`)、SKSE のインターフェイスの記録(`SKSE::Cache`)は、どれもプラグインごとのシングルトン。1 つにまとめると、2 つ目のプラグインの `Trampoline::Commit` が、1 つ目の書き換えまでやり直す(確定の処理が、それまでに登録された書き換えをすべて実行する)など、混ざる。そこで `Shared` のソースを、プラグインごとの静的ライブラリ(`skyshim_scrambledbugs`、`skyshim_actorlimitfix`)に、別の名前空間の接頭辞(`ScrambledBugsShared_`、`ActorLimitFixShared_`)で 2 回ビルドする(`skyshim_add_kernalsegg_plugin`)。
+  - 2 つのライブラリが両方とも定義している外部の名前を `dumpbin /symbols` で比べ、Windows や DirectXMath のヘッダーの定数、CRT の関数、fmt と nlohmann-json の中身(どれも同じ定義)以外に、`Shared` の `Math` の名前空間が残っていたので、これも接頭辞の対象にした。
+- 変えた所: `ActorLimitFix.cpp` の入口(`ActorLimitFix_SKSEPlugin_Query`、`ActorLimitFix_SKSEPlugin_Load`。公開しない)と `Settings()`(`static`)。Scrambled Bugs の `Settings()` も `static` にした(同じ名前の関数が 2 つになるため)。`Shared` の `Module.cpp` と `Log.cpp` は、DLL の名前とログの関数の名前を、ライブラリごとのマクロ(`KERNALSEGG_PLUGIN_FILE`、`KERNALSEGG_LOG_PATH_FN`)で受け取るようにした。
+- 外部の `ActorLimitFix.dll`: 内蔵が有効なら読み込まない。止め方は `noactorlimitfix.txt`、または環境変数 `SKYSHIM_NO_ACTOR_LIMIT_FIX`。
+- ログ: `Skyshim\ActorLimitFix.log`(設定の値)。`skyshim.log` には `ACTOR_LIMIT_FIX=registered (...)` と `PLUGIN file=ActorLimitFix (built-in) name=ActorLimitFix version=00000005 handle=1 status=loaded`。内蔵のプラグインは登録の順(Actor Limit Fix、Scrambled Bugs。DLL の名前の順と同じ)に読み込む。
+
+確認(2026-10-09、1.5.97、自動の確認。作者の 2 つの JSON を一時的にゲームの `Data\SKSE\Plugins` に置き、`SKYSHIM_PLUGIN_DIR` に目標のプラグインの DLL のフォルダ):
+
+- `PLUGINS_LOADED=3 of 3 (built-in 2; ...)`。内蔵の Actor Limit Fix がハンドル 1、Scrambled Bugs がハンドル 2 で `loaded`。外部の `ActorLimitFix.dll` と `ScrambledBugs.dll` は `skipped`。
+- `ActorLimitFix.log` と `ScrambledBugs.log` が別々にでき、それぞれ自分の設定の値が出た(`Shared` のシングルトンが分かれている)。
+- Riverwood でのゲームの開始、セーブ、ロードまで通り、`EXCEPTION` なし。Scrambled Bugs のセーブとロードの関数も、前と同じく呼ばれた。
+- 確かめていないこと: 上限を超える人数がいる場面での効果(表情、動き)。
+
+**追加(同日): `skyshim_kernalsegg.dll` への分離**(問題 61)
+
+- 上の形(プラグインごとの静的ライブラリを `skyshim.dll` にリンク)では、MO2 から起動すると「ScrambledBugs.dll: Failed to open ...\version-1-5-97-0.bin」で止まった。取り込んだソースが、アドレスを DLL の静的な初期化で決める(`Addresses.h`)ので、`skyshim.dll` の読み込みの瞬間(MO2 の仮想フォルダが働く前)に Address Library を開いていた。
+- 静的ライブラリ 2 つを、`skyshim.dll` と同じフォルダの別の DLL `skyshim_kernalsegg.dll` にリンクするように変えた(`src\kernalsegg_shared\skyshim_kernalsegg.cpp`、`.def` で 4 つの入口を公開)。Skyshim は、`InstallActorLimitFix` と `InstallScrambledBugs`(プラグインの読み込みの直前)でこの DLL を読み込み、入口を `plugins::AddInternalPlugin` に渡す。静的な初期化の時点が、元の DLL と同じになる。ログの場所の関数も、この DLL の側にある。
+- `skyshim.log` には `ACTOR_LIMIT_FIX=registered (built-in Actor Limit Fix 5 in skyshim_kernalsegg.dll; ...)`。DLL が無いときは `ACTOR_LIMIT_FIX=FAIL (...)` / `SCRAMBLED_BUGS=FAIL (...)` で、外部の DLL があればそれを読み込む。配布物の `Skyshim\` に `skyshim_kernalsegg.dll` を入れる。
+- 確認(2026-10-09、ユーザーの MO2 から起動): `ADDRESS_DB_FILE=PASS ...\skyrimSECK\...`、内蔵の 2 つがハンドル 1 と 2 で `loaded`、MOD のプラグイン 7 個と一緒に `DataLoaded` まで進み、例外なし。このときの MO2 には 2 つの JSON が無く、Actor Limit Fix は既定値(作者の JSON と同じ 128、256、true)、Scrambled Bugs はすべての修正が無効(元と同じ)だった。`ScrambledBugs.log` と `ActorLimitFix.log` に、JSON が読めない旨の `[Error]` が 1 行ずつ出る。
+
+### 10.23 AddItemMenuSE と Enhanced Character Edit への対応: CustomMenu と SKSE の関数の追加(SE、2026-10-10)
+
+ユーザーの報告(2026-10-10): AddItemMenuSE と Enhanced Character Edit(ECE)が動かない。原因と調べ方は問題 62。
+
+- **CustomMenu**(`src\scaleform\custom_menu.cpp`): SKSE の `UI.OpenCustomMenu(swfPath, flags)` と同じく、`Interface\<swfPath>.swf` を「CustomMenu」という名前のメニューとして開く。同時に開けるのは 1 つ。`flags` が 0 なら、ゲームを止め、カーソルとメニューの操作を使い、ほかのメニューより手前に出す(`kPausesGame`、`kUsesCursor`、`kUsesMenuContext`、`kModal`、`kDisablePauseMenu`、`kUpdateUsesCursor`)。0 以外は、メニューのフラグとしてそのまま使う。閉じるのは `UI.CloseCustomMenu` か、swf の `skse.CloseMenu("CustomMenu")`。メインメニューが開いた時点で、作成関数の包み(10 章の `_global.skse` の注入)より先に登録する。ログ `CUSTOM_MENU=PASS registered "CustomMenu"`、開くたびに `CUSTOM_MENU open swf=<名前> loaded=<1/0>`。
+- **UI**(`src\papyrus\ui_api.cpp`): `SetBool`、`GetBool`、`GetFloat`、`InvokeBoolA`、`InvokeForm`、`OpenCustomMenu`、`CloseCustomMenu`。`InvokeForm` は、フォームを ActionScript のオブジェクト(`formType`、`formId`、`name` と、SkyUI 向けの拡張データと同じ項目。`extend_data.cpp` の `FillFormData`)にして渡す。swf の `skse.ExtendForm(formId, obj)` も同じ項目を足す(以前は空の関数)。
+- **フォーム**(`src\papyrus\form_api.cpp`): `Game.GetFormEx`(どの版でも)。1.5.97 だけ: `ActorBase.GetFacePreset` / `SetFacePreset`(顔のデータが無い NPC には、0 で埋めたデータを作る)、`GetHairColor` / `SetHairColor`、`ColorForm.GetColor` / `SetColor`(0xAARRGGBB)、`Game.UpdateHairColor`(プレイヤーの三人称と一人称の 3D)、`Form.SetName`、`ObjectReference.SetDisplayName`。
+- **自作の `.pex`**: 宣言を足した(`.pex` は 27 個)。`UI.psc` には、SKSE の `UI.psc` にある古い名前の関数(`SetNumber`、`GetNumber`、`InvokeNumber`、`InvokeNumberA`。Float の版を呼ぶ Papyrus の関数)も入れた。ECE は `InvokeNumber` を使う。
+- **確認の方法**: `SKYSHIM_SELFTEST_PAPYRUS` の確認に、上の関数(CustomMenu で UIExtensions の `listmenu.swf` を開いて閉じる、を含む)を足した。`listmenu.swf` が無いと `loaded=0` になる(メニューは開くが、中身が無い)。
+  ```
+  set SKYSHIM_SELFTEST=1
+  set SKYSHIM_SELFTEST_PAPYRUS=1
+  set SKYSHIM_SELFTEST_CELL=qasmoke
+  set SKYSHIM_PLUGIN_DIR=<skee64.dll、AddItemMenuSE.dll、characterMakingExtender_64.dll を置いたフォルダ>
+  build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
+  ```
+  `listmenu.swf` は UIExtensions の `UIExtensions.bsa` の中にある。確認のときだけ `skyrimSE\Data\Interface` に置き、終わったら消す。
+- **結果**(2026-10-10): `PLUGINS_LOADED=5 of 5`(内蔵 2 個と、AddItemMenuSE、ECE、RaceMenu の `skee64.dll`)、`CUSTOM_MENU open swf=listmenu loaded=1`、80 項目がすべて PASS、セーブとロード(co-save の領域 2 つ)まで例外なし。`skee64.log` に `NetImmerse Override Enabled` と、セーブとロードの記録(`SKEE64Serialization_Save/Load`)。
+- **追加(同日、問題 63)**: ユーザーの MO2 では、メニューを開けても画面に出ず、ECE の追加の項目も出なかった。`_global.skse` を入れる時点が、swf の最初のフレームより後だったため。ムービーの仮想関数の表の `SetViewScaleMode` を差し替えて、ゲームの LoadMovie の途中(最初のフレームの前)で入れるようにした(`SKSE_JS_LOAD_INJECT=PASS`)。CustomMenu の深さ・フラグ・拡大の方法も SKSE と同じ値にした。自動の確認で `SKSE_JS SendModEvent UIListMenu_LoadMenu`(一覧メニューの初期化)が出ることを確かめた。
+- **ユーザーの MO2 での確認**(2026-10-11): AddItemMenu のメニューと ECE の追加の項目が出ることを確認。
+- **確かめていないこと**: 実際の操作(AddItemMenu の一覧での選択とキー入力、文字入力のメニュー、ECE の編集画面での顔のプリセットと髪の色)。新しいゲームのプレイヤー(Prisoner)は髪の色のフォームを持たないので、`ColorForm` と `Game.UpdateHairColor` は自動の確認では呼ばれていない。AE(1.7.104)では、構造体を読む関数を登録していない。
 
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 

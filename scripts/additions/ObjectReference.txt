@@ -8,3 +8,7 @@ int Function GetNumItems() native
 Form Function GetNthForm(int index) native
 ; 表示名(名前を変えた品物などは、その名前)。
 string Function GetDisplayName() native
+
+; 実装: src\papyrusorm_api.cpp(1.5.97 だけ)
+; 参照の表示名を変える。エイリアスが名前を使っているときは、force が真のときだけ置き換える。
+bool Function SetDisplayName(string name, bool force = false) native

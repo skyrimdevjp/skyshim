@@ -1,4 +1,5 @@
 #include "inject.h"
+#include "custom_menu.h"
 
 #include "../events/events.h"
 #include "../mainthread.h"
@@ -46,6 +47,10 @@ namespace skyshim::scaleform
 		{
 			RE::GFxValue globals;
 			if (!a_view->GetVariable(&globals, "_global")) return;
+			// 読み込みの途中(SetViewScaleMode の割り込み)で入れたムービーには、作成関数の包みで入れ直さない
+			// (入れ直すと skse.plugins.<名前> が作り直され、プラグインが最初に入れた値が消える)。
+			RE::GFxValue existing;
+			if (globals.GetMember("skse", &existing) && existing.IsObject()) return;
 
 			RE::GFxValue skse;
 			a_view->CreateObject(&skse);
@@ -74,6 +79,9 @@ namespace skyshim::scaleform
 					const auto id = static_cast<RE::FormID>(p.args[3].GetNumber());
 					if (id != 0) sender = RE::TESForm::LookupByID(id);
 				}
+				// 確認用: swf から送られた ModEvent の名前(最初の 30 件だけ)。
+				static int s_logged = 0;
+				if (g_log && s_logged < 30) { ++s_logged; g_log("SKSE_JS SendModEvent %s", Str(p.args[0]).c_str()); }
 				events::SendModEvent(sender, Str(p.args[0]), p.argCount > 1 ? Str(p.args[1]) : std::string(), p.argCount > 2 && p.args[2].IsNumber() ? static_cast<float>(p.args[2].GetNumber()) : 0.0f);
 			});
 
@@ -85,6 +93,20 @@ namespace skyshim::scaleform
 			AddFn(a_view, skse, "OpenMenu", [](FnHandler::Params& p) {
 				if (p.argCount < 1) return;
 				if (auto* q = RE::UIMessageQueue::GetSingleton()) q->AddMessage(RE::BSFixedString(Str(p.args[0]).c_str()), RE::UI_MESSAGE_TYPE::kShow, nullptr);
+			});
+
+			// skse.CloseMenu(menuName): UIExtensions のメニュー(CustomMenu)は、これで自分を閉じる。
+			AddFn(a_view, skse, "CloseMenu", [](FnHandler::Params& p) {
+				if (p.argCount < 1) return;
+				CloseMenu(Str(p.args[0]));
+			});
+
+			// skse.ExtendForm(formId, obj, extra, recursive): obj にフォームの情報を足す(UI.InvokeForm と同じ項目)。
+			// UIExtensions の選択メニューや輪のメニューが、一覧の各項目に使う。extra と recursive は使わない。
+			AddFn(a_view, skse, "ExtendForm", [](FnHandler::Params& p) {
+				if (p.argCount < 2 || !p.args[0].IsNumber() || !p.args[1].IsObject() || !p.movie) return;
+				const auto id = static_cast<RE::FormID>(p.args[0].GetNumber());
+				if (auto* form = id != 0 ? RE::TESForm::LookupByID(id) : nullptr) FillFormData(static_cast<RE::GFxMovieView*>(p.movie), p.args[1], form);  // メニューのムービーは、すべて GFxMovieView
 			});
 
 			// skse.StoreIndices(key, array) / skse.LoadIndices(key, array): array is filled in place.
@@ -172,8 +194,8 @@ namespace skyshim::scaleform
 			// 次の呼び出しは、何もしない。SkyUI がメニューの作成中(この注入より前)に呼ぶため、そもそもここへは届かない。
 			// 呼び出しの内容は、別の方法で実現している(extend_data.cpp): 拡張データ(ExtendData)と、錬金の分類(ExtendAlchemyCategories)は、
 			// メニューの ProcessMessage への割り込み。コンテナの分類(ForceContainerCategorization)は、エンジンが、すでに行っている。
-			// ExtendForm は、現行の SkyUI が使わない。
-			for (const char* name : { "ForceContainerCategorization", "ExtendData", "ExtendAlchemyCategories", "ExtendForm" })
+			// ExtendForm は、上で実装した(現行の SkyUI は使わないが、UIExtensions が使う)。
+			for (const char* name : { "ForceContainerCategorization", "ExtendData", "ExtendAlchemyCategories" })
 				AddFn(a_view, skse, name, [](FnHandler::Params&) {});
 
 			globals.SetMember("skse", skse);
@@ -224,6 +246,33 @@ namespace skyshim::scaleform
 		template <std::size_t... I>
 		constexpr std::array<Create_t, kMaxMenus> MakeWrappers(std::index_sequence<I...>) { return { &Wrapper<I>... }; }
 		const std::array<Create_t, kMaxMenus> g_wrappers = MakeWrappers(std::make_index_sequence<kMaxMenus>{});
+
+		// ---- 読み込みの途中での注入(問題 63) ----
+		// ゲームのムービーの読み込み(BSScaleformManager::LoadMovie)は、ムービーを作った直後に SetViewScaleMode(仮想関数 0x1B)を呼び、
+		// そのあとで最初のフレームを進める(swf の最初のフレームの ActionScript が、ここで走る)。作成関数の包みでは、その後になるので、
+		// 最初のフレームで skse を使う swf(UIExtensions のメニュー、Enhanced Character Edit の RaceSex Menu など)は、skse が無い状態で初期化される。
+		// そこで、ムービーの仮想関数の表の SetViewScaleMode の欄を書き換え、呼ばれたときに入れる(まだ無いムービーだけ)。
+		constexpr std::size_t kSetViewScaleModeIndex = 0x1B;
+		using SetViewScaleMode_t = void (*)(RE::GFxMovieView*, RE::GFxMovieView::ScaleModeType);
+		SetViewScaleMode_t g_origSetViewScaleMode = nullptr;
+
+		void SetViewScaleMode_Hook(RE::GFxMovieView* a_view, RE::GFxMovieView::ScaleModeType a_mode)
+		{
+			g_origSetViewScaleMode(a_view, a_mode);
+			if (a_view) Inject(a_view);
+		}
+
+		// a_view の仮想関数の表(ゲームのムービーはすべて同じクラス GFxMovieRoot)の SetViewScaleMode を差し替える。
+		bool InstallLoadTimeInject(RE::GFxMovieView* a_view)
+		{
+			if (!a_view) return false;
+			const auto vtable = *reinterpret_cast<std::uintptr_t*>(a_view);
+			if (g_origSetViewScaleMode) return true;
+			REL::Relocation<std::uintptr_t> vt{ vtable };
+			g_origSetViewScaleMode = reinterpret_cast<SetViewScaleMode_t>(vt.write_vfunc(kSetViewScaleModeIndex, reinterpret_cast<std::uintptr_t>(&SetViewScaleMode_Hook)));
+			if (g_log) g_log("SKSE_JS_LOAD_INJECT=PASS vtable=%p original=%p", reinterpret_cast<void*>(vtable), reinterpret_cast<void*>(g_origSetViewScaleMode));
+			return true;
+		}
 	}
 
 	bool InstallMenuWrappers(void (*a_log)(const char*, ...))
@@ -241,6 +290,9 @@ namespace skyshim::scaleform
 			++n;
 		}
 		a_log("SKSE_JS_INJECT=PASS wrapped %zu menu creators", n);
+		// 読み込みの途中での注入。仮想関数の表は、いま開いているメインメニューのムービーから取る。
+		if (!InstallLoadTimeInject(ui->GetMovieView(RE::MainMenu::MENU_NAME).get()))
+			a_log("SKSE_JS_LOAD_INJECT=FAIL (no Main Menu movie; skse is injected only after each menu is created)");
 		return n > 0;
 	}
 }

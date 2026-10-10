@@ -26,8 +26,8 @@ namespace BSLightingShaderPropertyShadowMap
 
         inline std::uint32_t g_currentIndex = 0;
 
-        inline REL::Relocation<RE::BSRenderPass*(RE::BSShader*, RE::BSShaderProperty*, RE::BSGeometry*, std::uint32_t, std::uint8_t, RE::BSLight**)> BSRenderPass_Allocate{ RELOCATION_ID(100717, 107497) };
-        inline REL::Relocation<void(RE::BSRenderPass*)>                                                                                              BSRenderPass_Deallocate{ RELOCATION_ID(100718, 107498) };
+        inline REL::Relocation<RE::BSRenderPass*(RE::BSShader*, RE::BSShaderProperty*, RE::BSGeometry*, std::uint32_t, std::uint8_t, RE::BSLight**)> BSRenderPass_Allocate;  // Skyshim: 値は Install() で入れる(DLL の読み込み時に Address Library を読まない。MO2 の仮想フォルダが用意される前に読まれるため。問題 58)
+        inline REL::Relocation<void(RE::BSRenderPass*)>                                                                                              BSRenderPass_Deallocate;  // Skyshim: 値は Install() で入れる(DLL の読み込み時に Address Library を読まない。MO2 の仮想フォルダが用意される前に読まれるため。問題 58)
 
         inline RE::BSRenderPass** BSLightingShaderProperty_GetRenderPasses_ShadowMapOrMask_Detour(RE::BSLightingShaderProperty* a_property, RE::BSGeometry* a_geometry)
         {
@@ -120,6 +120,8 @@ namespace BSLightingShaderPropertyShadowMap
 
         inline void Install()
         {
+            BSRenderPass_Allocate = decltype(BSRenderPass_Allocate){ RELOCATION_ID(100717, 107497) };
+            BSRenderPass_Deallocate = decltype(BSRenderPass_Deallocate){ RELOCATION_ID(100718, 107498) };
             const REL::Relocation _AccumulateShadowMap{ RELOCATION_ID(100818, 107602) };
             orig_BSShadowLight_AccumulateShadowMap = safetyhook::create_inline(_AccumulateShadowMap.address(), BSShadowLight_AccumulateShadowMap);
 

@@ -58,10 +58,17 @@ New-Item -ItemType Directory -Force $dst | Out-Null
 $skyshim = @()
 $skyshim += CopyTo (Join-Path $build 'skyshim_loader.exe') (Join-Path $dst 'Skyshim')
 $skyshim += CopyTo (Join-Path $build 'skyshim.dll') (Join-Path $dst 'Skyshim')
+# powerofthree's Tweaks は、SE(1.5.97)用の Skyshim だけに内蔵している(src\po3tweaks)。中継用の po3_Tweaks.dll(GetFormEditorID を skyshim.dll へ転送するだけ)を同じフォルダに置く。
+$builtInPo3Tweaks = ($Edition -eq 'SE')
+if ($builtInPo3Tweaks) { $skyshim += CopyTo (Join-Path $build 'po3_Tweaks.dll') (Join-Path $dst 'Skyshim') }
+# 内蔵の Scrambled Bugs と Actor Limit Fix(KernalsEgg)は skyshim_kernalsegg.dll に入っている(問題 61)。skyshim.dll と同じフォルダに置く。SE 用だけ。
+if ($Edition -eq 'SE') { $skyshim += CopyTo (Join-Path $build 'skyshim_kernalsegg.dll') (Join-Path $dst 'Skyshim') }
 $pex = Get-ChildItem (Need (Join-Path $build 'Scripts')) -Filter *.pex
-if ($pex.Count -lt 25) { throw ".pex が 25 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
+if ($pex.Count -lt 27) { throw ".pex が 27 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
 New-Item -ItemType Directory -Force (Join-Path $dst 'Data\Scripts') | Out-Null
 $pex | Copy-Item -Destination (Join-Path $dst 'Data\Scripts') -Force
+# 内蔵の po3 Tweaks の Papyrus スクリプト(po3_Tweaks.IsTweakInstalled の宣言。po3 Tweaks のリポジトリのもの)。
+if ($builtInPo3Tweaks) { Copy-Item (Need (Join-Path $repo 'src\po3tweaks\Skyrim\Data\scripts\po3_Tweaks.pex')) (Join-Path $dst 'Data\Scripts') -Force }
 
 # ---- 一緒に配る SKSE プラグイン ----
 $plugDir = Join-Path $dst 'Data\SKSE\Plugins'
@@ -77,6 +84,13 @@ if ($builtInEngineFixes) {
     [IO.File]::WriteAllText($bfJson, $bfText + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
     $plugins += Get-Item $bfJson
 }
+# 内蔵の Scrambled Bugs の設定ファイル(作者のリポジトリの、1.5.97 用のコミット 1183d0b のもの。src\scrambledbugs に写してある)。SE 用だけ。
+# 無いと、元と同じく、全部の修正が無効になる。
+$builtInScrambledBugs = ($Edition -eq 'SE')
+if ($builtInScrambledBugs) { $plugins += CopyTo (Join-Path $repo 'src\scrambledbugs\ScrambledBugs.json') $plugDir }
+# 内蔵の Actor Limit Fix の設定ファイル(作者のリポジトリの 1183d0b のもの。src\actorlimitfix に写してある)。SE 用だけ。
+$builtInActorLimitFix = ($Edition -eq 'SE')
+if ($builtInActorLimitFix) { $plugins += CopyTo (Join-Path $repo 'src\actorlimitfix\ActorLimitFix.json') $plugDir }
 if ($WithCrashLogger) { foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir } }
 foreach ($f in 'SSEDisplayTweaks.dll', 'SSEDisplayTweaks.ini') { $plugins += CopyTo (Join-Path $DisplayTweaksDir $f) $plugDir }
 
@@ -84,6 +98,7 @@ foreach ($f in 'SSEDisplayTweaks.dll', 'SSEDisplayTweaks.ini') { $plugins += Cop
 $lic = Join-Path $dst 'licenses'
 New-Item -ItemType Directory -Force $lic | Out-Null
 if ($builtInEngineFixes) { Copy-Item (Need (Join-Path $repo 'src\enginefixes\LICENSE')) (Join-Path $lic 'EngineFixes-LICENSE.txt') }
+if ($builtInPo3Tweaks) { Copy-Item (Need (Join-Path $repo 'src\po3tweaks\LICENSE')) (Join-Path $lic 'po3Tweaks-LICENSE.txt') }
 # skyshim.dll に静的に入っているライブラリ(vcpkg)の著作権表示。
 $thirdParty = @()
 foreach ($d in Get-ChildItem (Need (Join-Path $build 'vcpkg_installed\x64-windows-static-md\share')) -Directory) {
@@ -91,6 +106,8 @@ foreach ($d in Get-ChildItem (Need (Join-Path $build 'vcpkg_installed\x64-window
     if ($d.Name -like 'vcpkg-*' -or -not (Test-Path $c)) { continue }
     # AE 用の DLL には、Engine Fixes とその依存(xbyak、safetyhook、zydis、zycore、tbb)は入っていない。
     if (-not $builtInEngineFixes -and $d.Name -in 'xbyak', 'safetyhook', 'zydis', 'zycore', 'tbb') { continue }
+    # AE 用の DLL には、po3 Tweaks とその依存(simpleini、boost)は入っていない。
+    if (-not $builtInPo3Tweaks -and ($d.Name -eq 'simpleini' -or $d.Name -like 'boost*')) { continue }
     Copy-Item $c (Join-Path $lic ('{0}-copyright.txt' -f $d.Name))
     $thirdParty += $d.Name
 }
@@ -135,6 +152,19 @@ if ($builtInEngineFixes) {
         $lines += '  1.7.104 用では、Engine Fixes の修正のうち、ゲームの構造体の配置を 1.7.104 で確かめられていないもの(約 25 個)を入れていません。'
         $lines += '  入れなかったものは、skyshim.log の「ENGINE_FIXES held back on 1.7.104」の行に並びます(メモリの割り当ての差し替えと、命令の書き換えだけの修正は入っています)。'
     }
+    if ($builtInPo3Tweaks) {
+        $lines += '  powerofthree''s Tweaks 1.16.0(作者: powerofthree、MIT ライセンス)と同じ修正も、skyshim.dll の中に持っています(po3 Tweaks の po3_Tweaks.dll は要りません)。'
+        $lines += '  Skyshim\po3_Tweaks.dll は中継用の小さな DLL で、ほかの MOD が po3 Tweaks の EditorID の記録(GetFormEditorID)を使えるようにします。skyshim.dll と同じフォルダに置いてください。'
+        $lines += '  設定ファイルは po3 Tweaks と同じ Data\SKSE\Plugins\po3_Tweaks.ini(無ければ、最初の起動で既定値のものができる)。ログは Skyshim のログのフォルダの po3_Tweaks.log。'
+    }
+    if ($builtInScrambledBugs) {
+        $lines += '  Scrambled Bugs 17(作者: KernalsEgg)と同じ修正も、作者の許可を得て、skyshim.dll の中に持っています(ScrambledBugs.dll は要りません)。'
+        $lines += '  セーブへの保存(.skse)も、ScrambledBugs.dll のときと同じ形で行います。'
+        $lines += '  Scrambled Bugs と Actor Limit Fix の本体は Skyshim\skyshim_kernalsegg.dll にあります。skyshim.dll と同じフォルダに置いてください(SKSE プラグインではありません)。'
+    }
+    if ($builtInActorLimitFix) {
+        $lines += '  Actor Limit Fix 5(作者: KernalsEgg)と同じ修正も、作者の許可を得て、skyshim.dll の中に持っています(ActorLimitFix.dll は要りません)。'
+    }
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)も、skyshim.dll が書きます。'
 } else {
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)は、skyshim.dll が書きます。SSE Engine Fixes の内蔵は、1.5.97 用だけです(この版には入っていません)。'
@@ -150,9 +180,14 @@ if ($builtInEngineFixes) {
     $lines += '  EngineFixes.toml は、内蔵の Engine Fixes の設定ファイル(Engine Fixes のものと同じ書式・同じキー。無ければ既定値)。'
     $lines += '  EngineFixes_SNCT.ini は、MOD が足したサウンドの種類の音量の保存先(最初は空)。'
     $lines += '  BugFixesSSE.json は、内蔵の Bug Fixes SSE の設定ファイル(Bug Fixes SSE のものと同じ。無ければ 4 つの修正がすべて有効)。'
+    if ($builtInScrambledBugs) { $lines += '  ScrambledBugs.json は、内蔵の Scrambled Bugs の設定ファイル(Scrambled Bugs 17 のものと同じ。無ければ、元と同じく全部の修正が無効)。' }
+    if ($builtInActorLimitFix) { $lines += '  ActorLimitFix.json は、内蔵の Actor Limit Fix の設定ファイル(Actor Limit Fix 5 のものと同じ。上限の数をここで変える)。' }
     $lines += ''
     $lines += '  SSE Engine Fixes(作者: aers。skyshim.dll に内蔵) MIT ライセンス licenses\EngineFixes-LICENSE.txt'
     $lines += '  Bug Fixes SSE(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)'
+    if ($builtInPo3Tweaks) { $lines += '  powerofthree''s Tweaks(作者: powerofthree。skyshim.dll に内蔵) MIT ライセンス licenses\po3Tweaks-LICENSE.txt' }
+    if ($builtInScrambledBugs) { $lines += '  Scrambled Bugs(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)' }
+    if ($builtInActorLimitFix) { $lines += '  Actor Limit Fix(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)' }
 }
 if ($WithCrashLogger) { $lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt' }
 $lines += '  SSE Display Tweaks(作者: SlavicPotato) MIT ライセンス licenses\SSEDisplayTweaks-LICENSE.txt'
@@ -205,6 +240,18 @@ if ($builtInEngineFixes) {
     $lines += '      個々の修正は、Data\SKSE\Plugins\EngineFixes.toml で切り替える。'
     $lines += '  - 内蔵の Bug Fixes SSE: skyshim.log に BUG_FIXES=PASS(入った修正が 1/0 で並ぶ)か BUG_FIXES=off(理由つき)が出る。'
     $lines += '      止めたいときは、Skyshim のログのフォルダに nobugfixes.txt(中身は空)を置く。個々の修正は、Data\SKSE\Plugins\BugFixesSSE.json で切り替える。'
+}
+if ($builtInPo3Tweaks) {
+    $lines += '  - 内蔵の powerofthree''s Tweaks: skyshim.log に PO3_TWEAKS=PASS が出る。入れた修正は Skyshim のログのフォルダの po3_Tweaks.log。'
+    $lines += '      止めたいときは、Skyshim のログのフォルダに nopo3tweaks.txt(中身は空)を置く(そのときは、po3_Tweaks.dll があれば、それが読み込まれる)。'
+}
+if ($builtInScrambledBugs) {
+    $lines += '  - 内蔵の Scrambled Bugs: skyshim.log に PLUGIN file=ScrambledBugs (built-in) ... status=loaded が出る。設定とセーブ・ロードの記録は Skyshim のログのフォルダの ScrambledBugs.log。'
+    $lines += '      止めたいときは、Skyshim のログのフォルダに noscrambledbugs.txt(中身は空)を置く(そのときは、ScrambledBugs.dll があれば、それが読み込まれる)。'
+}
+if ($builtInActorLimitFix) {
+    $lines += '  - 内蔵の Actor Limit Fix: skyshim.log に PLUGIN file=ActorLimitFix (built-in) ... status=loaded が出る。設定の記録は Skyshim のログのフォルダの ActorLimitFix.log。'
+    $lines += '      止めたいときは、Skyshim のログのフォルダに noactorlimitfix.txt(中身は空)を置く(そのときは、ActorLimitFix.dll があれば、それが読み込まれる)。'
 }
 $lines += ''
 $lines += '■ 確認した範囲'

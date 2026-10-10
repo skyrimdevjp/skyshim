@@ -26,3 +26,31 @@ Function InvokeString(string menuName, string target, string arg) global native
 Function InvokeIntA(string menuName, string target, int[] args) global native
 Function InvokeFloatA(string menuName, string target, float[] args) global native
 Function InvokeStringA(string menuName, string target, string[] args) global native
+Function InvokeBoolA(string menuName, string target, bool[] args) global native
+
+; 真偽値と小数の読み書き。
+Function SetBool(string menuName, string target, bool value) global native
+bool Function GetBool(string menuName, string target) global native
+float Function GetFloat(string menuName, string target) global native
+
+; フォームを、情報(formType、formId、名前など)を詰めた ActionScript のオブジェクトにして、関数に渡す。
+Function InvokeForm(string menuName, string target, Form arg) global native
+
+; Interface フォルダの swf(拡張子なし)を「CustomMenu」として開く。同時に開けるのは 1 つだけ。
+; 実装: src\scaleform\custom_menu.cpp
+Function OpenCustomMenu(string swfPath, int flags = 0) global native
+Function CloseCustomMenu() global native
+
+; 古い名前(SKSE では非推奨)。Float の版を呼ぶだけ。Enhanced Character Edit が InvokeNumber を使う。
+Function SetNumber(string menuName, string target, float value) global
+	SetFloat(menuName, target, value)
+EndFunction
+float Function GetNumber(string menuName, string target) global
+	return GetFloat(menuName, target)
+EndFunction
+Function InvokeNumber(string menuName, string target, float arg) global
+	InvokeFloat(menuName, target, arg)
+EndFunction
+Function InvokeNumberA(string menuName, string target, float[] args) global
+	InvokeFloatA(menuName, target, args)
+EndFunction

@@ -5,7 +5,7 @@ namespace Patches::TreeLodReferenceCaching
     namespace detail
     {
         typedef uint16_t (*Float2Half_)(float f);
-        inline REL::Relocation<Float2Half_> Float2Half{ RELOCATION_ID(74491, 76217) };
+        inline REL::Relocation<Float2Half_> Float2Half;  // Skyshim: 値は Install() で入れる(DLL の読み込み時に Address Library を読まない。MO2 の仮想フォルダが用意される前に読まれるため。問題 58)
 
         using HashMap = tbb::concurrent_hash_map<std::uint32_t, RE::TESObjectREFR*>;
 
@@ -31,6 +31,7 @@ namespace Patches::TreeLodReferenceCaching
 
         inline void Install()
         {
+            Float2Half = decltype(Float2Half){ RELOCATION_ID(74491, 76217) };
             REL::Relocation updateBlockVisibility{ RELOCATION_ID(30839, 31660) };
             updateBlockVisibility.replace_func(VAR_NUM(0x241, 0x2C5), UpdateBlockVisibility);
         }

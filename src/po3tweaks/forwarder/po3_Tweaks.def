@@ -1,0 +1,4 @@
+; Forwarder po3_Tweaks.dll (see forwarder.cpp).
+LIBRARY po3_Tweaks
+EXPORTS
+	GetFormEditorID=skyshim.GetFormEditorID

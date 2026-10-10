@@ -30,3 +30,7 @@ Function UnregisterForAllModEvents() native
 ; 照準の対象が変わると、OnCrosshairRefChange(ObjectReference ref) が呼ばれる。
 Function RegisterForCrosshairRef() native
 Function UnregisterForCrosshairRef() native
+
+; 実装: src\papyrusorm_api.cpp(1.5.97 だけ)
+; フォームの名前を変える。
+Function SetName(string name) native

@@ -1,6 +1,7 @@
 // Phase 5: UI Papyrus natives. Writes/invocations run on the main thread (mainthread::Post); reads run on the calling thread.
 #include "../engine.h"
 #include "../mainthread.h"
+#include "../scaleform/custom_menu.h"
 
 #include "RE/Skyrim.h"
 
@@ -121,6 +122,60 @@ namespace skyshim::papyrus
 			for (auto& a : a_args) v.push_back(S(a));
 			InvokeStrings(S(a_menu), S(a_target), std::move(v));
 		}
+		void InvokeBoolA(RE::StaticFunctionTag*, RE::BSFixedString a_menu, RE::BSFixedString a_target, std::vector<bool> a_args)
+		{
+			std::vector<RE::GFxValue> v;
+			for (bool a : a_args) v.emplace_back(a);
+			InvokeArgs(S(a_menu), S(a_target), std::move(v));
+		}
+
+		void SetBool(RE::StaticFunctionTag*, RE::BSFixedString a_menu, RE::BSFixedString a_target, bool a_value)
+		{
+			mainthread::Post([m = S(a_menu), t = S(a_target), a_value] {
+				if (auto mv = Movie(m)) mv->SetVariable(t.c_str(), RE::GFxValue(a_value));
+			});
+		}
+
+		bool GetBool(RE::StaticFunctionTag*, RE::BSFixedString a_menu, RE::BSFixedString a_target)
+		{
+			RE::GFxValue v;
+			auto mv = Movie(S(a_menu));
+			return mv && mv->GetVariable(&v, S(a_target).c_str()) && v.IsBool() && v.GetBool();
+		}
+
+		float GetFloat(RE::StaticFunctionTag*, RE::BSFixedString a_menu, RE::BSFixedString a_target)
+		{
+			RE::GFxValue v;
+			auto mv = Movie(S(a_menu));
+			return (mv && mv->GetVariable(&v, S(a_target).c_str()) && v.IsNumber()) ? static_cast<float>(v.GetNumber()) : 0.0f;
+		}
+
+		// フォームを、情報を詰めた ActionScript のオブジェクトにして渡す(UIExtensions が、選択メニューなどの対象を渡すのに使う)。
+		// オブジェクトはムービーの中で作るので、メインスレッドで作ってから呼ぶ。フォームは ID で持ち、実行のときに引き直す。
+		void InvokeForm(RE::StaticFunctionTag*, RE::BSFixedString a_menu, RE::BSFixedString a_target, RE::TESForm* a_form)
+		{
+			const RE::FormID id = a_form ? a_form->GetFormID() : 0;
+			mainthread::Post([m = S(a_menu), t = S(a_target), id] {
+				auto mv = Movie(m);
+				if (!mv) return;
+				RE::GFxValue arg;  // フォームが無いときは null を渡す
+				if (auto* form = id != 0 ? RE::TESForm::LookupByID(id) : nullptr) {
+					mv->CreateObject(&arg);
+					scaleform::FillFormData(mv.get(), arg, form);
+				} else {
+					arg.SetNull();
+				}
+				const bool ok = mv->Invoke(t.c_str(), nullptr, &arg, 1);
+				TraceInvoke("form", m, t, 1, true, ok);
+			});
+		}
+
+		// ---- CustomMenu(scaleform\custom_menu.cpp) ----
+		void OpenCustomMenu(RE::StaticFunctionTag*, RE::BSFixedString a_swfPath, std::int32_t a_flags)
+		{
+			scaleform::OpenCustomMenu(S(a_swfPath), static_cast<std::uint32_t>(a_flags));
+		}
+		void CloseCustomMenu(RE::StaticFunctionTag*) { scaleform::CloseMenu(scaleform::kCustomMenuName); }
 	}
 
 	bool RegisterUI(RE::BSScript::IVirtualMachine* a_vm)
@@ -141,6 +196,13 @@ namespace skyshim::papyrus
 		a_vm->RegisterFunction("InvokeIntA", "UI", InvokeIntA);
 		a_vm->RegisterFunction("InvokeFloatA", "UI", InvokeFloatA);
 		a_vm->RegisterFunction("InvokeStringA", "UI", InvokeStringA);
+		a_vm->RegisterFunction("InvokeBoolA", "UI", InvokeBoolA);
+		a_vm->RegisterFunction("SetBool", "UI", SetBool);
+		a_vm->RegisterFunction("GetBool", "UI", GetBool);
+		a_vm->RegisterFunction("GetFloat", "UI", GetFloat);
+		a_vm->RegisterFunction("InvokeForm", "UI", InvokeForm);
+		a_vm->RegisterFunction("OpenCustomMenu", "UI", OpenCustomMenu);
+		a_vm->RegisterFunction("CloseCustomMenu", "UI", CloseCustomMenu);
 		return true;
 	}
 }

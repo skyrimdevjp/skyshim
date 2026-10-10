@@ -1,0 +1,7 @@
+; skyshim_kernalsegg.dll exports (see skyshim_kernalsegg.cpp).
+LIBRARY skyshim_kernalsegg
+EXPORTS
+	ScrambledBugs_SKSEPlugin_Query
+	ScrambledBugs_SKSEPlugin_Load
+	ActorLimitFix_SKSEPlugin_Query
+	ActorLimitFix_SKSEPlugin_Load

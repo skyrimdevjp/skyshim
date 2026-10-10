@@ -1,0 +1,10 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\form_api.cpp(1.5.97 だけ)。Enhanced Character Edit が使う。
+
+; 顔のプリセットの番号(index: 0 = 鼻、1 = 不明、2 = 口、3 = 目)。
+int Function GetFacePreset(int index) native
+Function SetFacePreset(int value, int index) native
+; 髪の色。変えたあと、プレイヤーなら Game.UpdateHairColor で表示に反映する。
+ColorForm Function GetHairColor() native
+Function SetHairColor(ColorForm color) native

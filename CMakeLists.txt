@@ -30,7 +30,7 @@ target_compile_options(registry_test PRIVATE /utf-8)
 add_executable(skyshim_loader src/bootstrap/loader_main.cpp)
 
 # Runtime DLL: bootstrap hook + engine access (CommonLib).
-add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/papyrus/skse_api.cpp src/selftest_papyrus.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp src/animqueuefix/animqueuefix.cpp)
+add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/papyrus/skse_api.cpp src/papyrus/form_api.cpp src/scaleform/custom_menu.cpp src/selftest_papyrus.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp src/animqueuefix/animqueuefix.cpp)
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
 target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 # skyshim.pdb を作る(最適化はそのまま)。DLL の隣に置くと、クラッシュの記録の skyshim.dll の行に、関数名と行番号が付く。
@@ -56,6 +56,73 @@ target_compile_definitions(skyshim_enginefixes PRIVATE _UNICODE SKSE_SUPPORT_XBY
 target_link_libraries(skyshim_enginefixes PRIVATE CommonLibSSE::CommonLibSSE xbyak::xbyak safetyhook::safetyhook TBB::tbb TBB::tbbmalloc)
 target_link_libraries(skyshim PRIVATE skyshim_enginefixes)
 target_compile_definitions(skyshim PRIVATE SKYSHIM_ENGINE_FIXES=1)
+
+# powerofthree's Tweaks 1.16.0(powerofthree、MIT。コミット c53dc8a)を取り込んだもの(src/po3tweaks。出所は docs/PROVENANCE.md)。
+# SE 用のビルド(1.5.97)だけ。AE 側の ID は 1.6 用で、1.7.104 では確かめていない(docs/BUILD.md の 10.20)。
+# Xbyak のコードを中継メモリに置く関数の本体は、Engine Fixes の側(enginefixes.cpp)にあるものを使う。
+if(NOT SKYRIM_SUPPORT_AE)
+	find_package(boost_unordered CONFIG REQUIRED)
+	find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
+	file(GLOB PO3TWEAKS_SOURCES CONFIGURE_DEPENDS src/po3tweaks/*.cpp src/po3tweaks/Experimental/*.cpp src/po3tweaks/Fixes/*.cpp src/po3tweaks/Tweaks/*.cpp)
+	add_library(skyshim_po3tweaks STATIC ${PO3TWEAKS_SOURCES})
+	target_include_directories(skyshim_po3tweaks PRIVATE src/po3tweaks src ${SIMPLEINI_INCLUDE_DIRS})
+	target_precompile_headers(skyshim_po3tweaks PRIVATE src/po3tweaks/PCH.h)
+	target_compile_options(skyshim_po3tweaks PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi /wd4200)
+	target_compile_definitions(skyshim_po3tweaks PRIVATE _UNICODE UNICODE SKSE_SUPPORT_XBYAK=1)
+	target_link_libraries(skyshim_po3tweaks PRIVATE CommonLibSSE::CommonLibSSE xbyak::xbyak Boost::unordered)
+	# GetFormEditorID(Cache.cpp の公開関数)を skyshim.dll から公開する(静的ライブラリの中の dllexport は、参照されないと落ちるため、明示する)。
+	target_link_libraries(skyshim PRIVATE skyshim_po3tweaks)
+	target_link_options(skyshim PRIVATE /INCLUDE:GetFormEditorID)
+	target_compile_definitions(skyshim PRIVATE SKYSHIM_PO3_TWEAKS=1)
+
+	# 中継用の po3_Tweaks.dll(GetFormEditorID を skyshim.dll へ転送するだけ。src/po3tweaks/forwarder)。skyshim.dll と同じフォルダに出す。
+	add_library(po3tweaks_forwarder SHARED src/po3tweaks/forwarder/forwarder.cpp src/po3tweaks/forwarder/po3_Tweaks.def)
+	set_target_properties(po3tweaks_forwarder PROPERTIES OUTPUT_NAME po3_Tweaks)
+	target_compile_options(po3tweaks_forwarder PRIVATE /utf-8)
+	target_link_options(po3tweaks_forwarder PRIVATE /NOENTRY)
+	# 転送先の関数は、skyshim.dll の取り込み用ライブラリ(skyshim.lib)で解決する(無いと、リンカーが転送の表を作らない)。
+	target_link_libraries(po3tweaks_forwarder PRIVATE skyshim)
+endif()
+
+# KernalsEgg のプラグイン(作者の許可を得て取り込んだもの。1.5.97 用のコミット 1183d0b。出所は docs/PROVENANCE.md)。SE 用のビルド(1.5.97)だけ。
+#   Scrambled Bugs 17(src/scrambledbugs)、Actor Limit Fix 5(src/actorlimitfix)。どちらも作者の共通ライブラリ Shared(src/kernalsegg_shared)を使う。
+# 元の DLL は、それぞれが Shared の写しを持つ(プラグインの場所、ログ、中継メモリ、SKSE のインターフェイスの記録は、プラグインごとのシングルトン)。
+# 1 つにまとめると、2 つ目のプラグインの中継メモリの確定(Trampoline::Commit)が 1 つ目の書き換えをやり直すなど、混ざるので、Shared はプラグインごとに別にビルドする。
+# Shared は SKSE、Skyrim、Relocation、Utility の名前空間を自前で定義していて、CommonLib の SKSE::SerializationInterface などとも名前がぶつかる
+# (リンクで同じ名前の関数になる)ので、プラグインごとのライブラリの中だけ、マクロで名前空間の名前を変える(<接頭辞>_SKSE など。Shared の最上位の名前空間 5 つすべて)。CommonLib はこれらのライブラリでは使わない。
+#   a_name: ライブラリ名の一部、a_dir: プラグインのソース(<a_dir>/HeaderFiles、SourceFiles)、a_prefix: 名前空間の接頭辞、
+#   a_dll: 元の DLL の名前(設定ファイルの場所と、プラグインの名前に使う)、a_logfn: ログの場所を返す関数の名前(skyshim_kernalsegg.cpp が定義する)
+# プラグインごとの静的ライブラリは、skyshim.dll ではなく skyshim_kernalsegg.dll(skyshim.dll と同じフォルダ)に入れる。取り込んだソースは、DLL の静的な
+# 初期化で Address Library を開くので、Skyshim がプラグインの読み込みの時点で読み込む別の DLL にしないと、MO2 の仮想フォルダが働く前に開いて失敗する(問題 61)。
+if(NOT SKYRIM_SUPPORT_AE)
+	find_package(fmt CONFIG REQUIRED)
+	find_package(nlohmann_json CONFIG REQUIRED)
+	file(GLOB_RECURSE KERNALSEGG_SHARED_SOURCES CONFIGURE_DEPENDS src/kernalsegg_shared/Shared/SourceFiles/*.cpp)
+	add_library(skyshim_kernalsegg SHARED src/kernalsegg_shared/skyshim_kernalsegg.cpp src/kernalsegg_shared/skyshim_kernalsegg.def)
+	target_compile_options(skyshim_kernalsegg PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
+	target_link_options(skyshim_kernalsegg PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+	add_dependencies(skyshim skyshim_kernalsegg)
+
+	function(skyshim_add_kernalsegg_plugin a_name a_dir a_prefix a_dll a_logfn)
+		file(GLOB_RECURSE plugin_sources CONFIGURE_DEPENDS ${a_dir}/SourceFiles/*.cpp)
+		add_library(skyshim_${a_name} STATIC ${KERNALSEGG_SHARED_SOURCES} ${plugin_sources})
+		target_include_directories(skyshim_${a_name} PRIVATE src/kernalsegg_shared/Shared/HeaderFiles ${a_dir}/HeaderFiles)
+		target_compile_options(skyshim_${a_name} PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
+		target_compile_definitions(skyshim_${a_name} PRIVATE
+			SKSE=${a_prefix}_SKSE Skyrim=${a_prefix}_Skyrim Relocation=${a_prefix}_Relocation Utility=${a_prefix}_Utility Math=${a_prefix}_Math
+			KERNALSEGG_PLUGIN_FILE="${a_dll}" KERNALSEGG_LOG_PATH_FN=${a_logfn})
+		target_link_libraries(skyshim_${a_name} PRIVATE fmt::fmt nlohmann_json::nlohmann_json version.lib)
+		target_link_libraries(skyshim_kernalsegg PRIVATE skyshim_${a_name})
+	endfunction()
+
+	skyshim_add_kernalsegg_plugin(scrambledbugs src/scrambledbugs/ScrambledBugs ScrambledBugsShared ScrambledBugs.dll ScrambledBugsLogPath)
+	target_sources(skyshim PRIVATE src/scrambledbugs/scrambledbugs.cpp)
+	target_compile_definitions(skyshim PRIVATE SKYSHIM_SCRAMBLED_BUGS=1)
+
+	skyshim_add_kernalsegg_plugin(actorlimitfix src/actorlimitfix/ActorLimitFix ActorLimitFixShared ActorLimitFix.dll ActorLimitFixLogPath)
+	target_sources(skyshim PRIVATE src/actorlimitfix/actorlimitfix.cpp)
+	target_compile_definitions(skyshim PRIVATE SKYSHIM_ACTOR_LIMIT_FIX=1)
+endif()
 
 # プラグインの読み込みとプリロードを確かめるための、最小の SKSE プラグイン。ゲームには入れない。
 # 環境変数 SKYSHIM_PLUGIN_DIR に <ビルドのフォルダ>\test_plugins を指定して起動すると、読み込まれる(docs/BUILD.md の 10.7)。

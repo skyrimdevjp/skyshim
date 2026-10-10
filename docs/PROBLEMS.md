@@ -1572,3 +1572,113 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 - `scripts\build_pex.ps1`、`scripts\additions\*.txt`、`scripts\*.psc`、`src\papyrus\skse_api.cpp`。
 - 別の PC の `skyshim.log`(ユーザーが 2026-10-08 に貼ったもの)。
 - SKSE64 の `scripts\modified\Race.psc`、`ArmorAddon.psc`(宣言の確認だけ)。
+
+### 問題 60. 内蔵の po3 Tweaks で、PostLoad の途中から先の修正が入らない(Xbyak の「bad mem size」)
+
+**症状**
+- powerofthree's Tweaks を内蔵した最初のビルド(2026-10-09、1.5.97)で、`skyshim.log` に `PO3_TWEAKS exception during message 0: bad mem size` が出た。
+- `po3_Tweaks.log` は「Installed toggle global AI fix」で止まり、そのあとの修正(家具の戦闘中の使用、EditorID の記録、武器の装着の制限、MagicItemFindKeywordFunctor のクラッシュ)と、調整・実験的な機能が入らなかった。ゲームは落ちなかった(例外は Skyshim の受け口で止めている)。
+
+**原因**
+- `Fixes\UseFurnitureInCombat.cpp` が Xbyak で `call(qword[rax + 0x830])` の命令を作る。Skyshim の vcpkg の Xbyak は 7.28 で、`call` に `qword` の大きさを付けた形を受け付けず、`bad mem size` の例外を投げる。po3 Tweaks は Xbyak を 7.23.1 に固定していて、そちらでは通る。
+- 例外は、PostLoad の処理(元の `MessageHandler`)の外まで伝わり、その時点より後の処理がすべて飛ばされた。
+
+**修正**
+- `call(ptr[rax + 0x830])` に変えた。64 ビットでは、どちらも同じ命令(`FF 90 30 08 00 00`、8 バイトのアドレスを読んで呼ぶ)になる。ほかの Xbyak の使い方(`ptr[...]`)は、大きさを付けていないので影響しない。
+- 確認: 作り直したあと、`po3_Tweaks.log` に PostLoad のすべての修正の「Installed ...」が出て、例外は出なくなった。自動の確認で、開始・セーブ・ロードまで通った。
+
+**教訓**
+- 取り込んだソースが依存の版を固定している(vcpkg の `overrides`)ときは、Skyshim の vcpkg の版と比べる。新しい版で受け付けなくなる書き方がある。
+- 取り込んだプラグインの入口は、例外を止めて記録する作りにしておく。止めなければゲームが落ち、止めても記録が無ければ「途中から入っていない」ことに気づけない。修正の数は、元の DLL のログの「Installed」の行と見比べる。
+
+**参照元**
+- `src\po3tweaks\Fixes\UseFurnitureInCombat.cpp`、`src\po3tweaks\po3tweaks.cpp`(`MessageHandler`)。
+- po3 Tweaks のコミット `c53dc8a` の `vcpkg.json`(`"overrides": [{ "name": "xbyak", "version": "7.23.1" }]`)。
+- `build-se\vcpkg_installed\x64-windows-static-md\include\xbyak\xbyak.h`(例外の文の一覧に `bad mem size`)。
+
+### 問題 61. MO2 から起動すると「ScrambledBugs.dll: AddressLibrary.cpp(116,31): Failed to open ...\Data\SKSE\Plugins\version-1-5-97-0.bin」で止まる(内蔵の Scrambled Bugs)
+
+**症状**
+- Scrambled Bugs と Actor Limit Fix を `skyshim.dll` に内蔵したビルド(2026-10-09)を、ユーザーが MO2(「Skyrim Special Edition」、`skyrimSECK`)の skyshim_loader から起動すると、題名「ScrambledBugs.dll」のエラーの箱が出て、OK で終了した。
+- `skyshim.log` は 1 行も書かれなかった(前の回の中身のまま)。ゲームのフォルダからの直接の起動(自動の確認)では起きなかった。
+- エラーの箱が出ている間のゲームのプロセスには、`skyshim.dll` は読み込まれていたが、MO2 の仮想フォルダの DLL(`usvfs_x64.dll`)はまだ読み込まれていなかった(`tasklist /m`)。
+
+**原因**
+- 取り込んだ Scrambled Bugs(と Actor Limit Fix)は、アドレスを名前空間の変数(`Addresses.h` の `inline const std::uintptr_t X{ AddressLibrary::GetSingleton().GetAddress(...) }`)で持つ。この変数は DLL の静的な初期化で決まるので、DLL が読み込まれた瞬間に Address Library を開く。
+- 元の `ScrambledBugs.dll` は、SKSE がプラグインを読み込む時点(仮想フォルダが働いたあと)に読み込まれる。内蔵にすると、この初期化が `skyshim.dll` の読み込みの瞬間に動く。`skyshim.dll` は、ローダーがゲームを止めたまま(`CREATE_SUSPENDED`)別のスレッドで読み込ませるので、その時点では MO2 の仮想フォルダがまだ働いていない。
+- MO2 では Address Library は MOD の中にあり、ゲームのフォルダの実物には `Data\SKSE\Plugins` が無い。そのため開けず、`Shared` がエラーの箱を出して `std::terminate` した。`skyshim.dll` の `DllMain` の中(ログを開く前)なので、ログも残らなかった。
+- ゲームのフォルダに Address Library が実在する直接の起動では、開けるので見つからなかった。
+
+**修正**
+- Scrambled Bugs と Actor Limit Fix(とそれぞれの `Shared`)を、`skyshim.dll` から外して、別の DLL `skyshim_kernalsegg.dll`(`skyshim.dll` と同じフォルダ。SKSE プラグインではない)に入れた(`src\kernalsegg_shared\skyshim_kernalsegg.cpp` と `.def`)。
+- Skyshim は、プラグインの読み込みの直前(`RuntimeInit` の `InstallActorLimitFix`、`InstallScrambledBugs`。ゲームのメインスレッドで、仮想フォルダが働いたあと)にこの DLL を読み込み、入口(`<名前>_SKSEPlugin_Query`、`_Load`)を内蔵のプラグインとして登録する。静的な初期化の時点が、元の DLL と同じになる。DLL が無いときは `SCRAMBLED_BUGS=FAIL` / `ACTOR_LIMIT_FIX=FAIL` を出し、外部の DLL があればそれを読み込む。
+- ログの場所(`ScrambledBugsLogPath`、`ActorLimitFixLogPath`)は `skyshim_kernalsegg.dll` の側で決める(Skyshim のログのフォルダ)。
+- 配布物の `Skyshim\` に `skyshim_kernalsegg.dll` を入れる(`make_package.ps1`)。
+- 確認: MO2 から起動して、`ADDRESS_DB_FILE=PASS ...\skyrimSECK\Data\SKSE\Plugins\version-1-5-97-0.bin`、内蔵の 2 つが `loaded`、MOD のプラグイン 7 個と一緒に `DataLoaded` まで進み、例外なし(2026-10-09)。
+
+**教訓**
+- 取り込むソースが、名前空間の変数や静的なオブジェクトの初期化でファイルを開いたりゲームのアドレスを解決したりしていないかを、先に確かめる。そういうコードは `skyshim.dll` に入れず、元の DLL と同じ時点で読み込む別の DLL にする。
+- 内蔵したものの確認は、ゲームのフォルダからの直接の起動だけでなく、MO2 からの起動(Address Library などが仮想フォルダの中にある状態)でも行う。直接の起動では、ファイルが実在するので見つからない問題がある。
+- `skyshim.log` が更新されないときは、`DllMain` の前後(静的な初期化)で止まっている。
+
+**参照元**
+- `src\scrambledbugs\ScrambledBugs\HeaderFiles\Addresses.h`、`src\kernalsegg_shared\Shared\SourceFiles\Shared\Relocation\AddressLibrary.cpp`(116 行の `Failed to open`)。
+- `src\bootstrap\loader_main.cpp`(`CREATE_SUSPENDED` と `Inject`)、`src\kernalsegg_shared\skyshim_kernalsegg.cpp`、`src\scrambledbugs\scrambledbugs.cpp`、`src\actorlimitfix\actorlimitfix.cpp`。
+
+### 問題 62. Skyshim で AddItemMenuSE と Enhanced Character Edit が動かない(SKSE の関数と CustomMenu が無い)
+
+**症状**
+- ユーザーの MO2(「Skyrim Special Edition」、`skyrimSECK`)で、AddItemMenuSE(1.1.4)と Enhanced Character Edit(ECE)が動かなかった(2026-10-10)。
+- `skyshim.log` では、`AddItemMenuSE.dll` と `characterMakingExtender_64.dll` を含むプラグイン 11 個がすべて `loaded`、`PLUGIN_API_NOT_IMPLEMENTED` も無かった。JContainers SE と PapyrusUtil SE のログも正常。
+- Papyrus のログは、MO2 のプロファイルの `skyrim.ini` で無効(`bEnableLogging=0`)だったので残っていなかった。
+
+**原因**
+- 各 MOD の `.pex` の文字列と、SKSE が加える native 関数の一覧(SKSE の `Data\Scripts\Source` とバニラの `Data\Source\Scripts` の差)と、Skyshim が登録している関数を突き合わせて見つけた。
+- AddItemMenuSE と、その前提の UIExtensions: `UI.OpenCustomMenu` / `CloseCustomMenu` と、SKSE が持つメニュー「CustomMenu」(MOD の swf をメニューとして開く仕組み)が無かった。UIExtensions はすべてのメニュー(一覧、文字入力など)をこれで開くので、メニューが開かない。ほかに `UI.InvokeForm`、`InvokeBoolA`、`SetBool`、swf の `skse.CloseMenu` と `skse.ExtendForm`(空の関数だった)、`Game.GetFormEx`、`Form.SetName`、`ObjectReference.SetDisplayName` が無かった。
+- ECE: `ActorBase.GetFacePreset` / `SetFacePreset` / `SetHairColor`、`ColorForm.SetColor`、`Game.UpdateHairColor` が無かった。ECE のスクリプトは、SKSE の `UI.psc` にある Papyrus の関数 `UI.InvokeNumber`(`InvokeFloat` を呼ぶだけ)も使う。
+- 名前だけの照合なので、別のクラスに同じ名前の関数があるもの(`ModEvent.Create` と `UICallback.Create` など)は、登録のクラスを個別に確かめた。
+
+**修正**
+- `src\scaleform\custom_menu.cpp`: メニュー「CustomMenu」を CommonLib の `IMenu` で作り、メインメニューが開いた時点で、メニューの作成関数の包み(`InstallMenuWrappers`)より先に登録する(包みが `_global.skse` を入れる)。`UI.OpenCustomMenu(swf)` は swf の名前を控えて開く要求を送り、作成関数で `BSScaleformManager::LoadMovie` で読み込む。入力は `IMenu` の既定の処理が swf に渡す。
+- `src\papyrus\ui_api.cpp`: `SetBool`、`GetBool`、`GetFloat`、`InvokeBoolA`、`InvokeForm`、`OpenCustomMenu`、`CloseCustomMenu`。`src\scaleform\inject.cpp`: `skse.CloseMenu`、`skse.ExtendForm`。フォームの情報は `extend_data.cpp` の `FillFormData`(SkyUI 向けの拡張データと同じ項目に、名前を足したもの)。
+- `src\papyrus\form_api.cpp`(新規): `Game.GetFormEx`(どの版でも)と、1.5.97 だけの `ActorBase.Get/SetFacePreset`、`Get/SetHairColor`、`ColorForm.Get/SetColor`、`Game.UpdateHairColor`(三人称と一人称の 3D)、`Form.SetName`、`ObjectReference.SetDisplayName`。
+- 自作の `.pex`: `scripts\UI.psc` に宣言と、古い名前の関数(`SetNumber`、`GetNumber`、`InvokeNumber`、`InvokeNumberA`)、新規 `scripts\ColorForm.psc`、`additions\ActorBase.txt`(ActorBase を対象に追加)、`Game.txt`、`Form.txt`、`ObjectReference.txt` に宣言。`.pex` は 27 個。ECE のスクリプト 4 個(`yarc` に依存する `GenericRaceController` を除く)が、この宣言だけでコンパイルできる。
+- 確認(2026-10-10、1.5.97、`skyrimSE` からの直接の起動、`SKYSHIM_PLUGIN_DIR` に `skee64.dll`、`AddItemMenuSE.dll`、`characterMakingExtender_64.dll`、UIExtensions の `listmenu.swf` を一時的に `Data\Interface` に置く): `PLUGINS_LOADED=5 of 5`、`CUSTOM_MENU open swf=listmenu loaded=1`、`SKYSHIM_SELFTEST_PAPYRUS` の 80 項目がすべて PASS(CustomMenu の開閉、`UI.SetBool`/`GetBool`、`InvokeForm`、顔のプリセット、名前の変更)、qasmoke でのセーブとロードまで例外なし。
+
+**教訓**
+- 「MOD が動かない」が、プラグインの DLL のログで説明できないときは、MOD の `.pex` が呼ぶ SKSE の関数を、Skyshim の登録と突き合わせる(`.pex` の文字列 ∩ SKSE だけの native 関数 − Skyshim の登録)。BSA の中のスクリプトも見る(UIExtensions は BSA に入っている。SE の BSA は LZ4 で圧縮)。
+- SKSE は Papyrus の関数だけでなく、メニュー(CustomMenu)と swf 向けの `skse` の関数も持つ。swf の定数の表(`skse` の後ろの名前)も確かめる。
+- SKSE の `.psc` には、native でない関数(古い名前の関数など)もある。自作の `.pex` に宣言を写すときは、それも要る。
+
+**参照元**
+- `src\scaleform\custom_menu.cpp/.h`、`src\scaleform\inject.cpp`、`src\scaleform\extend_data.cpp`(`FillFormData`)、`src\papyrus\ui_api.cpp`、`src\papyrus\form_api.cpp`、`src\selftest_papyrus.cpp`、`src\engine.cpp`(`RegisterCustomMenu`)。
+- `scripts\UI.psc`、`scripts\ColorForm.psc`、`scripts\additions\ActorBase.txt`、`Game.txt`、`Form.txt`、`ObjectReference.txt`、`scripts\build_pex.ps1`。
+- `docs\BUILD.md` の 10.23。
+
+### 問題 63. 問題 62 を直しても、AddItemMenu のメニューが出ず、ECE の追加の項目も出ない(swf の最初のフレームで skse が無い)
+
+**症状**
+- 問題 62 の版を、ユーザーが MO2 から起動して試した(2026-10-10)。AddItemMenu のメニューは画面に出ず、Enhanced Character Edit の RaceSex Menu の追加の項目も出なかった。
+- `skyshim.log` には `CUSTOM_MENU open swf=listmenu loaded=1` が 3 回あり、メニューを開く処理と swf の読み込みは成功していた。例外は無い。
+
+**原因**
+- Skyshim は `_global.skse` を、メニューの作成関数が終わったあと(`InstallMenuWrappers` の包み)に入れていた。ゲームのムービーの読み込み(`BSScaleformManager::LoadMovie`)は、作成関数の中で、ムービーを作ったあとに最初のフレームを進めるので、swf の最初のフレームの ActionScript(初期化)は、`skse` が無い状態で走っていた。
+- UIExtensions の一覧メニューは、初期化で `skse.SendModEvent("UIListMenu_LoadMenu")` を送り、これを受けた Papyrus 側(AddItemMenu)が一覧の中身を入れる。`skse` が無いので送られず、空のまま。ECE の swf も、初期化で `skse.plugins.ExCharGen` を使う。
+- SKSE は、LoadMovie の途中(ムービーを作った直後、最初のフレームを進める前の SetViewScaleMode の呼び出し)で入れている(SKSE64 の `Hooks_Scaleform.cpp` の `kInstallHooks_Enter`。場所だけを確かめた)。
+- 問題 27(SkyUI の `skse.GetMappedKey` が -1)も、同じ原因の一部だった。
+
+**修正**
+- `src\scaleform\inject.cpp`: メインメニューが開いた時点で、メインメニューのムービーから仮想関数の表(ゲームのムービーはすべて `GFxMovieRoot`)を取り、`SetViewScaleMode`(0x1B)の欄を差し替える(`REL::Relocation::write_vfunc`)。差し替えた関数は、元の関数を呼んだあとで `skse` を入れる。そのあとに作られるメニューには、最初のフレームの前に `skse` が入る。ログ `SKSE_JS_LOAD_INJECT=PASS vtable=... original=...`。
+- `Inject` は、`_global.skse` が既にあるムービーには入れ直さない(作成関数の包みは、メインメニューより前に作られたメニューのために残す)。
+- CustomMenu の深さ、フラグ、拡大の方法を、SKSE の CustomMenu と同じ値にした(深さ 10、`kPausesGame`、`kModal`、ゲームパッドでないときだけ `kUsesCursor` と `kUpdateUsesCursor`、`kNoBorder`)。
+- 確認用に、swf からの `skse.SendModEvent` の名前を、最初の 30 件だけ `SKSE_JS SendModEvent <名前>` で書く。
+- 確認(2026-10-10、問題 62 と同じ自動の確認): `SKSE_JS_LOAD_INJECT=PASS`、`listmenu` を開くと `SKSE_JS SendModEvent UIListMenu_LoadMenu`(直す前は出なかった)、80 項目すべて PASS。
+- ユーザーの MO2 での確認(2026-10-11): AddItemMenu のメニューが出て、ECE の追加の項目も出た(swf から `ExCharGen_*` の ModEvent が届く)。途中のクラッシュ(`SkyrimSE.exe+0x3635D8`、顔のメッシュが「Marker_error」)は、MOD「Marie_Rose」の nif が LE 形式(BS 版 83)だったためで、Skyshim とは関係が無い(MOD を外して解消)。
+
+**教訓**
+- `_global.skse` は、swf の最初のフレームより前に入れる。作成関数のあとでは遅い。初期化で skse を使う swf は多い。
+- 「メニューを開く処理が成功しているのに、画面に何も出ない」ときは、swf の初期化が skse を使えているか(swf からの ModEvent が届くか)を確かめる。
+
+**参照元**
+- `src\scaleform\inject.cpp`(`InstallLoadTimeInject`、`SetViewScaleMode_Hook`)、`src\scaleform\custom_menu.cpp`。
+- CommonLib の `GFxMovieView.h`(仮想関数 0x1B = `SetViewScaleMode`)、`BSScaleformManager.cpp`(`LoadMovieEx` の手順)。
