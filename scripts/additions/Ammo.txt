@@ -1,0 +1,6 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: le\papyrus\skse_api.cpp(LE だけ。XPMSE が使う)
+
+; ボルト(クロスボウ用)なら真、矢なら偽。
+bool Function IsBolt() native

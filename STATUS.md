@@ -639,7 +639,7 @@ Method: decompiled all 48 SkyUI SWFs (FFDec) and grepped every `skse.` call; the
 - LE VMIdentifier Increment/DecrementLock now follow SKSE 1.7.3 (lock bit + AddRef on 1->2, lock bit + Release on 2->1). LE builds and
   starts to the main menu; the code path itself (SkyUI Papyrus calls) not exercised in game.
 - SE/AE: Papyrus event registrations (mod events, menus, keys) are now cleared on load/new game, saved into the co-save core section
-  ('SKMR'/'SKKR'/'SKME', own format; SKSE's 'MENR' etc. are not read) and restored with handle resolution. Save/load hooks are installed
+  ('SKMR'/'SKKR'/'SKME', own format; SKSE's 'MENR'/'KEYR'/'MCBR'/'CHRR' are also read since 2026-10-12, problem 65) and restored with handle resolution. Save/load hooks are installed
   even with no plugins. Verified: 1.5.97 (save, extra unsaved registration dropped on load, restored after a game restart) and 1.7.104
   Riverwood. LE: not done (no co-save).
 - Loaders: injection waits 60 s and treats a timeout / STILL_ACTIVE as failure without freeing the remote buffer (SE/AE/LE).

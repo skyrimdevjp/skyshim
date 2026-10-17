@@ -1436,7 +1436,7 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 
 **修正**(SE/AE)
 - co-save の SKSE 本体の領域(識別番号 0)に、Skyshim 専用の記録('SKMR' メニュー、'SKKR' キー、'SKME' MOD イベント。版 1)を書く。ロードとニューゲームの前に消し(`serialization::Revert`)、ロードで戻す。保存したハンドルは、ロード順の変化に合わせて直し、元の esp が無くなったものは捨てる。
-- SKSE64 が書いた `.skse` の登録('MENR'、'KEYR'、'MCBR')は、形式が違うので読まない(SKSE から Skyshim に移ったセーブでは、登録は戻らない。スクリプトが登録し直すまで)。
+- SKSE64 が書いた `.skse` の登録('MENR'、'KEYR'、'MCBR')は、形式が違うので読まない(SKSE から Skyshim に移ったセーブでは、登録は戻らない。スクリプトが登録し直すまで)。→ 2026-10-12 に読むようにした(問題 65)。
 - セーブ・ロードの割り込みは、プラグインが 1 つも無くても(`noplugins.txt` のときも)設置するようにした。登録があれば、プラグインが無くても `.skse` を作る。
 - 確認(1.5.97 の小さいセル、1.7.104 の Riverwood): 自動の確認に `SKYSHIM_SELFTEST_EVENTS=1` を足した。セーブの前に 3 種類を登録 → セーブ → 保存されない登録(キー 49)を足す → ロード: 保存した 3 つが戻り、キー 49 は消えた。1.5.97 では、ゲームを起動し直して(`SKYSHIM_SELFTEST=loadonly`)ロードだけしても、3 つが戻った。
 - LE: co-save が未実装のため、この修正は入っていない(問題として残る)。
@@ -1682,3 +1682,194 @@ SKSE プラグイン(`Data\SKSE\Plugins` の DLL)の読み込みは、`src\plugi
 **参照元**
 - `src\scaleform\inject.cpp`(`InstallLoadTimeInject`、`SetViewScaleMode_Hook`)、`src\scaleform\custom_menu.cpp`。
 - CommonLib の `GFxMovieView.h`(仮想関数 0x1B = `SetViewScaleMode`)、`BSScaleformManager.cpp`(`LoadMovieEx` の手順)。
+
+### 問題 64. Skyshim で SOS(Schlongs of Skyrim SE)の Futanari CBBE アドオンが動かない(SKSE の関数の不足)
+
+**症状**
+- ユーザーの MO2(SE)で、「SOS - Futanari CBBE SSE V1.1b」が、Skyshim では動かず、SKSE では動いた(2026-10-12)。
+- `skyshim.log` では `SchlongsOfSkyrim.dll` が `status=loaded`。DLL の読み込みの問題ではなかった。
+
+**原因**
+- アドオン自体は esp だけで、SOS 本体のスクリプトに登録されるだけ。SOS 本体のスクリプト(`scripts\source` の `.psc`)が呼ぶ関数のうち、SKSE だけにある native 関数(SKSE の `scripts\modified` とバニラの差)を、Skyshim の登録と突き合わせた。
+- 足りなかったもの:
+  - `NetImmerse.HasNode`: 骨格の判定(`IsSkeletonSOSCompatible`)が常に偽になり、MCM で「No SOS skeleton」になる。
+  - `Actor.QueueNiNodeUpdate`: 性器の装備や骨の大きさの変更が、見た目に反映されない。
+  - `Armor.AddSlotToMask` / `RemoveSlotFromMask`: 防具にスロット 52 を足して「隠す防具」にできない。
+- SOS のスクリプトを Skyshim の宣言だけでコンパイルして、さらに 2 つ見つけた: `Armor.kSlotMask52`(SKSE の Armor.psc の定数。プロパティなので、実行時に Armor のスクリプトから読む)と、`Form.HasKeywordString`(SKSE の Form.psc の中の Papyrus の関数。中で native の `Keyword.GetKeyword` を呼ぶ。これも Skyshim に無かった)。
+- 登録の無い native 関数を呼ぶと、Papyrus はエラーを記録して None を返し、処理を続ける。そのため止まらず、「付かない」「見た目が変わらない」という症状になる。
+
+**修正**
+- `src\papyrus\skse_api.cpp`(1.5.97 だけ): `NetImmerse.HasNode`、`Actor.QueueNiNodeUpdate`(CommonLib の `Actor::DoReset3D(false)`。SKSE64 2.0.17 の 0x693110 = ID 39181)、`Armor` と `ArmorAddon` の `AddSlotToMask` / `RemoveSlotFromMask`、`Keyword.GetKeyword`。
+- 自作の `.pex`: 新規 `scripts\NetImmerse.psc`、`additions\Keyword.txt`、`Actor.txt`、`Armor.txt`(`kSlotMask30`〜`61`)、`ArmorAddon.psc`、`Form.txt`(`HasKeywordString`)。`.pex` は 29 個(`make_package.ps1` の確認も 29 個に)。
+- 確認(2026-10-12、1.5.97、`skyrimSE` からの直接の起動、qasmoke、`SchlongsOfSkyrim.dll` も読み込む): `SKYSHIM_SELFTEST_PAPYRUS` に加えた 12 項目がすべて PASS、セーブとロードまで例外なし。ユーザーの MO2 での SOS の動作は未確認。
+
+**教訓**
+- 名前の突き合わせは native 関数しか見ない。SKSE の `.psc` にあるプロパティ(定数)と、Papyrus で書かれた関数(その中で呼ぶ native 関数も)は、MOD のスクリプトを自作の宣言だけでコンパイルして見つける(`build_pex.ps1 -CheckSource`)。
+- SKSE のアドレスを写すときは、ソースの版を確かめる。手元の `src\SE\skse\skse64` は AE 用で、1.5.97 のアドレスではない。1.5.97 の関数は、CommonLib の ID と Address Library で確かめる。
+- 自動の確認で、Armor などの関数を `DispatchMethodCall` で呼ぶには、その型で結び付いたオブジェクトが要る。CommonLib はポインターの静的な型でオブジェクトを作る(`TESForm*` を返す `Game.GetFormEx` では Form 型になる)。
+
+**参照元**
+- `src\papyrus\skse_api.cpp`、`src\selftest_papyrus.cpp`、`scripts\NetImmerse.psc`、`scripts\ArmorAddon.psc`、`scripts\additions\Keyword.txt`、`Actor.txt`、`Armor.txt`、`Form.txt`、`scripts\build_pex.ps1`、`scripts\make_package.ps1`。
+- SOS 本体のスクリプト: `mod_se\mods\0601(ちんこ 体)SOS Schlongs of Skyrim SE\scripts\source`(`SOS_SetupQuest_Script.psc` の `IsSkeletonSOSCompatible` と `UpdateNiNodes`、`SOS_ActorMagicEffect_Script.psc` の `MarkArmorAsConcealing`)。
+- SKSE の宣言: `src\SE\skse\skse64\scripts\modified`(`Armor.psc`、`Form.psc`、`NetImmerse.psc`)。CommonLib の `Actor.cpp`(`DoReset3D`)、`PackUnpack.h`(`PackValue`)。
+- `docs\BUILD.md` の 10.24。
+
+### 問題 65. SOS の PgUp/PgDn(性器の上下)が、SKSE では動き、Skyshim では動かない(SKSE64 が書いた co-save の登録を読まない)
+
+**症状**
+- 問題 64 を直したあと、SOS は動いたが、PgUp と PgDn で性器を上下する機能だけが、Skyshim では動かなかった(2026-10-12、ユーザーの MO2)。SKSE では動く。
+
+**原因**
+- SOS は、キーの登録(`SOS_PlayerAliasScript` の `RegisterForKey(201)` / `RegisterForKey(209)`。ReferenceAlias から)を `OnInit` で 1 回だけ行い、ロードのたびには登録し直さない。登録は、SKSE が co-save(`.skse`)に保存して、ロードで戻す前提。
+- ユーザーがロードしたセーブ(10-11 19:21)の `.skse` は SKSE64 が書いたもので、識別番号 0 の領域の `KEYR` に、キー 201 と 209(SOS のプレイヤーの Alias)が入っていた。
+- Skyshim は、自分の形式の記録(`SKKR` など)しか読まず、SKSE64 の `MENR`・`KEYR`・`MCBR`・`CHRR` を読み捨てていた(問題 52 のときに「形式が違うので読まない」とした)。そのため、SKSE から Skyshim に移ったセーブでは、初期化のときだけ登録するスクリプトのキー・メニュー・ModEvent・照準の登録が失われていた。
+
+**修正**
+- `src\events\events.cpp` の `CoreLoad` で、SKSE64 の形式の登録も読む(`MENR`、`KEYR`、`MCBR` は 見出し → `REGS` × 鍵の数 → `REGE`。`CHRR` は記録の中に数とハンドル)。Skyshim が持たない種類(`CTLR`、`AACT`、`CAMR`、`NINU`)は読み飛ばす。戻した数を `PLUGIN_COSAVE_CORE skse_registrations=<数>` でログに書く(`serialization.h` の `CoreData::loadSummary`)。
+- 確認用に、環境変数 `SKYSHIM_COSAVE_SKSE_FORMAT` で、SKSE64 と同じ形式で書けるようにした。自動の確認(`SKYSHIM_SELFTEST_EVENTS`)に照準の登録を加えた。
+- 確認(2026-10-12、1.5.97): SKSE の形式で書いたセーブをロードして 4 つの登録が戻り、保存しなかった登録は消えた。従来の形式でも同じ結果。ユーザーの MO2 での PgUp/PgDn は未確認。
+
+**教訓**
+- 「SKSE では動く」MOD が、初期化のときだけ登録するスクリプトを使うと、SKSE で作ったセーブの登録を読まないことが原因になる。SKSE から Skyshim に移るセーブを想定して、SKSE の記録も読む。
+- 調べるときは、ロードしたセーブの `.skse` の中身(記録の種類と登録)を読むと早い(作業用のスクリプトで、プラグインの節・記録・`REGS` の鍵とハンドルを一覧にした)。
+
+**参照元**
+- `src\events\events.cpp`(`CoreLoad`、`LoadSkseRegs`、`CoreSaveSkseFormat`、`CoreLoadSummary`)、`src\plugins\serialization.cpp/.h`、`src\engine.cpp`(`SelfTest` の照準の登録)。
+- SKSE64 の形式: `src\SE\skse\skse64\skse64\PapyrusEvents.h`(`RegistrationMapHolder::Save/Load`、`RegistrationSetHolder::Save/Load`、`EventRegistration`、`ModCallbackParameters`)、`InternalSerialization.cpp`(記録の種類)、`Serialization.cpp`(文字列 = 長さ 2 バイト + 文字)。
+- SOS: `SOS_PlayerAliasScript.psc`(`RegisterKeys`、`OnKeyDown`)、`SOS_Config.psc`(MCM のキー設定で `ReRegisterKeys`)。
+- `docs\BUILD.md` の 10.25。
+
+### 問題 66. SOS の PgDn で、性器が少ししか下に曲がらない(プラグインに NiNodeUpdate と Camera のイベントを送っていない)
+
+**症状**
+- 問題 65 を直したあと、PgUp/PgDn は効くようになったが、PgDn で性器が少ししか下に曲がらなかった(2026-10-12、ユーザーの MO2。SKSE では正常)。
+
+**調べたこと**
+- キーの登録(PgUp 201、PgDn 209 とも SOS の Alias 1 件)と、キーのイベントの送り方(押したときに 1 回だけ OnKeyDown)は正常だった。SOS のスクリプトは、押すたびに `SOSBend<数>`(-9〜9)と `SOSFlaccid` のアニメーションのイベントを送るだけ。
+- プラグインが SKSE のイベント(`GetEventDispatcher`)に登録した受け口を数えると、`hdtsmp64.dll` が Camera に、`skee64.dll`(RaceMenu の NiOverride)が NiNodeUpdate に登録していた。Skyshim は、どちらも送っていなかった(ModEvent だけ送っていた)。
+
+**原因(推定)**
+- SKSE は、アクターの 3D を作り直すたび(`Actor::QueueNiNodeUpdate` = `DoReset3D` の中)に NiNodeUpdate を送り、skee64 がボディのモーフとノードの変形をかけ直す。Skyshim ではこれが届かないので、SOS が 3D を作り直したあと(性器の装備、大きさの変更)に、モーフや変形がかからないままになる。(あとで分かったこと: 曲がり方は、これとは関係が無かった。下の「その後の調べ」を参照。)
+
+**修正**
+- `src\plugins\plugin_host.cpp`: `DoReset3D` の中の `AIProcess::Update3DModel` の呼び出しに割り込み、呼んだあとで NiNodeUpdate を送る(SKSE と同じ場所)。フレームごとにプレイヤーのカメラの状態を見て、変わったら Camera を送る。受け口の数と持ち主の DLL をログに書く。
+- 確認(2026-10-12、1.5.97): ユーザーの DLL を読み込んで、Camera が hdtsmp64 に、NiNodeUpdate が skee64 に送られることを確かめた。
+
+**その後の調べ**(同日)
+- 診断の記録(キーのイベント、`Input.IsKeyPressed`、NiNodeUpdate を 1 件ずつ)を一時的に入れて、ユーザーの MO2 で確かめた。キーは押すたびに 1 回ずつ届き、Shift の判定も正しく、NiNodeUpdate はキーでは送られていなかった。NiNodeUpdate を止めても、CBPC を外しても、症状は同じだった。
+- ユーザーが SKSE で、内蔵の修正にあたる MOD(Bug Fixes SSE、po3 Tweaks、Scrambled Bugs、Actor Limit Fix、Animation Queue Fix)を有効にしても無効にしても、同じ動きだった。SKSE と Skyshim で違いは無かった。
+- 動きは SOS の作りどおり: 曲げ具合は −9〜9 の 19 段で、キーを 1 回押すごとに 1 段だけ動く(押し続けても繰り返さない。SKSE も、OnKeyDown は押した瞬間に 1 回だけ送る)。最初は垂れた状態なので、最初の Shift+PgDn(`SOSBend-1` = 勃起して少し下向き)は「上がった」ように見える。−9 からもう 1 回下げると `SOSFlaccid` に戻る。SOS のビヘイビア(`meshes\auxbones\SOS\Behaviors\SOSFemaleBehavior.hkx`)には `SOS_Bend-9`〜`SOS_Bend9` の状態があり、上向きは `SOSBendUp.hkx`、下向きは `SOSBendDown.hkx` を使う。
+- 診断の記録は、調べ終えたので外した(プラグインの受け口の一覧 `PLUGIN_EVENT_SINK` と、最初に送ったときの記録は残した)。
+- 教訓: 「SKSE では動く」という比較は、同じ条件(同じ MOD の構成、同じ操作)で取り直してから原因を探す。
+
+**教訓**
+- 「受け口の登録だけ受け付けて、送らない」機能は、ログに何も出ないので気づきにくい。プラグインが実際に登録した受け口を数えて、持ち主の DLL を書くと、何が使われているかが分かる。
+- SKSE のイベントには、ゲームの関数への割り込みで送るものがある。Papyrus の関数だけ揃えても足りない。
+
+**参照元**
+- `src\plugins\plugin_host.cpp`(`Update3DModel_Hook`、`PollCamera`、`Dispatch` の `PLUGIN_EVENT_SINKS`)、`src\plugins\plugin_win.cpp`(`ModuleNameOf`)、`src\engine.cpp`(自動の確認のカメラの切り替え)。
+- SKSE64: `src\SE\skse\skse64\skse64\Hooks_NetImmerse.cpp`(`UpdateEquipment_Hooked`)、`Hooks_Camera.cpp`、`PapyrusEvents.h`(`SKSENiNodeUpdateEvent`、`SKSECameraEvent`)。CommonLib の `AIProcess.cpp`(`Update3DModel`、ID 38404)、`Actor.cpp`(`DoReset3D`、ID 39181)、`SKSE/Events.h`。
+- `docs\BUILD.md` の 10.26。
+
+### 問題 67. LE で SOS が「SchlongsOfSkyrim.dll not found ... Found 0, expected 300004」と警告し、ECE も動かない(SKSE の Papyrus の関数が足りない)
+
+**症状**
+- MO2「Skyrim LE」で Skyshim から起動すると、SOS(Schlongs of Skyrim 3.00.004)が「SOS Warning! SchlongsOfSkyrim.dll not found, or the installed version is too old. Found 0, expected 300004.」のメッセージを出した。Enhanced Character Edit(ECE)も動かなかった。SKSE では正常(2026-10-12、ユーザーの報告)。
+- `skyshim.log` では、`SchlongsOfSkyrim.dll` は `version=000493E4`(= 300004)で読み込まれていた。
+
+**原因**
+- SOS は `SKSE.GetPluginVersion("SchlongsOfSkyrim")` で DLL の版を確かめる(`SOS_Maintenance.psc` の `CheckDependencies`)。LE の Skyshim はこの関数を登録していなかったので、呼び出しが失敗して 0 になった。
+- LE の Skyshim が登録していた SKSE の関数は、SkyUI 用の約 60 個だけだった。有効な MOD の `.pex`(BSA の中も)の文字列と、SKSE 1.7.3 の `.psc` の native 関数を突き合わせると、SOS、ECE、SexLab、XPMSE、Rape Spell などが使う約 90 個が足りなかった(Quest.GetQuest、Race.GetRace、ModEvent.*、Utility.Create*Array、Actor.QueueNiNodeUpdate、NetImmerse.HasNode、ActorBase の顔のプリセットと髪の色、Alias と ActiveMagicEffect のキー・メニュー・ModEvent の登録、照準とカメラのイベントなど)。
+- 自作の `.pex` にも宣言の不足があった(FormList.ToArray/AddForms、GameData.GetAllAmmo、Ammo.IsBolt、RegisterForCameraState と OnPlayerCameraState、ActorBase.GetHeight、Race.IsRaceFlagSet、Game.GetCurrentCrosshairRef、NetImmerse.SetNodeScale)。LE の MOD のソースを、自作の宣言だけでコンパイルして見つけた。
+
+**修正**
+- `le\papyrus\skse_api.cpp`(新規): 足りなかった関数を SKSE 1.7.3 と同じ働きで実装した(一覧は `docs\BUILD.md` の 10.27)。構造体の位置と関数のアドレスは SKSE 1.7.3 のヘッダーのもの。
+- `le\events\events.cpp/.h`: 登録の相手をハンドルで表すようにして、Alias(型 0x88)と ActiveMagicEffect(型 0x8B)からも登録できるようにした。照準の対象(SKSE と同じ 0x00739FD0 + 0x64 の割り込み)とカメラの状態(フレームごとの監視)の登録とイベント、押されているキーの一覧(Input.IsKeyPressed)、SKSE 1.7.3 が書いた co-save の登録(MENR、KEYR、MCBR、CHRR、CAMR)の読み込みを加えた。
+- `le\papyrus\native.h`: 配列(Form[]、Alias[]、int[] など)を返す・受け取る仕組みと、NoWait の一覧を SKSE 1.7.3 のソースから抜き出した全部(`nowait_list.inc`、382 個)にした。
+- `le\plugins\plugin_host.cpp`: `PluginVersion`(SKSE.GetPluginVersion の中身)。
+- 自作の `.pex`: 宣言を加え、新規 `GameData.psc`、`additions\FormList.txt`、`additions\Ammo.txt`。`.pex` は 32 個。
+- 確認(2026-10-12、LE、`skyrimLE` からの直接の起動): データの読み込みのあとの自己確認(`SKSE_API_CHECK`)が 13 項目すべて PASS。割り込みはすべて PASS(`CROSSHAIR_HOOK=PASS site=0073A034`)。
+
+**つまずいた点**
+- TESRace のエディター ID の位置は、SKSE 1.7.3 のヘッダーの並びから数えると 0x1CC だが、実際は 0x1D0 だった(ヘッダーの途中のコメントの位置がずれている)。データの読み込みのあとに NordRace の中で "NordRace" を探して確かめるようにし、既定値も 0x1D0 にした。
+- LE の MOD のソースのコンパイル確認では、FNIS の `fnis.psc` が FNIS Creature Pack の `FNISCreatureVersion` を参照していて、FNIS を使うスクリプトが全部失敗し、ほかのエラーが隠れた。確認のときだけ、仮の `FNISCreatureVersion.psc` を読み込み先に足した。
+
+**教訓**
+- SE で足した関数は、LE には自動では入らない(LE は別の実装)。SE で MOD に対応したら、同じ MOD の LE 版も、`.pex` の文字列と登録の突き合わせで確かめる。
+- ヘッダーのコメントの位置は、途中でずれていることがある。バニラのフォームで値を確かめられるものは、起動時に確かめてログに出す。
+
+**参照元**
+- `le\papyrus\skse_api.cpp`、`le\papyrus\native.h`、`le\papyrus\nowait_list.inc`、`le\events\events.cpp/.h`、`le\mainthread.cpp/.h`(`AddFrameCallback`)、`le\plugins\plugin_host.cpp/.h`、`scripts\`。
+- SKSE 1.7.3: `E:\work\work_skyrim_backup\skse_1_07_03\src\skse\skse\` の `Papyrus*.cpp`、`GameData.h`(DataHandler)、`GameForms.h`(TESQuest、TESRace、BGSBaseAlias、BGSListForm、BGSColorForm)、`GameObjects.h`(TESNPC、TESAmmo、TESObjectARMO/ARMA、TESObjectWEAP)、`GameReferences.h`(Actor、仮想関数の番号)、`NiObjects.h`(NiAVObject)、`Hooks_Gameplay.cpp`(照準)、`PapyrusEvents.h`(co-save の形式)。
+- SOS: `SOS_Maintenance.psc`(`CheckDependencies`)。
+- `docs\BUILD.md` の 10.27。
+
+### 問題 68. Community Shaders が「Required DLL Data/SKSE/Plugins/EngineFixes.dll was missing」と出して、全部の機能を止める(SE)
+
+**症状**
+- SE の MO2 で Skyshim から起動すると、Community Shaders(自前のビルド)が起動時に「Community Shaders Required DLL Data/SKSE/Plugins/EngineFixes.dll was missing, will disable all hooks and features」のメッセージを出した(2026-10-13、ユーザーの報告)。
+
+**原因**
+- Community Shaders は、SKSEPlugin_Load の中で `LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")` を呼び、失敗すると全部の機能を止める(`src\skyrim-community-shaders\src\XSEPlugin.cpp`)。Engine Fixes の働きを調べるのではなく、ファイルがあるかだけを見る。
+- Skyshim は SSE Engine Fixes を内蔵している(10.11)ので、ユーザーの MO2 では EngineFixes の MOD(`0000(CDT)EngineFixes`)を無効にしていた。そのため `EngineFixes.dll` が無かった。
+
+**修正**
+- 中身の無い `EngineFixes.dll`(`src\enginefixes\stub\stub.cpp`。DllMain が TRUE を返すだけ。SKSE プラグインではない)を作り、`Data\SKSE\Plugins` に置くようにした。CMake のターゲット `enginefixes_stub`(出力は `build-se\EngineFixes.dll`)。`scripts\make_package.ps1` も配布物の `Data\SKSE\Plugins` に入れる。
+- ユーザーの SE の MO2 に、MOD「skyshim_EngineFixes」(`SKSE\Plugins\EngineFixes.dll`)を作った。
+- Skyshim は、内蔵の Engine Fixes が有効なとき、`Data\SKSE\Plugins` の `EngineFixes.dll` を SKSE プラグインとして読み込まない(`SetSkipped`)ので、この DLL は Community Shaders の LoadLibrary でだけ読み込まれる。
+
+**注意**
+- SKSE64(skse64_loader)で遊ぶときは、この MOD を無効にして、本物の EngineFixes の MOD を有効にする(同じ名前のファイルなので、両方を有効にすると MO2 の優先順位で片方だけになる)。
+- `noenginefixes.txt` で内蔵の Engine Fixes を止めた場合も、この空の DLL が置かれていると、Engine Fixes が無いまま Community Shaders の確認だけが通る。
+- Community Shaders そのものが Skyshim で動くか(描画の割り込み)は、まだ確かめていない。
+
+**教訓**
+- 他の DLL の有無を、ファイルの読み込みで確かめるプラグインがある。内蔵した機能の DLL を外すときは、その名前を確かめに来るプラグインが無いかを調べる。
+
+**参照元**
+- `src\enginefixes\stub\stub.cpp`、`CMakeLists.txt`(`enginefixes_stub`)、`scripts\make_package.ps1`、`src\runtime.cpp`(`PreloadEngineFixes`、`SetSkipped`)。
+- Community Shaders: `E:\work\work_skyrim\src\skyrim-community-shaders\src\XSEPlugin.cpp`(`LoadLibrary(L"Data/SKSE/Plugins/EngineFixes.dll")`)。
+
+### 問題 69. 送り元を指定せずに登録した受け口に、あとから読み込まれたプラグインのメッセージが届かない(LE)
+
+**症状**
+- SexLabUtil の LE 移植(2026-10-16)で、NiOverride 3.4.4(`nioverride.dll`)からインターフェースの一覧を受け取る `Dispatch(0x9E3779B9, ..., "nioverride")` が、届かずに false を返すことが分かった(ゲームでの確認の前に、コードを読んで見つけた)。
+
+**原因**
+- NiOverride は、`RegisterListener(自分, nullptr, 受け口)`(送り元の指定なし)で受け口を登録する。
+- Skyshim LE の `Msg_RegisterListener` は、送り元の指定なしのとき、その時点で読み込みずみのプラグインの分だけ登録していた(表 `g_listeners` を読み込みのたびに広げていた)。DLL はファイル名の順に読み込むので、`nioverride.dll` より後の `SexLabUtil.dll` からの Dispatch には、NiOverride の受け口が無かった。
+- SKSE は、読み込みの前にプラグインの数だけ表を確保するので、後から読み込まれたプラグインにも付く。
+
+**修正**
+- `le\plugins\plugin_host.cpp`: 読み込みの前に、表を DLL の数 + 1 だけ確保する(`g_listeners.resize(files.size() + 1)`)。
+- 受け口に「送り元の指定なしで登録した」印(`anySender`)を付け、読み込みに失敗したプラグインの枠を片付けるときは、名指しの登録だけ外す(同じハンドルを使う次のプラグインのために、指定なしの登録は残す)。
+
+**教訓**
+- SKSE の API は、プラグインが全部読み込まれたあとの状態を前提にしていることがある。読み込みの順で結果が変わる作りにしない。
+
+**参照元**
+- `le\plugins\plugin_host.cpp`(`Msg_RegisterListener`、`LoadOne`、`LoadAll`)。
+- NiOverride 3.4.4 の受け口: `SKSEPlugin_Load` で `RegisterListener(h, nullptr, 0x100495e0)`。種類 0x9E3779B9 のとき `*(IInterfaceMap**)msg->data` に一覧を書く(逆アセンブルで確認)。
+
+### 問題 70. LE で SexLab の行為を始めると「Task is not on valid thread」と出て、行動グラフの処理(0x00CD7C2A)で落ちる
+
+**症状**
+- 別の PC の LE(SexLab P+ の LE 版、SLAL の Leito のパック)で、行為を始めて装備を外した直後に `EXCEPTION code=C0000005 addr=00CD7C2A`(TESV.exe +0x8D7C2A)で落ちた(2026-10-16)。
+- その少し前に、SexLabUtil.log に `Task is not on valid thread, this should never happen and can cause random CTD/freezes` が出ていた。
+- 落ちた場所は、Havok の行動グラフの更新(Main::Update の中の 0x006923D7 から 0x00C8CD50 → 0x00CAFE8A → 0x00CD7C20)。第 2 引数のノードのポインタが壊れていて、`mov eax,[esi+3Ch]` で読みに行って落ちる。
+
+**原因**
+- Skyshim LE は、プラグインのタスク(`TaskInterface::AddTask`)と、SKSE で BSTaskPool に積む処理(髪の色、表情、`NetImmerse.SetNodeScale` などの世界の座標の更新)を、UI の処理(`UIManager::ProcessEventQueue`、WinMain のループの 0x0069DB13 から)のあとで実行していた。
+- SKSE 1.7.3 は、これを BSTaskPool の処理(0x006A0B30)の呼び出しに割り込んで実行する(`Hooks_Threads.cpp`。Main::Update + 0x578 と 0x006910F0 + 0x16)。ここはゲームのスレッドの印(TLS +0x348)が立っている間で、SexLab が調べる関数(0x006F3590、SE の ID 38079)は false を返す。UI の処理の場所は Main::Update の外なので、印が立っていない。
+- SexLab は、このタスクの中で役者の位置や行動グラフを触る。ゲームが行動グラフを扱う場所の外で触ったため、グラフの状態が崩れて落ちたと考えられる(断定はできていない。修正後にゲームで確かめる)。
+
+**修正**
+- `le\mainthread.cpp`: BSTaskPool の処理の呼び出し(0x0069D148 と 0x00691106 の `call 0x006A0B30`)に割り込み、ゲームのタスクの列(`PostGame`)をそこで実行する(`GAME_TASK_HOOK`、`GAME_TASK_HOOK2`)。UI の処理(`Post`)は今までの場所のまま。
+- `le\plugins\plugin_host.cpp` の `Task_Add` と、`le\papyrus\skse_api.cpp` の BSTaskPool 相当の 4 か所を `PostGame` に変えた。
+
+**教訓**
+- 「メインスレッドで動かす」だけでは足りない。SKSE がタスクを動かす場所(フレームの中のどの時点か)まで合わせる。
+
+**参照元**
+- SKSE 1.7.3 `Hooks_Threads.cpp`(`Hooks_Threads_Commit`)、`Hooks_UI.cpp`。
+- SexLabpp `src\Thread\ThreadCtor.cpp`(`InitializeCenter` のタスク)、`src\Registry\Util\RayCast\Offsets.h`(`NotOnGameThread`)。

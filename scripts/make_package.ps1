@@ -64,11 +64,13 @@ if ($builtInPo3Tweaks) { $skyshim += CopyTo (Join-Path $build 'po3_Tweaks.dll') 
 # 内蔵の Scrambled Bugs と Actor Limit Fix(KernalsEgg)は skyshim_kernalsegg.dll に入っている(問題 61)。skyshim.dll と同じフォルダに置く。SE 用だけ。
 if ($Edition -eq 'SE') { $skyshim += CopyTo (Join-Path $build 'skyshim_kernalsegg.dll') (Join-Path $dst 'Skyshim') }
 $pex = Get-ChildItem (Need (Join-Path $build 'Scripts')) -Filter *.pex
-if ($pex.Count -lt 27) { throw ".pex が 27 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
+if ($pex.Count -lt 32) { throw ".pex が 32 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
 New-Item -ItemType Directory -Force (Join-Path $dst 'Data\Scripts') | Out-Null
 $pex | Copy-Item -Destination (Join-Path $dst 'Data\Scripts') -Force
 # 内蔵の po3 Tweaks の Papyrus スクリプト(po3_Tweaks.IsTweakInstalled の宣言。po3 Tweaks のリポジトリのもの)。
 if ($builtInPo3Tweaks) { Copy-Item (Need (Join-Path $repo 'src\po3tweaks\Skyrim\Data\scripts\po3_Tweaks.pex')) (Join-Path $dst 'Data\Scripts') -Force }
+# 中身の無い EngineFixes.dll(src\enginefixes\stub)。Community Shaders などの「Data\SKSE\Plugins\EngineFixes.dll があるか」の確認を通す(問題 68)。
+$skyshim += CopyTo (Join-Path $build 'EngineFixes.dll') (Join-Path $dst 'Data\SKSE\Plugins')
 
 # ---- 一緒に配る SKSE プラグイン ----
 $plugDir = Join-Path $dst 'Data\SKSE\Plugins'

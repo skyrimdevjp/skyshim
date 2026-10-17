@@ -2,3 +2,10 @@
 ; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
 ; 武器の種類を返す。0 = 素手、1 = 剣、2 = 短剣、3 = 斧、4 = メイス、5 = 大剣、6 = 大斧・ウォーハンマー、7 = 弓、8 = 杖、9 = クロスボウ。
 int Function GetWeaponType() native
+
+; 実装: le\papyrus\skse_api.cpp(LE だけ。SexLab と SkyUI が使う)
+; 武器の技能の名前(例: OneHanded)。SetSkill は技能を変える。
+string Function GetSkill() native
+Function SetSkill(string skill) native
+; 装備のスロット。
+EquipSlot Function GetEquipType() native

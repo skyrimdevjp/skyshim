@@ -16,7 +16,7 @@ add_library(skyshim_le SHARED
 	runtime.cpp engine.cpp hook.cpp mainthread.cpp translation.cpp item_id.cpp
 	preload.cpp loadgamefix.cpp animfix.cpp crashfixes/crashfixes.cpp bugfixes/bugfixes.cpp
 	game/vm.cpp
-	papyrus/register.cpp papyrus/ui_api.cpp papyrus/equip_api.cpp
+	papyrus/register.cpp papyrus/ui_api.cpp papyrus/equip_api.cpp papyrus/skse_api.cpp
 	events/events.cpp
 	plugins/plugin_host.cpp plugins/serialization.cpp
 	scaleform/inject.cpp scaleform/extend_data.cpp)

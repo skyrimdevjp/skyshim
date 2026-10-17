@@ -4,3 +4,9 @@
 
 ; エディター ID で種族を探す(大文字と小文字は区別しない)。無ければ None。
 Race Function GetRace(string editorId) global native
+
+; 実装: le\papyrus\skse_api.cpp(LE。上の GetRace も、LE はここで実装)
+; 種族のフラグ(kRace_Playable = 0x00000001 など)が立っているか。持っている呪文の数と、番号での呪文。
+bool Function IsRaceFlagSet(int n) native
+int Function GetSpellCount() native
+Spell Function GetNthSpell(int n) native

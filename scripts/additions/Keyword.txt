@@ -1,0 +1,8 @@
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ)
+; エディター ID でキーワードを探す(大文字と小文字は区別しない)。無ければ None。
+Keyword Function GetKeyword(string key) global native
+
+; 実装: le\papyrus\skse_api.cpp(LE。SkyUI が使う)
+; キーワードの文字列(エディター ID)。
+string Function GetString() native

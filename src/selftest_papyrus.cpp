@@ -250,6 +250,37 @@ namespace skyshim::selftest
 		c.Method(ph, "ObjectReference", "SetDisplayName", MakeFunctionArguments(std::string("SkyshimPlayer"), false));
 		c.Method(ph, "ObjectReference", "GetDisplayName", MakeFunctionArguments(), "\"SkyshimPlayer\"");
 
+		// SOS(Schlongs of Skyrim)が使う関数。部位のマスクは、鉄の鎧(0x00012E49)とその最初の ArmorAddon にスロット 52 を足して、確かめて、戻す。
+		c.Static("NetImmerse", "HasNode", MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(player), std::string("NPC Head [Head]"), false), "true");
+		c.Static("NetImmerse", "HasNode", MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(player), std::string("SkyshimNoSuchNode"), false), "false");
+		c.Method(ph, "Actor", "QueueNiNodeUpdate", MakeFunctionArguments());
+		if (auto* cuirass = RE::TESForm::LookupByID<RE::TESObjectARMO>(0x00012E49)) {
+			constexpr std::int32_t slot52 = 0x00400000;
+			// フォームのハンドルを作るだけでは、Armor や ArmorAddon の関数を呼べない(not dispatched。その型で結び付いたオブジェクトが無い)。
+			// Game.GetFormEx で受け取っても、戻り値の型(TESForm*)のとおり Form 型のオブジェクトになるので、やはり呼べない。
+			// CommonLib はポインターの静的な型でオブジェクトを作るので、TESObjectARMO* / TESObjectARMA* のまま値に詰め、そのオブジェクトを持ったまま呼ぶ。
+			const auto             check = [&](auto* a_form, const char* a_class, std::int32_t a_mask) {
+				RE::BSScript::Variable var;
+				RE::BSScript::PackValue(std::addressof(var), a_form);
+				const Object obj = var.IsObject() ? var.GetObject() : nullptr;
+				const auto   h = HandleOfObject(obj);
+				const auto added = std::to_string(a_mask | slot52);
+				const auto original = std::to_string(a_mask & ~slot52);
+				c.Method(h, a_class, "AddSlotToMask", MakeFunctionArguments(std::int32_t(slot52)), added.c_str());
+				c.Method(h, a_class, "GetSlotMask", MakeFunctionArguments(), added.c_str());
+				c.Method(h, a_class, "RemoveSlotFromMask", MakeFunctionArguments(std::int32_t(slot52)), original.c_str());
+				if (a_mask & slot52) c.Method(h, a_class, "AddSlotToMask", MakeFunctionArguments(std::int32_t(slot52)));  // 元から付いていたなら戻す
+			};
+			check(cuirass, "Armor", static_cast<std::int32_t>(cuirass->GetSlotMask()));
+			const auto ch = events::HandleOf(cuirass);
+			c.Method(ch, "Form", "HasKeywordString", MakeFunctionArguments(std::string("ArmorCuirass")), "true");  // Keyword.GetKeyword を通る
+			c.Method(ch, "Form", "HasKeywordString", MakeFunctionArguments(std::string("SkyshimNoSuchKeyword")), "false");
+			if (!cuirass->armorAddons.empty() && cuirass->armorAddons[0]) {
+				auto* addon = cuirass->armorAddons[0];
+				check(addon, "ArmorAddon", static_cast<std::int32_t>(addon->GetSlotMask()));
+			}
+		}
+
 		// CustomMenu(UIExtensions の listmenu.swf を開いて、閉じる)と UI の読み書き
 		c.Static("UI", "OpenCustomMenu", MakeFunctionArguments(std::string("listmenu"), std::int32_t(0)));
 		std::this_thread::sleep_for(std::chrono::seconds(3));

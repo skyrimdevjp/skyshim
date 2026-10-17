@@ -324,7 +324,7 @@ namespace skyshim::plugins::serialization
 						break;
 					}
 				default:
-					// Skyshim 自身の記録(イベントの登録など)。SKSE64 が書いた記録('MENR' など)は、形式が違うので events.cpp が読み飛ばす。
+					// Skyshim 自身の記録(イベントの登録など)と、SKSE64 が書いたイベントの登録('MENR' など)。どちらも events.cpp が読む。
 					if (g_core.load) g_core.load(type, version, length);
 					break;
 				}
@@ -465,6 +465,7 @@ namespace skyshim::plugins::serialization
 
 				if (uid == 0) {
 					LoadCore();
+					if (const char* summary = g_core.loadSummary ? g_core.loadSummary() : nullptr) Log("PLUGIN_COSAVE_CORE %s", summary);
 				} else {
 					PluginCallbacks* info = nullptr;
 					for (auto& p : g_plugins)

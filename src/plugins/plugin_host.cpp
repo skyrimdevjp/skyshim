@@ -580,10 +580,47 @@ namespace skyshim::plugins
 			return true;
 		}
 
+		// ---- SKSE のイベントをプラグインへ送る(問題 66)----
+		// NiNodeUpdate: SKSE は、Actor::QueueNiNodeUpdate(CommonLib の DoReset3D)の中の、装備の 3D の作り直し(AIProcess::Update3DModel)の
+		// 呼び出しのあとで送る。同じ呼び出しに割り込む。RaceMenu の skee64.dll が、これを受けて、ボディのモーフやノードの変形をかけ直す。
+		std::uintptr_t g_origUpdate3DModel = 0;
+
+		void Update3DModel_Hook(RE::AIProcess* a_process, RE::Actor* a_actor)
+		{
+			reinterpret_cast<void (*)(RE::AIProcess*, RE::Actor*)>(g_origUpdate3DModel)(a_process, a_actor);
+			auto* source = reinterpret_cast<RE::BSTEventSource<SKSE::NiNodeUpdateEvent>*>(g_eventSources[4]);
+			if (!a_actor || source->sinks.empty()) return;
+			SKSE::NiNodeUpdateEvent ev{ a_actor };
+			source->SendEvent(&ev);
+			static std::atomic_bool s_logged{ false };
+			if (!s_logged.exchange(true)) Log("PLUGIN_EVENT NiNodeUpdate first send (actor %08X)", a_actor->GetFormID());
+		}
+
+		// Camera: SKSE は、カメラの状態の切り替え(TESCamera::SetState)のあとで、前と後の状態を送る。Skyshim は、フレームごとに
+		// プレイヤーのカメラの状態を見て、変わっていたら送る(照準の変化と同じやり方。送るのは、変わった次のフレームの初め)。HDT-SMP が使う。
+		RE::TESCameraState* g_lastCameraState = nullptr;
+
+		void PollCamera()
+		{
+			auto* source = reinterpret_cast<RE::BSTEventSource<SKSE::CameraEvent>*>(g_eventSources[1]);
+			auto* camera = RE::PlayerCamera::GetSingleton();
+			if (!camera) return;
+			auto* current = camera->currentState.get();
+			if (current == g_lastCameraState) return;
+			auto* previous = std::exchange(g_lastCameraState, current);
+			if (source->sinks.empty() || !previous) return;  // 最初の 1 回は、比べる前の状態が無いので送らない
+			SKSE::CameraEvent ev{ previous, current };
+			source->SendEvent(&ev);
+			static bool s_logged = false;
+			if (!std::exchange(s_logged, true)) Log("PLUGIN_EVENT Camera first send (state %u -> %u)", static_cast<unsigned>(previous->id), static_cast<unsigned>(current->id));
+		}
+
 		void InstallMessageHooks()
 		{
 			static SKSE::Trampoline trampoline;
 			trampoline.create(256);
+			HookCall(trampoline, "NINODE_UPDATE", RELOCATION_ID(39181, 40255), RELOCATION_ID(38404, 39395), reinterpret_cast<std::uintptr_t>(&Update3DModel_Hook), g_origUpdate3DModel);
+			skyshim::mainthread::AddFrameCallback(&PollCamera);
 			g_inputHooked = HookCall(trampoline, "INPUT_LOADED", RELOCATION_ID(35546, 36545), RELOCATION_ID(41257, 42336), reinterpret_cast<std::uintptr_t>(&PlayerControlsCtor_Hook), g_origCtor);
 			g_dataHooked = HookCall(trampoline, "DATA_LOADED", RELOCATION_ID(35554, 36553), RELOCATION_ID(13657, 13766), reinterpret_cast<std::uintptr_t>(&LoadScripts_Hook), g_origLoadScripts);
 			HookCall(trampoline, "NEW_GAME", RELOCATION_ID(51246, 52118), RELOCATION_ID(24481, 25003), reinterpret_cast<std::uintptr_t>(&NewGame_Hook), g_origNewGame);
@@ -700,6 +737,27 @@ namespace skyshim::plugins
 		Log("PLUGIN_MESSAGE %s listeners=%zu internal=%zu", MessageName(a_type), listeners, internal.size());
 		for (auto* fn : internal) fn(a_type);
 		if (listeners) Msg_Dispatch(0, a_type, a_data, a_dataLen, nullptr);
+		// プラグインが SKSE のイベント(GetEventDispatcher)に受け口を登録したかを記録する(問題 66 の調査)。
+		if (a_type == kDataLoaded || a_type == kPostLoadGame || a_type == kNewGame) {
+			static const char* const kNames[kEventSources] = { "ModEvent", "Camera", "CrosshairRef", "Action", "NiNodeUpdate" };
+			char buf[256];
+			int  n = std::snprintf(buf, sizeof(buf), "PLUGIN_EVENT_SINKS after %s:", MessageName(a_type));
+			for (std::size_t i = 0; i < kEventSources && n > 0 && n < static_cast<int>(sizeof(buf)); ++i) {
+				auto* src = reinterpret_cast<RE::BSTEventSource<void*>*>(g_eventSources[i]);
+				n += std::snprintf(buf + n, sizeof(buf) - n, " %s=%u", kNames[i], static_cast<unsigned>(src->sinks.size() + src->pendingRegisters.size()));
+			}
+			Log("%s", buf);
+			// 受け口ごとに、その仮想関数の表がある DLL の名前(どのプラグインの受け口か)。
+			for (std::size_t i = 0; i < kEventSources; ++i) {
+				auto*      src = reinterpret_cast<RE::BSTEventSource<void*>*>(g_eventSources[i]);
+				const auto describe = [&](RE::BSTEventSink<void*>* a_sink) {
+					const void* vtbl = a_sink ? *reinterpret_cast<void* const*>(a_sink) : nullptr;
+					Log("PLUGIN_EVENT_SINK %s %s", kNames[i], win::ModuleNameOf(vtbl).c_str());
+				};
+				for (auto* s : src->sinks) describe(s);
+				for (auto* s : src->pendingRegisters) describe(s);
+			}
+		}
 	}
 
 	void NotifyInputLoaded()

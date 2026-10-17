@@ -351,10 +351,62 @@ namespace skyshim::papyrus
 		void ActorSetExpressionPhoneme(RE::Actor* a_self, std::int32_t a_index, float a_value) { UpdateFace(a_self, FaceKey::kPhoneme, a_index, a_value); }
 		void ActorSetExpressionModifier(RE::Actor* a_self, std::int32_t a_index, float a_value) { UpdateFace(a_self, FaceKey::kModifier, a_index, a_value); }
 		void ActorResetExpressionOverrides(RE::Actor* a_self) { UpdateFace(a_self, FaceKey::kReset, 0, 0.0f); }
+		// 座っている家具。SexLab が、ベッドを使っているかの判定に使う。
+		RE::TESObjectREFR* ActorGetFurnitureReference(RE::Actor* a_self)
+		{
+			if (!a_self) return nullptr;
+			const auto ref = a_self->GetOccupiedFurniture().get();
+			return ref.get();
+		}
 
 		// ---- ArmorAddon ----
 
 		std::int32_t ArmorAddonGetSlotMask(RE::TESObjectARMA* a_self) { return a_self ? static_cast<std::int32_t>(a_self->GetSlotMask()) : 0; }
+
+		// ---- 部位のマスクの書き換え(Armor と ArmorAddon で共通。SOS が、防具にスロット 52 を足し引きするのに使う) ----
+		// 戻り値は、書き換えたあとのマスク。
+
+		std::int32_t AddSlot(RE::BGSBipedObjectForm* a_form, std::int32_t a_mask)
+		{
+			return a_form ? static_cast<std::int32_t>(a_form->AddSlotToMask(static_cast<RE::BIPED_MODEL::BipedObjectSlot>(a_mask))) : 0;
+		}
+		std::int32_t RemoveSlot(RE::BGSBipedObjectForm* a_form, std::int32_t a_mask)
+		{
+			return a_form ? static_cast<std::int32_t>(a_form->RemoveSlotFromMask(static_cast<RE::BIPED_MODEL::BipedObjectSlot>(a_mask))) : 0;
+		}
+		std::int32_t ArmorAddSlotToMask(RE::TESObjectARMO* a_self, std::int32_t a_mask) { return AddSlot(a_self, a_mask); }
+		std::int32_t ArmorRemoveSlotFromMask(RE::TESObjectARMO* a_self, std::int32_t a_mask) { return RemoveSlot(a_self, a_mask); }
+		std::int32_t ArmorAddonAddSlotToMask(RE::TESObjectARMA* a_self, std::int32_t a_mask) { return AddSlot(a_self, a_mask); }
+		std::int32_t ArmorAddonRemoveSlotFromMask(RE::TESObjectARMA* a_self, std::int32_t a_mask) { return RemoveSlot(a_self, a_mask); }
+
+		// ---- 3D(SOS が使う) ----
+
+		// アクターの 3D を作り直す(装備や骨の大きさの変更を見た目に反映する)。SKSE と同じく、キャラクター(NPC とプレイヤー)だけが対象で、
+		// 体重の更新はしない。SKSE64 2.0.17 の Actor::QueueNiNodeUpdate(0x693110)は、CommonLib の Actor::DoReset3D(ID 39181)と同じ関数。
+		void ActorQueueNiNodeUpdate(RE::Actor* a_self)
+		{
+			if (a_self && a_self->GetFormType() == RE::FormType::ActorCharacter) a_self->DoReset3D(false);
+		}
+
+		// エディター ID でキーワードを探す(大文字と小文字は区別しない)。SKSE の Form.HasKeywordString(スクリプトで書かれた関数)が使う。
+		RE::BGSKeyword* KeywordGetKeyword(RE::StaticFunctionTag*, RE::BSFixedString a_editorID)
+		{
+			auto* data = RE::TESDataHandler::GetSingleton();
+			if (!data || !a_editorID.data()) return nullptr;
+			for (auto* form : data->GetFormArray<RE::BGSKeyword>()) {
+				auto* keyword = form ? form->As<RE::BGSKeyword>() : nullptr;
+				if (keyword && keyword->formEditorID.c_str() && _stricmp(keyword->formEditorID.c_str(), a_editorID.c_str()) == 0) return keyword;
+			}
+			return nullptr;
+		}
+
+		// 参照の 3D(firstPerson が真なら一人称の 3D)の中に、その名前のノードがあるか。3D が読み込まれていなければ偽。
+		bool NetImmerseHasNode(RE::StaticFunctionTag*, RE::TESObjectREFR* a_ref, RE::BSFixedString a_node, bool a_firstPerson)
+		{
+			if (!a_ref || !a_node.data()) return false;
+			auto* root = a_ref->Get3D(a_firstPerson);
+			return root && root->GetObjectByName(a_node) != nullptr;
+		}
 
 		// ---- 呪文や薬などの効果(Spell、Enchantment、Potion、Ingredient、Scroll で共通) ----
 
@@ -564,8 +616,17 @@ namespace skyshim::papyrus
 		a_vm->RegisterFunction("SetExpressionPhoneme", "Actor", ActorSetExpressionPhoneme);
 		a_vm->RegisterFunction("SetExpressionModifier", "Actor", ActorSetExpressionModifier);
 		a_vm->RegisterFunction("ResetExpressionOverrides", "Actor", ActorResetExpressionOverrides);
+		a_vm->RegisterFunction("GetFurnitureReference", "Actor", ActorGetFurnitureReference);
 
 		a_vm->RegisterFunction("GetSlotMask", "ArmorAddon", ArmorAddonGetSlotMask);
+		a_vm->RegisterFunction("AddSlotToMask", "Armor", ArmorAddSlotToMask);
+		a_vm->RegisterFunction("RemoveSlotFromMask", "Armor", ArmorRemoveSlotFromMask);
+		a_vm->RegisterFunction("AddSlotToMask", "ArmorAddon", ArmorAddonAddSlotToMask);
+		a_vm->RegisterFunction("RemoveSlotFromMask", "ArmorAddon", ArmorAddonRemoveSlotFromMask);
+
+		a_vm->RegisterFunction("QueueNiNodeUpdate", "Actor", ActorQueueNiNodeUpdate);
+		a_vm->RegisterFunction("HasNode", "NetImmerse", NetImmerseHasNode);
+		a_vm->RegisterFunction("GetKeyword", "Keyword", KeywordGetKeyword, true);
 
 		RegisterMagic<RE::SpellItem>(a_vm, "Spell");
 		RegisterMagic<RE::EnchantmentItem>(a_vm, "Enchantment");

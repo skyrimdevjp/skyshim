@@ -22,7 +22,7 @@ Skyshim LE は、SKSE 1.7.3 を使わずに、SkyUI などの MOD が SKSE に�
 | 機能 | 内容 | ソース |
 |---|---|---|
 | 起動 | ローダーが `TESV.exe` を一時停止で起動し、`skyshim_le.dll` を読み込ませる。WinMain の直前に初期化する | `loader_main.cpp`、`runtime.cpp` |
-| Papyrus の関数 | SKSE、Form(MOD イベント、メニュー、キーの登録)、UI、Utility(INI の読み取り)、Input、StringUtil、Math、Game、Actor(装備)、Armor、Weapon、Spell など、SkyUI が使う関数 | `papyrus\` |
+| Papyrus の関数 | SKSE、Form(MOD イベント、メニュー、キーの登録)、UI、Utility(INI の読み取り)、Input、StringUtil、Math、Game、Actor(装備)、Armor、Weapon、Spell など、SkyUI が使う関数。SOS、ECE、SexLab、XPMSE などが使う関数(Quest、Race、ActorBase、Alias と ActiveMagicEffect のイベント、ModEvent、配列、照準とカメラのイベントなど。`docs\BUILD.md` の 10.27) | `papyrus\` |
 | イベント | MOD イベント、メニューの開閉、キーの押下を、登録したスクリプトに送る | `events\` |
 | `_global.skse` | SWF ごとに `skse` オブジェクト(版、`plugins`、`SendModEvent`、`OpenMenu`、`ExtendData`、`StartRemapMode` など)を作る | `scaleform\inject.cpp` |
 | 一覧の拡張データ | インベントリー、魔法、お気に入り、制作などの一覧の項目に、SKSE と同じ追加の情報を付ける | `scaleform\extend_data.cpp` |

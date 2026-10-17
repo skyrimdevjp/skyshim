@@ -34,3 +34,23 @@ Function UnregisterForCrosshairRef() native
 ; 実装: src\papyrusorm_api.cpp(1.5.97 だけ)
 ; フォームの名前を変える。
 Function SetName(string name) native
+
+; 実装: このスクリプトの中(SKSE と同じく、Keyword.GetKeyword を使う。SOS が使う)
+; エディター ID で指定したキーワードを持っているか。
+bool Function HasKeywordString(string s)
+	Keyword k = Keyword.GetKeyword(s)
+	if k == None
+		return false
+	endif
+	return HasKeyword(k)
+endFunction
+
+; 実装: le\papyrus\skse_api.cpp、le\events\events.cpp(LE だけ。XPMSE が使う)
+; カメラの状態が変わると、OnPlayerCameraState(変わる前、変わった後)が呼ばれる。番号は Game.GetCameraState と同じ。
+Function RegisterForCameraState() native
+Function UnregisterForCameraState() native
+Event OnPlayerCameraState(int oldState, int newState)
+EndEvent
+; RegisterForCrosshairRef で登録すると呼ばれる。
+Event OnCrosshairRefChange(ObjectReference ref)
+EndEvent

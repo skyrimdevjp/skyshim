@@ -132,6 +132,7 @@ namespace skyshim::le::plugins
 		{
 			PluginHandle    listener;
 			MessageCallback callback;
+			bool            anySender = false;  // 送り元の指定なし(nullptr)で登録したもの
 		};
 
 		struct ScaleformPlugin
@@ -216,7 +217,7 @@ namespace skyshim::le::plugins
 		void Task_Add(TaskDelegate* a_task)
 		{
 			if (!a_task) return;
-			mainthread::Post([a_task] { a_task->Run(); a_task->Dispose(); });
+			mainthread::PostGame([a_task] { a_task->Run(); a_task->Dispose(); });
 		}
 
 		// ---- Messaging ----
@@ -230,14 +231,16 @@ namespace skyshim::le::plugins
 			const auto add = [&](PluginHandle a_target) {
 				for (const auto& e : g_listeners[a_target])
 					if (e.listener == a_listener) return;
-				g_listeners[a_target].push_back({ a_listener, a_callback });
+				g_listeners[a_target].push_back({ a_listener, a_callback, a_sender == nullptr });
 			};
 			if (a_sender) {
 				const PluginHandle target = Lookup(a_sender);
 				if (target == kInvalidHandle || target >= g_listeners.size()) return false;
 				add(target);
 			} else {
-				// 送り元の指定なし: いま読み込みずみの、自分以外のすべてのプラグインに登録する(SKSE と同じ)。
+				// 送り元の指定なし: 自分以外のすべてのプラグインに登録する。表は読み込みの前に DLL の数だけ確保してあるので、
+				// あとから読み込まれるプラグインにも付く(SKSE と同じ。以前は読み込みずみの分だけで、あとのプラグインからの
+				// Dispatch が届かなかった。例: SexLabUtil.dll から nioverride.dll へのインターフェースの受け渡し)。
 				for (PluginHandle t = 1; t < g_listeners.size(); ++t)
 					if (t != a_listener) add(t);
 			}
@@ -529,7 +532,8 @@ namespace skyshim::le::plugins
 						keepLoaded = true;
 						std::lock_guard l(g_mutex);
 						for (auto& list : g_listeners) std::erase_if(list, [](const Listener& a_e) { return a_e.listener == g_current; });
-						if (g_current < g_listeners.size()) g_listeners[g_current].clear();
+						// 失敗したプラグインを送り元に名指しした登録を外す(送り元の指定なしの登録は、同じハンドルを使う次のプラグインのために残す)
+						if (g_current < g_listeners.size()) std::erase_if(g_listeners[g_current], [](const Listener& a_e) { return !a_e.anySender; });
 						if (g_scaleform.size() > scaleformBefore) g_scaleform.resize(scaleformBefore);
 						if (g_papyrus.size() > papyrusBefore) g_papyrus.resize(papyrusBefore);
 						serialization::Forget(g_current);
@@ -585,7 +589,7 @@ namespace skyshim::le::plugins
 		// メッセージ用と co-save 用の割り込みは、プラグインより先に設置する(SKSE と同じ順。プラグインが同じ場所に割り込んでも、つながるようにする)。
 		// DLL が無くても設置する(co-save に Skyshim 自身のイベントの登録を保存するため)。
 		serialization::Init(a_log, kSkseVersion, kRuntimeVersion);
-		g_listeners.resize(1);
+		g_listeners.resize(files.size() + 1);  // 0 = SKSE 自身、1.. = プラグイン(読み込む前に数だけ確保する)
 		InstallMessageHooks();
 
 		g_loading = true;
@@ -643,6 +647,13 @@ namespace skyshim::le::plugins
 			s.callback(a_view, &obj);
 			a_plugins.SetMember(s.name.c_str(), &obj);
 		}
+	}
+
+	std::int32_t PluginVersion(const char* a_name)
+	{
+		const PluginHandle h = Lookup(a_name);
+		if (h == kInvalidHandle || h == 0 || h > g_plugins.size()) return -1;
+		return static_cast<std::int32_t>(g_plugins[h - 1].info.version);
 	}
 
 	void NotifyModEvent(const std::string& a_event, const std::string& a_str, float a_num, TESForm* a_sender)

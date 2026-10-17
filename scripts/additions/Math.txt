@@ -10,3 +10,7 @@ int Function LogicalAnd(int arg1, int arg2) global native
 int Function LogicalOr(int arg1, int arg2) global native
 int Function LogicalXor(int arg1, int arg2) global native
 int Function LogicalNot(int arg1) global native
+
+; 実装: le\papyrus\skse_api.cpp(LE だけ。SexLab が使う)
+; 自然対数。
+float Function Log(float arg1) global native

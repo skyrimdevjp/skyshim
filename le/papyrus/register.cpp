@@ -52,16 +52,16 @@ namespace skyshim::le::papyrus
 		std::string GetINIString(StaticFunctionTag*, std::string a_name) { auto* s = GetINISetting(a_name.c_str()); return (s && s->GetType() == Setting::kType_String && s->data.s) ? s->data.s : ""; }
 
 		// ---- Form(イベントの登録。events/events.cpp)----
-		void RegisterForModEvent(TESForm* a_self, std::string a_event, std::string a_callback) { events::RegisterModEvent(a_self, a_event, a_callback); }
-		void UnregisterForModEvent(TESForm* a_self, std::string a_event) { events::UnregisterModEvent(a_self, a_event); }
-		void UnregisterForAllModEvents(TESForm* a_self) { events::UnregisterAllModEvents(a_self); }
+		void RegisterForModEvent(TESForm* a_self, std::string a_event, std::string a_callback) { events::RegisterModEvent(events::HandleOf(a_self), a_event, a_callback); }
+		void UnregisterForModEvent(TESForm* a_self, std::string a_event) { events::UnregisterModEvent(events::HandleOf(a_self), a_event); }
+		void UnregisterForAllModEvents(TESForm* a_self) { events::UnregisterAllModEvents(events::HandleOf(a_self)); }
 		void SendModEvent(TESForm* a_self, std::string a_event, std::string a_str, float a_num) { events::SendModEvent(a_self, a_event, a_str, a_num); }
-		void RegisterForMenu(TESForm* a_self, std::string a_menu) { events::RegisterMenu(a_self, a_menu); }
-		void UnregisterForMenu(TESForm* a_self, std::string a_menu) { events::UnregisterMenu(a_self, a_menu); }
-		void UnregisterForAllMenus(TESForm* a_self) { events::UnregisterAllMenus(a_self); }
-		void RegisterForKey(TESForm* a_self, SInt32 a_key) { events::RegisterKey(a_self, a_key); }
-		void UnregisterForKey(TESForm* a_self, SInt32 a_key) { events::UnregisterKey(a_self, a_key); }
-		void UnregisterForAllKeys(TESForm* a_self) { events::UnregisterAllKeys(a_self); }
+		void RegisterForMenu(TESForm* a_self, std::string a_menu) { events::RegisterMenu(events::HandleOf(a_self), a_menu); }
+		void UnregisterForMenu(TESForm* a_self, std::string a_menu) { events::UnregisterMenu(events::HandleOf(a_self), a_menu); }
+		void UnregisterForAllMenus(TESForm* a_self) { events::UnregisterAllMenus(events::HandleOf(a_self)); }
+		void RegisterForKey(TESForm* a_self, SInt32 a_key) { events::RegisterKey(events::HandleOf(a_self), a_key); }
+		void UnregisterForKey(TESForm* a_self, SInt32 a_key) { events::UnregisterKey(events::HandleOf(a_self), a_key); }
+		void UnregisterForAllKeys(TESForm* a_self) { events::UnregisterAllKeys(events::HandleOf(a_self)); }
 
 		// ---- Input ----
 		SInt32 InputGetMappedKey(StaticFunctionTag*, std::string a_control, SInt32 a_device)
@@ -119,6 +119,7 @@ namespace skyshim::le::papyrus
 			Register(a_registry, "Input", "GetMappedControl", InputGetMappedControl);
 			RegisterUI(a_registry);
 			RegisterEquip(a_registry);
+			RegisterSkse(a_registry);
 		}
 
 		void __cdecl Hook(VMClassRegistry** a_registryPtr)
@@ -135,6 +136,7 @@ namespace skyshim::le::papyrus
 	bool Install(void (*a_log)(const char*, ...))
 	{
 		g_log = a_log;
+		InstallSkse(a_log);
 		auto* p = reinterpret_cast<unsigned char*>(kHookSite);
 		// 期待する形: E8 rel32 で、飛び先が RegisterPapyrusFunctions。違えば、この実行ファイルは想定と違う。
 		const auto rel = *reinterpret_cast<std::int32_t*>(p + 1);

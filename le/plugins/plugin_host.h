@@ -36,6 +36,9 @@ namespace skyshim::le::plugins
 	// SWF ごとに、プラグインが登録した skse.plugins.<名前> を作らせる。
 	void OnScaleformInject(game::GFxMovieView* a_view, game::GFxValue& a_plugins);
 
+	// 読み込んだプラグインの版(SKSE の PluginInfo の version。名前は大文字と小文字を区別しない)。無ければ -1(Papyrus の SKSE.GetPluginVersion)。
+	std::int32_t PluginVersion(const char* a_name);
+
 	// MOD イベントを、プラグインの受け口(SKSE の ModCallbackEvent の送り元)にも流す。
 	void NotifyModEvent(const std::string& a_event, const std::string& a_str, float a_num, game::TESForm* a_sender);
 }

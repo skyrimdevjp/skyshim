@@ -45,6 +45,10 @@ namespace skyshim::le::papyrus
 
 	template <class T> struct TypeIDOf { static UInt32 Get(VMClassRegistry* a_r) { return TypeID<T>(a_r); } };
 	template <class T> struct TypeIDOf<T*> { static UInt32 Get(VMClassRegistry* a_r) { return TypeIDFromFormType(T::kTypeID, a_r); } };
+	template <class T> struct TypeIDOf<std::vector<T*>>
+	{
+		static UInt32 Get(VMClassRegistry* a_r) { const UInt32 id = TypeIDFromFormType(T::kTypeID, a_r); return id ? (id | VMValue::kType_Identifier) : 0; }
+	};
 
 	// ---- 値の取り出し ----
 	inline void Unpack(SInt32& a_dst, VMValue* a_src)
@@ -117,6 +121,19 @@ namespace skyshim::le::papyrus
 		return policy->Resolve(a_typeID, handle);
 	}
 	template <class T> void Unpack(T*& a_dst, VMValue* a_src) { a_dst = static_cast<T*>(UnpackHandle(a_src, T::kTypeID)); }
+	// フォームの配列(Form[]、Keyword[]、Alias[] など)。型 ID はクラスの情報 + 1 なので、奇数で 0x10 以上なら配列として読む。
+	template <class T>
+	void Unpack(std::vector<T*>& a_dst, VMValue* a_src)
+	{
+		a_dst.clear();
+		if (a_src->type < 0x10 || !(a_src->type & 1) || !a_src->data.arr) return;
+		auto* arr = a_src->data.arr;
+		for (UInt32 i = 0; i < arr->len; ++i) {
+			T* v = nullptr;
+			Unpack(v, &arr->GetData()[i]);
+			a_dst.push_back(v);
+		}
+	}
 
 	// ---- 値の詰め込み ----
 	inline void Pack(VMValue* a_dst, SInt32 a_v, VMClassRegistry*) { a_dst->SetInt(a_v); }
@@ -160,6 +177,35 @@ namespace skyshim::le::papyrus
 		}
 	}
 	template <class T> void Pack(VMValue* a_dst, T* a_v, VMClassRegistry* a_registry) { PackHandle(a_dst, a_v, T::kTypeID, a_registry); }
+
+	// 配列を返す(SKSE の VMResultArray と同じ)。空なら None。要素の型は、値が None でも付ける。
+	template <class T>
+	void PackArray(VMValue* a_dst, const std::vector<T>& a_src, UInt32 a_arrayType, UInt32 a_elemType, VMClassRegistry* a_registry)
+	{
+		a_dst->SetNone();
+		if (a_src.empty() || !a_arrayType) return;
+		VMValue::ArrayData* data = nullptr;
+		a_registry->CreateArray(a_dst, static_cast<UInt32>(a_src.size()), &data);
+		if (!data) return;
+		for (UInt32 i = 0; i < a_src.size(); ++i) {
+			VMValue* v = data->GetData() + i;
+			if constexpr (std::is_same_v<T, bool>) Pack(v, static_cast<bool>(a_src[i]), a_registry);
+			else Pack(v, a_src[i], a_registry);
+			v->type = a_elemType;
+		}
+		a_dst->type = a_arrayType;
+		a_dst->data.arr = data;
+	}
+	inline void Pack(VMValue* a_dst, const std::vector<SInt32>& a_v, VMClassRegistry* a_r) { PackArray(a_dst, a_v, VMValue::kType_IntArray, VMValue::kType_Int, a_r); }
+	inline void Pack(VMValue* a_dst, const std::vector<float>& a_v, VMClassRegistry* a_r) { PackArray(a_dst, a_v, VMValue::kType_FloatArray, VMValue::kType_Float, a_r); }
+	inline void Pack(VMValue* a_dst, const std::vector<bool>& a_v, VMClassRegistry* a_r) { PackArray(a_dst, a_v, VMValue::kType_BoolArray, VMValue::kType_Bool, a_r); }
+	inline void Pack(VMValue* a_dst, const std::vector<std::string>& a_v, VMClassRegistry* a_r) { PackArray(a_dst, a_v, VMValue::kType_StringArray, VMValue::kType_String, a_r); }
+	template <class T>
+	void Pack(VMValue* a_dst, const std::vector<T*>& a_v, VMClassRegistry* a_r)
+	{
+		const UInt32 elem = TypeIDFromFormType(T::kTypeID, a_r);
+		PackArray(a_dst, a_v, elem ? (elem | VMValue::kType_Identifier) : 0, elem, a_r);
+	}
 
 	template <class T> struct IsStatic { static constexpr bool value = false; };
 	template <> struct IsStatic<StaticFunctionTag> { static constexpr bool value = true; };
@@ -218,24 +264,15 @@ namespace skyshim::le::papyrus
 		}
 	};
 
-	// SKSE 1.7.3 が NoWait を付ける関数(Papyrus*.cpp の SetFunctionFlags)のうち、Skyshim が登録するもの。
+	// SKSE 1.7.3 が NoWait を付ける関数(Papyrus*.cpp の SetFunctionFlags)と同じにする。
 	// NoWait の関数は Papyrus のスレッドでその場で実行され、それ以外はゲームのメインスレッドと同期して実行される。
 	// ゲームの状態(画面、アクター、フォーム)に触る関数を NoWait にすると、メインスレッドと同時に動いて壊れる
 	// (SkyUI の NewGame で UI.GetInt が HUD の画面を描画中に読み、クラッシュした。docs\PROBLEMS.md の問題 57)。
+	// 一覧は SKSE のソースから機械的に抜き出したもの(nowait_list.inc)。
 	inline bool NoWaitLikeSKSE(const char* a_className, const char* a_fnName)
 	{
 		static const char* const kList[][2] = {
-			{ "Form", "RegisterForKey" }, { "Form", "RegisterForMenu" }, { "Form", "RegisterForModEvent" }, { "Form", "SendModEvent" },
-			{ "Form", "UnregisterForAllKeys" }, { "Form", "UnregisterForAllMenus" }, { "Form", "UnregisterForAllModEvents" },
-			{ "Form", "UnregisterForKey" }, { "Form", "UnregisterForMenu" },
-			{ "Input", "GetMappedControl" }, { "Input", "GetMappedKey" },
-			{ "Math", "LeftShift" }, { "Math", "LogicalAnd" }, { "Math", "LogicalNot" }, { "Math", "LogicalOr" }, { "Math", "LogicalXor" }, { "Math", "RightShift" },
-			{ "SKSE", "GetVersion" }, { "SKSE", "GetVersionBeta" }, { "SKSE", "GetVersionMinor" }, { "SKSE", "GetVersionRelease" },
-			{ "Spell", "GetEquipType" },
-			{ "StringUtil", "GetLength" }, { "StringUtil", "Substring" },
-			{ "UI", "InvokeBool" }, { "UI", "InvokeInt" }, { "UI", "InvokeFloat" }, { "UI", "InvokeString" },
-			{ "UI", "InvokeBoolA" }, { "UI", "InvokeIntA" }, { "UI", "InvokeFloatA" }, { "UI", "InvokeStringA" }, { "UI", "IsTextInputEnabled" },
-			{ "Utility", "GetINIBool" }, { "Utility", "GetINIFloat" }, { "Utility", "GetINIInt" }, { "Utility", "GetINIString" },
+#include "nowait_list.inc"
 		};
 		for (const auto& e : kList)
 			if (std::strcmp(e[0], a_className) == 0 && std::strcmp(e[1], a_fnName) == 0) return true;

@@ -136,6 +136,11 @@ namespace skyshim::engine
 				std::this_thread::sleep_for(45s);
 				// SKYSHIM_SELFTEST_PAPYRUS: SexLab 対応で加えた SKSE の関数を、Papyrus の VM を通して呼ぶ(selftest_papyrus.cpp)。
 				if (std::getenv("SKYSHIM_SELFTEST_PAPYRUS")) skyshim::selftest::RunPapyrusChecks(a_log);
+				// カメラを一人称にして、三人称に戻す(プラグインへの Camera のイベントの確認。問題 66)。
+				RunOnMain(a_log, "camera-first", 30, [] { if (auto* c = RE::PlayerCamera::GetSingleton()) c->ForceFirstPerson(); });
+				std::this_thread::sleep_for(2s);
+				RunOnMain(a_log, "camera-third", 30, [] { if (auto* c = RE::PlayerCamera::GetSingleton()) c->ForceThirdPerson(); });
+				std::this_thread::sleep_for(2s);
 				ok = RunOnMain(a_log, "save", 60, [a_log, events] {
 					// ゲームが始まっているか(メインメニューが閉じ、プレイヤーがセルにいるか)を記録してから、セーブする。
 					auto*       ui = RE::UI::GetSingleton();
@@ -146,6 +151,7 @@ namespace skyshim::engine
 						skyshim::events::RegisterMenu(player, "TweenMenu");
 						skyshim::events::RegisterKey(player, 48);
 						skyshim::events::RegisterModEvent(player, "SkyshimTest", "OnSkyshimTest");
+						skyshim::events::RegisterCrosshairRef(skyshim::events::HandleOf(player));
 						a_log("SELFTEST registrations saved: %s", skyshim::events::DescribeRegistrations().c_str());
 					}
 					if (auto* m = RE::BGSSaveLoadManager::GetSingleton()) m->Save("SkyshimSelfTest");

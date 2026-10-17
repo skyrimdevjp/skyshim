@@ -10,3 +10,7 @@ MagicEffect Function GetNthEffectMagicEffect(int index) native
 float Function GetNthEffectMagnitude(int index) native
 int Function GetNthEffectArea(int index) native
 int Function GetNthEffectDuration(int index) native
+
+; 実装: le\papyrus\skse_api.cpp(LE だけ。Rape Spell が使う)
+; 番号で指定した効果の強さを変える。
+Function SetNthEffectMagnitude(int index, float value) native

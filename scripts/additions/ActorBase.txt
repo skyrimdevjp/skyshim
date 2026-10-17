@@ -8,3 +8,10 @@ Function SetFacePreset(int value, int index) native
 ; 髪の色。変えたあと、プレイヤーなら Game.UpdateHairColor で表示に反映する。
 ColorForm Function GetHairColor() native
 Function SetHairColor(ColorForm color) native
+
+; 実装: le\papyrus\skse_api.cpp(LE。上の顔のプリセットと髪の色も、LE はここで実装)
+; 身長、声の種類、持っている呪文の数と、番号での呪文(SexLab が使う)。
+float Function GetHeight() native
+VoiceType Function GetVoiceType() native
+int Function GetSpellCount() native
+Spell Function GetNthSpell(int n) native

@@ -12,6 +12,11 @@ Form Function GetEquippedObject(int location) native
 int Function GetEquippedItemId(int location) native
 int Function GetWornItemId(int slotMask) native
 
+; 手の番号の定数(SKSE の Actor.psc と同じ)。SexLab が EquipItemEx に渡す。
+int Property EquipSlot_Default = 0 AutoReadOnly
+int Property EquipSlot_RightHand = 1 AutoReadOnly
+int Property EquipSlot_LeftHand = 2 AutoReadOnly
+
 ; アイテムを装備する。preventUnequip を真にすると、あとから外されにくくする。equipSound は、装備の音を出すか。
 Function EquipItemEx(Form item, int equipSlot = 0, bool preventUnequip = false, bool equipSound = true) native
 Function EquipItemById(Form item, int itemId, int equipSlot = 0, bool preventUnequip = false, bool equipSound = true) native
@@ -30,3 +35,9 @@ Function SheatheWeapon() native
 Function SetExpressionPhoneme(int index, float value) native
 Function SetExpressionModifier(int index, float value) native
 Function ResetExpressionOverrides() native
+; 座っている家具(座っていなければ None)。SexLab が、ベッドを使っているかの判定に使う。
+ObjectReference Function GetFurnitureReference() native
+
+; 実装: src\papyrus\skse_api.cpp(1.5.97 だけ。SOS が使う)
+; 3D を作り直して、装備や骨の大きさの変更を見た目に反映する。
+Function QueueNiNodeUpdate() native

@@ -1,0 +1,8 @@
+
+; ---- Skyshim による追加(宣言だけ。実装は Skyshim 側) ----
+; 実装: le\papyrus\skse_api.cpp(LE だけ。XPMSE が使う)
+
+; 一覧の中身を配列で返す(スクリプトで足したものも含む)。
+Form[] Function ToArray() native
+; 配列のフォームを、まとめて一覧に足す。
+Function AddForms(Form[] forms) native

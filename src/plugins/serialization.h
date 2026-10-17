@@ -34,7 +34,8 @@ namespace skyshim::plugins::serialization
 		bool (*hasData)() = nullptr;                                                         // 保存するものがあるか(無く、プラグインも無ければ .skse を作らない)
 		void (*revert)() = nullptr;                                                          // ロード・ニューゲームの前に消す
 		void (*save)() = nullptr;                                                            // WriteRecord で書く
-		void (*load)(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t a_length) = nullptr;  // 知らない種類の記録ごとに呼ぶ。ReadRecordData で読む
+		void (*load)(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t a_length) = nullptr;  // 知らない種類の記録ごとに呼ぶ(SKSE64 が書いた MENR などの記録も)。ReadRecordData で読む
+		const char* (*loadSummary)() = nullptr;                                              // 領域を読み終えたあとに呼ぶ。null でなければ、ログに書く
 	};
 	void SetCoreData(const CoreData& a_core);
 	bool WriteCoreRecord(std::uint32_t a_type, std::uint32_t a_version, const void* a_buf, std::uint32_t a_length);  // save の中で使う

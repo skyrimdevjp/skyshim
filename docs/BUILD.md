@@ -177,7 +177,7 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
 ```
 
 - `-SkyUISource` は省略できる。指定すると、SkyUI の全スクリプトを、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する。
-- 成功すると、`OK  Form.pex (...)` など 27 行(2026-10-08 の SexLab 対応で 13 個から 25 個、2026-10-10 の AddItemMenuSE と ECE の対応で 27 個)と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。出力先には絶対パスも渡せる(以前は、絶対パスを渡すと壊れたパスになって止まった)。
+- 成功すると、`OK  Form.pex (...)` など 32 行(2026-10-08 の SexLab 対応で 13 個から 25 個、2026-10-10 の AddItemMenuSE と ECE の対応で 27 個、2026-10-12 の SOS 対応で 29 個、同日の LE の MOD 対応(10.27)で 32 個)と、「追加した宣言は、すべて .pex に入っています。」が出る。出力先の `.pex` を、MOD の `Scripts` フォルダに置いて使う。出力先には絶対パスも渡せる(以前は、絶対パスを渡すと壊れたパスになって止まった)。
 - `-CheckSource <フォルダ>`(複数可)と `-CheckImport <フォルダ>`(複数可)を指定すると、そのフォルダの `.psc` を、この追加宣言だけでコンパイルして、足りない SKSE の関数が無いかを確認する(`-SkyUISource` と同じ考え方)。`-CheckImport` は、コンパイルに要るほかの MOD のスクリプト(コンパイルはしない)。SexLab の確認の例(2026-10-08、52 個がすべてコンパイルできた):
   ```
   & .\scripts\build_pex.ps1 -Compiler "E:\work\work_skyrim\skyrimSECK\Papyrus Compiler\PapyrusCompiler.exe" `
@@ -186,7 +186,7 @@ SKSE を入れていない環境では、SKSE が提供していた次の `.pex`
     -CheckImport @("E:\work\work_skyrim\SkyUI-Community\source\scripts", "<NetImmerse Override>\Scripts\Source", "<FNIS Creature Pack SE 7.0>\source\scripts")
   ```
   配列を渡すので、`powershell -File` ではなく、PowerShell の中から `&` で呼ぶ。
-- LE の `.pex` も同じスクリプトで作るので、同じ 27 個になる。LE の Skyshim は、SexLab 対応で加えた関数を実装していない(呼ぶと Papyrus のログに `Unbound native function`)。
+- LE の `.pex` も同じスクリプトで作るので、同じ 29 個になる。LE の Skyshim は、SexLab 対応で加えた関数を実装していない(呼ぶと Papyrus のログに `Unbound native function`)。
 - スクリプトは、できた `.pex` に、`additions` の宣言が入っているかを、自分で検証する。入っていなければ、エラーで止まる。
 - 追加する宣言を増やしたとき(新しいネイティブ関数を実装したとき)は、`additions\<名前>.txt` に宣言を足して、ビルドし直す。
 
@@ -239,7 +239,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_pex.ps1 `
   -Out ".\build-le\Scripts"
 ```
 
-- できた `build-le\Scripts\*.pex`(13 個)を、MO2「Skyrim LE」の MOD(例: `Skyshim LE Scripts`)の `Scripts\` に置き、SkyUI 5.1(LE 版)より下(優先)にして有効化する。
+- できた `build-le\Scripts\*.pex`(32 個。2026-10-12 の LE の MOD 対応から。10.27)を、MO2「Skyrim LE」の MOD(例: `Skyshim LE Scripts`)の `Scripts\` に置き、SkyUI 5.1(LE 版)より下(優先)にして有効化する。
 - `-SkyUISource` に SkyUI LE 版の `.psc` のフォルダを渡すと、SkyUI のスクリプトが足りない関数なしでコンパイルできるかも確かめられる。
 
 ### 9.3 LE 版の未確認・未実装(2026-10-03)
@@ -987,6 +987,94 @@ SexLab Framework 1.63 SE beta 8 を MO2 から Skyshim で起動すると、MCM 
 - **追加(同日、問題 63)**: ユーザーの MO2 では、メニューを開けても画面に出ず、ECE の追加の項目も出なかった。`_global.skse` を入れる時点が、swf の最初のフレームより後だったため。ムービーの仮想関数の表の `SetViewScaleMode` を差し替えて、ゲームの LoadMovie の途中(最初のフレームの前)で入れるようにした(`SKSE_JS_LOAD_INJECT=PASS`)。CustomMenu の深さ・フラグ・拡大の方法も SKSE と同じ値にした。自動の確認で `SKSE_JS SendModEvent UIListMenu_LoadMenu`(一覧メニューの初期化)が出ることを確かめた。
 - **ユーザーの MO2 での確認**(2026-10-11): AddItemMenu のメニューと ECE の追加の項目が出ることを確認。
 - **確かめていないこと**: 実際の操作(AddItemMenu の一覧での選択とキー入力、文字入力のメニュー、ECE の編集画面での顔のプリセットと髪の色)。新しいゲームのプレイヤー(Prisoner)は髪の色のフォームを持たないので、`ColorForm` と `Game.UpdateHairColor` は自動の確認では呼ばれていない。AE(1.7.104)では、構造体を読む関数を登録していない。
+
+### 10.24 Schlongs of Skyrim(SOS)への対応: SKSE の関数の追加(SE 1.5.97 だけ、2026-10-12)
+
+ユーザーの報告「SOS SE の Futanari CBBE アドオンが、Skyshim では動かない(SKSE では動く)」への対応(問題 64)。SOS の DLL(`SchlongsOfSkyrim.dll`)は読み込まれていたが、SOS のスクリプトが使う SKSE の関数が足りなかった。
+
+- **追加した関数**(`src\papyrus\skse_api.cpp`、1.5.97 だけ):
+  - `NetImmerse.HasNode(ref, node, firstPerson)`: 参照の 3D(`TESObjectREFR::Get3D`)から、名前でノードを探す。SOS は、骨格に `NPC GenitalsBase [GenBase]` があるかの判定に使う。
+  - `Actor.QueueNiNodeUpdate()`: CommonLib の `Actor::DoReset3D(false)`(ID 39181)。SKSE64 2.0.17 の `Actor::QueueNiNodeUpdate` のアドレス 0x693110 と同じ関数であることを、Address Library で確かめた(`tools\addrlib_lookup.ps1 -Rva 0x693110` → ID 39181 の先頭)。SKSE と同じく、キャラクター(`FormType::ActorCharacter`)だけが対象。手元の SKSE のソース(`src\SE\skse\skse64`)は AE 用なので、その中のアドレス(0x726F10)は 1.5.97 では使えない。
+  - `Armor.AddSlotToMask` / `RemoveSlotFromMask`、`ArmorAddon.AddSlotToMask` / `RemoveSlotFromMask`: 部位のマスクのビットを足す、取り除く(戻り値は書き換えたあとのマスク)。
+  - `Keyword.GetKeyword(editorId)`(待たずに実行): エディター ID でキーワードを探す。SKSE の `Form.HasKeywordString`(Papyrus で書かれた関数)が使う。
+- **自作の `.pex`**: 新規 `scripts\NetImmerse.psc`(`HasNode` だけ)、`additions\Keyword.txt`(Keyword を対象に追加)、`Actor.txt`、`Armor.txt`(SKSE と同じ定数 `kSlotMask30`〜`kSlotMask61`)、`ArmorAddon.psc`、`Form.txt`(`HasKeywordString`)。`.pex` は 29 個。SOS の 21 個のスクリプトが、この宣言だけでコンパイルできる(`-CheckSource <SOS>\scripts\source -CheckImport <SkyUI>\source\scripts`)。宣言の不足(`kSlotMask52` と `HasKeywordString`)は、このコンパイルで見つけた。
+- **確認**: `SKYSHIM_SELFTEST_PAPYRUS` に、上の関数の項目を加えた(プレイヤーの `NPC Head [Head]` があり、無い名前は無い、鉄の鎧とその最初の ArmorAddon にスロット 52 を足して戻す、鉄の鎧が `ArmorCuirass` を持つ)。
+- **結果**(2026-10-12、1.5.97、`skyrimSE` からの直接の起動、qasmoke、`SKYSHIM_PLUGIN_DIR` に `SchlongsOfSkyrim.dll`): 加えた 12 項目がすべて PASS(`HasNode` は真と偽、`AddSlotToMask` で 4 → 4194308、`RemoveSlotFromMask` で 4 に戻る。ArmorAddon は 276 ⇔ 4194580、`HasKeywordString("ArmorCuirass")` は真)。失敗は `UI.GetBool` の 1 件だけで、`listmenu.swf` を置かなかったため(10.23 の確認では通っている)。SOS の DLL は読み込まれ、セーブとロード(co-save)まで例外なし。ウィンドウが非アクティブでメインループが止まった回(全項目が「no result in 10 s」)は数えていない。
+- **試験の注意**: Armor や ArmorAddon の関数を `DispatchMethodCall` で呼ぶには、その型で結び付いたオブジェクトが要る。ハンドルを作るだけでも、`Game.GetFormEx` の戻り値(`TESForm*` なので Form 型のオブジェクトになる)を使っても、`not dispatched` になる。CommonLib の `PackValue` は、ポインターの静的な型でオブジェクトを作るので、`TESObjectARMO*` のまま値に詰める。
+- **確かめていないこと**: ユーザーの MO2 での SOS の動作(MCM の NPC の項目、性器の装備と大きさ、服を着たときの隠れ方)。AE(1.7.104)では登録していない。
+
+### 10.25 SKSE64 が書いた co-save のイベントの登録を読む(SE/AE、2026-10-12)
+
+SOS の PgUp/PgDn(性器の上下)が、SKSE では動き、Skyshim では動かなかった(問題 65)。SKSE で作ったセーブの `.skse` にあるイベントの登録を、Skyshim が読み捨てていたため。
+
+- **読む記録**(`src\events\events.cpp` の `CoreLoad`。SKSE64 の形式、版 1):
+  - `MENR`(メニュー)、`KEYR`(キー)、`MCBR`(ModEvent とコールバック名): 中身の無い見出しの記録のあとに、鍵ごとの `REGS`(鍵、登録の数 4 バイト、ハンドル 8 バイト × 数。`MCBR` は各ハンドルの後ろにコールバック名)が続き、`REGE` で終わる。名前の鍵は 長さ 2 バイト + 文字(Skyshim の記録と同じ書き方)、キーの鍵は 4 バイト。
+  - `CHRR`(照準): 記録の中に、登録の数 4 バイトと ハンドル × 数。
+  - Skyshim が持たない種類(`CTLR` 操作、`AACT` 動作、`CAMR` カメラ、`NINU` 3D の更新)は、読み飛ばす。
+  - ハンドルは、Skyshim の記録と同じく、ロード順の変化に合わせて直す(元の esp が無いものは捨てる)。
+- 戻した数は `skyshim.log` に `PLUGIN_COSAVE_CORE skse_registrations=<数>` と出る(戻したものが無ければ出ない)。
+- 書く形式は、これまでどおり Skyshim 専用(`SKMR` など)。確認用の環境変数 `SKYSHIM_COSAVE_SKSE_FORMAT` を付けたときだけ、SKSE64 と同じ形式で書く(読み込みの確認に使う。通常は付けない)。
+- **確認**(2026-10-12、1.5.97、`skyrimSE` からの直接の起動、qasmoke):
+  ```
+  set SKYSHIM_SELFTEST=1
+  set SKYSHIM_SELFTEST_EVENTS=1
+  set SKYSHIM_COSAVE_SKSE_FORMAT=1
+  set SKYSHIM_SELFTEST_CELL=qasmoke
+  build-se\skyshim_loader.exe "E:\work\work_skyrim\skyrimSE"
+  ```
+  セーブの前にプレイヤーをメニュー(TweenMenu)・キー 48・ModEvent・照準に登録(照準を今回加えた)→ SKSE の形式でセーブ → キー 49 を足す → ロード: `PLUGIN_COSAVE_CORE skse_registrations=4`、4 つが戻り、キー 49 は消えた。できた `.skse` を読むと `MENR`/`KEYR`/`MCBR`/`CHRR` になっていた。`SKYSHIM_COSAVE_SKSE_FORMAT` なし(従来の形式)でも、同じ 4 つが戻った。
+- ユーザーのセーブ(`mod_se\profiles\Default\saves\Save1_236DD888_...20261011192126...skse`、SKSE64 が作成)には、SOS のプレイヤーの Alias のキー 201・209、SkyUI・XPMSE・SexLab・OStim などの ModEvent、照準の登録が入っていた。
+- **注意**: この修正の前に、SKSE で作ったセーブを Skyshim でロードしてセーブし直したものは、登録が失われたまま保存されている。SOS のキーは、MCM でキーを設定し直す(`ReRegisterKeys` が呼ばれる)と戻る。
+
+### 10.26 プラグインへの SKSE のイベント(NiNodeUpdate と Camera)を送る(SE/AE、2026-10-12)
+
+SOS の PgDn で性器が少ししか下に曲がらない、という報告の調査で見つけた(問題 66)。Skyshim は、プラグインが `GetEventDispatcher` で受け取るイベントの送り元のうち、ModEvent しか送っていなかった。
+
+- **調べ方**: DataLoaded・NewGame・PostLoadGame のあとに、各送り元の受け口の数と、受け口(仮想関数の表)がある DLL の名前を `skyshim.log` に書くようにした(`PLUGIN_EVENT_SINKS` と `PLUGIN_EVENT_SINK <種類> <DLL>`)。ユーザーの DLL(CBPC、Faster HDT-SMP、RaceMenu の skee64、SOS、Accurate Penetration、JContainers、PapyrusUtil)を `SKYSHIM_PLUGIN_DIR` に置いて起動すると、`Camera hdtsmp64.dll` と `NiNodeUpdate skee64.dll` だった。CrosshairRef と Action の受け口は無かった。
+- **NiNodeUpdate**(`src\plugins\plugin_host.cpp` の `Update3DModel_Hook`): SKSE は、`Actor::QueueNiNodeUpdate`(CommonLib の `DoReset3D`、ID 39181)の中の、装備の 3D の作り直し(`AIProcess::Update3DModel`、ID 38404)の呼び出しのあとで送る(手元の AE 用のソースでは 0x726F10 + 0x197)。同じ呼び出しに割り込む(1.5.97 では関数の先頭から +0x189、`PLUGIN_NINODE_UPDATE_HOOK=PASS`)。skee64 は、これを受けて、ボディのモーフやノードの変形をかけ直す。ゲーム自身が 3D を作り直すときも、Papyrus の `Actor.QueueNiNodeUpdate` からも送られる。
+- **Camera**(`PollCamera`): SKSE は `TESCamera::SetState` に割り込んで、切り替えの前と後の状態を送る。Skyshim は、フレームごとにプレイヤーのカメラの状態を見て、変わっていたら送る(照準の変化と同じやり方。1 フレーム遅れる)。HDT-SMP が使う。
+- 最初に送ったときだけ `PLUGIN_EVENT NiNodeUpdate first send` / `PLUGIN_EVENT Camera first send` をログに書く。
+- **確認**(2026-10-12、1.5.97、`skyrimSE` からの直接の起動、qasmoke、上の DLL を読み込む、`SKYSHIM_SELFTEST_PAPYRUS=1`): 自動の確認に、カメラを一人称にして三人称に戻す手順を加えた。`PLUGIN_EVENT Camera first send (state 0 -> 9)`、`Actor.QueueNiNodeUpdate` の呼び出しで `PLUGIN_EVENT NiNodeUpdate first send (actor 00000014)`、セーブとロードまで例外なし(SexLabUtil は、設定の YAML が無いと DataLoaded で例外を投げるので、この確認では外した)。
+- **まだ送らないもの**: CrosshairRef と Action(ユーザーの構成に受け口が無い)。
+- SOS の曲げの動き(1 回押すごとに 1 段、押し続けても繰り返さない)は SOS の作りどおりで、SKSE と同じだった(問題 66 の「その後の調べ」)。NiNodeUpdate と Camera は、SKSE と揃えるために残す。
+
+### 10.27 LE の MOD(SOS、ECE、SexLab、XPMSE など)が使う SKSE の関数(LE、2026-10-12)
+
+ユーザーの報告「LE で SOS が SchlongsOfSkyrim.dll not found(Found 0)と警告する。SE と同じく ECE と SOS が動かない」への対応(問題 67)。
+
+- **調べ方**: 有効な MOD の `.pex`(BSA の中も。LE の BSA は版 104、zlib で圧縮)の文字列表と、SKSE 1.7.3 の `Data\scripts\Source` の native 関数(バニラの `.psc` に無いもの)と、Skyshim LE の登録を突き合わせた。関数名と型名が同じ `.pex` にあるものを「使う」と見なした(同じ名前の別の関数の誤検出を減らすため)。
+- **加えた関数**(`le\papyrus\skse_api.cpp`。働きは SKSE 1.7.3 と同じ):
+  - SKSE: `GetPluginVersion`
+  - Game: `GetModCount`、`GetModByName`、`GetModName`(読み込んだ esp/esm の配列 DataHandler +6A0 から)、`GetCameraState`(`Camera.GetCameraState` も)、`GetCurrentCrosshairRef`、`UpdateHairColor`
+  - Quest: `GetQuest`、`GetID`、`GetNumAliases`、`GetNthAlias`、`GetAliasByName`。Alias: `GetName`、`GetId`
+  - Race: `GetRace`、`IsRaceFlagSet`、`GetSpellCount`、`GetNthSpell`
+  - Actor: `GetSpellCount`、`GetNthSpell`、`IsSwimming`、`QueueNiNodeUpdate`(0x00730EE0)、`ResetExpressionOverrides`、`SheatheWeapon`
+  - ActorBase: `GetFacePreset`、`SetFacePreset`、`GetHairColor`、`SetHairColor`、`GetHeight`、`GetSpellCount`、`GetNthSpell`、`GetVoiceType`
+  - ActiveMagicEffect: `GetTimeElapsed`、`GetDuration`、`GetMagnitude`
+  - Armor: `AddSlotToMask`、`RemoveSlotFromMask`、`GetMaskForSlot`。ArmorAddon: `GetSlotMask`、`SetSlotMask`、`AddSlotToMask`、`RemoveSlotFromMask`。Ammo: `IsBolt`。ColorForm: `GetColor`、`SetColor`
+  - FormList: `AddForms`、`ToArray`。GameData: `GetAllAmmo`
+  - Input: `IsKeyPressed`、`GetNumKeysPressed`、`GetNthKeyPressed`(入力のイベントから、押されているキーを覚える)。Math: `Log`。StringUtil: `Find`、`GetNthChar`
+  - ModEvent: `Create`、`PushInt`、`PushFloat`、`PushBool`、`PushString`、`PushForm`、`Send`、`Release`(作りかけの ModEvent は co-save に保存しない。SKSE は保存する)
+  - NetImmerse: `HasNode`、`GetNodeScale`、`SetNodeScale`
+  - ObjectReference: `GetNumItems`、`GetNthForm`、`GetContainerForms`、`GetDisplayName`
+  - Weapon: `GetSkill`、`SetSkill`、`GetEquipType`。Scroll: `GetEquipType`。Book: `GetSkill`。HeadPart: `GetType`。Keyword: `GetString`、`GetKeyword`。MagicEffect: `GetSkillLevel`
+  - Spell、Enchantment、Ingredient、Potion、Scroll: `GetNumEffects`、`GetNthEffectMagnitude`、`SetNthEffectMagnitude`、`GetNthEffectArea`、`GetNthEffectDuration`、`GetNthEffectMagicEffect`
+  - Utility: `Create{Int,Float,Bool,String,Form,Alias}Array`、`Resize{…}Array`
+  - Form、Alias、ActiveMagicEffect: キー・メニュー・ModEvent の登録(Alias と ActiveMagicEffect は新規。Form は以前から)、`SendModEvent`、`RegisterForCrosshairRef`、`RegisterForCameraState` と、それぞれの解除
+- **イベント**(`le\events\events.cpp`): 照準の対象が変わると `OnCrosshairRefChange(ref)`(SKSE と同じ場所 0x00739FD0 + 0x64 の LookupREFRByHandle の呼び出しに割り込む。ログ `CROSSHAIR_HOOK=PASS`)、カメラの状態が変わると `OnPlayerCameraState(old, new)`(フレームごとに PlayerCamera の状態を見る。1 フレーム遅れる)。登録は co-save に保存する(`SKCH`、`SKCA`)。SKSE 1.7.3 が書いた `.skse` の登録(MENR、KEYR、MCBR、CHRR、CAMR)も読んで戻す(ログ `PLUGIN_COSAVE_CORE skse_registrations=<数>`)。
+- **NoWait**: SKSE 1.7.3 のソースの `SetFunctionFlags` の一覧(382 個、`le\papyrus\nowait_list.inc`)と同じにした。
+- **自己確認**: データの読み込みのあと、バニラのフォームで関数を試し、`skyshim.log` に `SKSE_API_CHECK PASS/FAIL` を書く(Game.GetModName/GetModByName、Race.GetRace(NordRace)、Quest.GetQuest(MQ101) と Alias、Keyword.GetKeyword、Armor のスロット、Weapon.GetSkill、Spell の効果、Ammo.IsBolt、ActorBase.GetHeight)。種族のエディター ID の位置は、このとき NordRace で探し直す(0x1D0。SKSE のヘッダーから数えた 0x1CC は違っていた)。
+- **自作の `.pex`**: 宣言を加えた(32 個。新規 `GameData`、`FormList`、`Ammo`)。LE の MOD のソースのコンパイル確認:
+  ```
+  & .\scripts\build_pex.ps1 -Compiler "E:\work\work_skyrim\skyrimLE\Papyrus Compiler\PapyrusCompiler.exe" `
+    -VanillaSource "E:\work\work_skyrim\skyrimLE\Data\Scripts\Source" -Out .\build-le\Scripts `
+    -SkyUISource "E:\work\work_skyrim\papyrus_deps\SkyUI SDK\Source\Scripts" `
+    -CheckSource <SOS、SexLab、XPMSE、ECE、Rape Spell、JContainers、NiOverride、PapyrusUtil、FNIS の scripts\source> `
+    -CheckImport <同じフォルダと、仮の FNISCreatureVersion.psc を置いたフォルダ>
+  ```
+  `-CheckSource` と `-CheckImport` に配列を渡すときは、`powershell -File` ではなく、PowerShell の中で `& .\scripts\build_pex.ps1` として呼ぶ(`-File` では配列が渡らない)。残るエラーは、SKSE と関係の無い、入っていない MOD の参照だけ(ECE の `CharGen`(RaceMenu)、`GenericRaceController` の YARC、Rape Spell の SexLab Aroused)。できた `.pex` は `build-le\Scripts` と MO2 の `Skyshim LE Scripts\Scripts` に置いた。SE 用(`build-se\Scripts`)も同じ宣言で作り直した(32 個)。
+- **結果**(2026-10-12、`skyrimLE` からの直接の起動): 割り込みがすべて PASS、`SKSE_API_CHECK done pass=13 fail=0`。
+- **確かめていないこと**: ユーザーの MO2 での SOS(警告が出ないこと、MCM、性器の装備と PgUp/PgDn)、ECE(顔のプリセット、髪の色)、SexLab と XPMSE。アクターを使う関数(QueueNiNodeUpdate、HasNode、SetNodeScale、表情、入れ物の中身)と、照準・カメラのイベントは、ゲームの中でしか試せない。SE の Skyshim には、今回の宣言のうち LE だけで実装したもの(`SetNthEffectMagnitude`、`Weapon.GetSkill` など)の実装は無い。
 
 ## 11. 配布物の作り方(SE/AE。Skyshim と、別の DLL のまま一緒に配る SKSE プラグイン)
 

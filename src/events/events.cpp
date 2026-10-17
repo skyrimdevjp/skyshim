@@ -10,6 +10,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -386,7 +389,8 @@ namespace skyshim::events
 	// SKSE と同じく、メニュー・キー・MOD イベントの登録は、セーブごとのもの。ロードとニューゲームの前に消し、セーブに書き、ロードで戻す。
 	// 以前は、起動中のメモリにしか無く、(1) 初期化のときだけ登録するスクリプトは、ゲームを起動し直すと通知が来ず、
 	// (2) 同じ起動の中で別のセーブに移ると、前のセーブの登録が残っていた(docs/PROBLEMS.md の問題 52)。
-	// 記録の形式は Skyshim 専用(種類名 'SKMR'、'SKKR'、'SKME')。SKSE64 が書いた .skse の 'MENR' などは、形式が違うので読まない。
+	// 書く記録の形式は Skyshim 専用(種類名 'SKMR'、'SKKR'、'SKME'、'SKCR')。SKSE64 が書いた .skse の 'MENR' などは、形式が違うが、読んで戻す
+	// (SKSE で作ったセーブを Skyshim でロードしても、初期化のときだけ登録するスクリプトのキーなどが失われないように。問題 65)。
 	namespace
 	{
 		constexpr std::uint32_t Tag(char a, char b, char c, char d) { return (std::uint32_t(a) << 24) | (std::uint32_t(b) << 16) | (std::uint32_t(c) << 8) | std::uint32_t(d); }
@@ -394,6 +398,9 @@ namespace skyshim::events
 		// 照準の対象の変化(RegisterForCrosshairRef)の登録。SexLab 対応で追加した(この記録の無い古い co-save は、登録なしとして読む)。
 		constexpr std::uint32_t kRecCrosshair = Tag('S', 'K', 'C', 'R');
 		constexpr std::uint32_t kRecVersion = 1;
+		// SKSE64 が書いた co-save の登録を読むときの状態(CoreLoad の上の説明を参照)。ロードの前(CoreRevert)に戻す。
+		std::uint32_t g_skseSection = 0;  // いま読んでいる、鍵ごとの登録の種類(REGS の持ち主)
+		int           g_skseRestored = 0;  // 戻した登録の数(ログ用)
 
 		void Put(std::vector<std::uint8_t>& a_out, const void* a_data, std::size_t a_size)
 		{
@@ -455,10 +462,76 @@ namespace skyshim::events
 				for (const auto& r : regs) held.push_back(r.handle);
 			g_modEvents.Clear();
 			for (const auto h : held) ReleaseHandle(h);
+			g_skseSection = 0;
+			g_skseRestored = 0;
+		}
+
+		// 確認用(環境変数 SKYSHIM_COSAVE_SKSE_FORMAT): SKSE64 と同じ形式で登録を書く。SKSE で作ったセーブの読み込み(CoreLoad の SKSE の部分)を、
+		// 自動の確認で通すためのもの。形式は CoreLoad の上の説明のとおり。
+		void CoreSaveSkseFormat()
+		{
+			using skyshim::plugins::serialization::WriteCoreRecord;
+			constexpr std::uint32_t kVer = 1;
+			std::vector<std::uint8_t> buf;
+			const auto regs = [&](std::uint32_t a_section, const auto& a_writeRegs) {
+				WriteCoreRecord(a_section, kVer, nullptr, 0);
+				a_writeRegs();
+				WriteCoreRecord(Tag('R', 'E', 'G', 'E'), kVer, nullptr, 0);
+			};
+			const auto flush = [&] {
+				WriteCoreRecord(Tag('R', 'E', 'G', 'S'), kVer, buf.data(), static_cast<std::uint32_t>(buf.size()));
+				buf.clear();
+			};
+			std::map<std::string, std::set<std::uint64_t>> menus;
+			std::map<std::int32_t, std::set<std::uint64_t>> keys;
+			std::set<std::uint64_t>                         crosshair;
+			{
+				std::lock_guard l(g_mutex);
+				for (const auto& [name, handles] : g_menus) menus[name].insert(handles.begin(), handles.end());
+				for (const auto& [key, handles] : g_keys) keys[key].insert(handles.begin(), handles.end());
+				crosshair = g_crosshair;
+			}
+			regs(Tag('M', 'E', 'N', 'R'), [&] {
+				for (const auto& [name, handles] : menus) {
+					if (handles.empty()) continue;
+					PutString(buf, name);
+					PutValue(buf, static_cast<std::uint32_t>(handles.size()));
+					for (const auto h : handles) PutValue(buf, h);
+					flush();
+				}
+			});
+			regs(Tag('K', 'E', 'Y', 'R'), [&] {
+				for (const auto& [key, handles] : keys) {
+					if (handles.empty()) continue;
+					PutValue(buf, static_cast<std::uint32_t>(key));
+					PutValue(buf, static_cast<std::uint32_t>(handles.size()));
+					for (const auto h : handles) PutValue(buf, h);
+					flush();
+				}
+			});
+			regs(Tag('M', 'C', 'B', 'R'), [&] {
+				for (const auto& [name, list] : g_modEvents.All()) {
+					if (list.empty()) continue;
+					PutString(buf, name);
+					PutValue(buf, static_cast<std::uint32_t>(list.size()));
+					for (const auto& r : list) {
+						PutValue(buf, r.handle);
+						PutString(buf, r.callback);
+					}
+					flush();
+				}
+			});
+			PutValue(buf, static_cast<std::uint32_t>(crosshair.size()));
+			for (const auto h : crosshair) PutValue(buf, h);
+			WriteCoreRecord(Tag('C', 'H', 'R', 'R'), kVer, buf.data(), static_cast<std::uint32_t>(buf.size()));
 		}
 
 		void CoreSave()
 		{
+			if (std::getenv("SKYSHIM_COSAVE_SKSE_FORMAT")) {
+				CoreSaveSkseFormat();
+				return;
+			}
 			std::vector<std::uint8_t> buf;
 			{
 				std::lock_guard l(g_mutex);
@@ -505,8 +578,79 @@ namespace skyshim::events
 			skyshim::plugins::serialization::WriteCoreRecord(kRecCrosshair, kRecVersion, buf.data(), static_cast<std::uint32_t>(buf.size()));
 		}
 
-		void CoreLoad(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t)
+		// ---- SKSE64 が書いた co-save の登録(SKSE で作ったセーブを Skyshim でロードしたとき。問題 65) ----
+		// 形式(SKSE64 の RegistrationMapHolder / RegistrationSetHolder、版 1):
+		//  - 鍵ごとの登録(MENR メニュー名、KEYR キー番号、CTLR 操作名、MCBR ModEvent 名、AACT 動作の種類): 中身の無い見出しの記録のあとに、
+		//    鍵ごとの 'REGS'(鍵、登録の数(4 バイト)、登録 × 数)が続き、'REGE' で終わる。鍵は、名前なら 長さ(2 バイト)+ 文字、番号なら 4 バイト。
+		//  - 登録 = ハンドル(8 バイト)。MCBR だけ、その後ろにコールバック名(長さ 2 バイト + 文字)。
+		//  - 鍵の無い登録(CHRR 照準、CAMR カメラ、NINU 3D の更新): 記録の中に、登録の数(4 バイト)と ハンドル × 数。
+		// Skyshim が持たない種類(CTLR、AACT、CAMR、NINU)は、読み飛ばす。
+		constexpr std::uint32_t kSkseMenus = Tag('M', 'E', 'N', 'R'), kSkseKeys = Tag('K', 'E', 'Y', 'R'), kSkseControls = Tag('C', 'T', 'L', 'R');
+		constexpr std::uint32_t kSkseModEvents = Tag('M', 'C', 'B', 'R'), kSkseActions = Tag('A', 'A', 'C', 'T'), kSkseCrosshair = Tag('C', 'H', 'R', 'R');
+		constexpr std::uint32_t kSkseRegs = Tag('R', 'E', 'G', 'S'), kSkseRegsEnd = Tag('R', 'E', 'G', 'E');
+
+		bool AddRestored(std::uint32_t a_section, const std::string& a_name, std::int32_t a_key, std::uint64_t a_handle, const std::string& a_callback)
 		{
+			if (a_section == kSkseModEvents) return g_modEvents.Register(a_name, a_handle, a_callback);
+			std::lock_guard l(g_mutex);
+			return a_section == kSkseMenus ? g_menus[a_name].insert(a_handle).second : g_keys[a_key].insert(a_handle).second;
+		}
+
+		void LoadSkseRegs()
+		{
+			const auto    section = g_skseSection;
+			const bool    named = section == kSkseMenus || section == kSkseControls || section == kSkseModEvents;
+			std::string   name;
+			std::int32_t  key = 0;
+			std::uint32_t count = 0;
+			if ((named ? !GetString(name) : !GetValue(key)) || !GetValue(count)) return;
+			const bool keep = section == kSkseMenus || section == kSkseKeys || section == kSkseModEvents;
+			for (std::uint32_t i = 0; i < count; ++i) {
+				std::uint64_t h = 0;
+				std::string   callback;
+				if (!GetHandle(h)) return;
+				if (section == kSkseModEvents && !GetString(callback)) return;
+				if (!keep || !h) continue;
+				if (AddRestored(section, name, key, h, callback)) {
+					PersistHandle(h);
+					++g_skseRestored;
+				}
+			}
+		}
+
+		void CoreLoad(std::uint32_t a_type, std::uint32_t a_version, std::uint32_t a_length)
+		{
+			switch (a_type) {
+			case kSkseMenus:
+			case kSkseKeys:
+			case kSkseControls:
+			case kSkseModEvents:
+			case kSkseActions:
+				g_skseSection = a_type;
+				return;
+			case kSkseRegs:
+				if (g_skseSection) LoadSkseRegs();
+				return;
+			case kSkseRegsEnd:
+				g_skseSection = 0;
+				return;
+			case kSkseCrosshair:
+				{
+					std::uint32_t count = 0;
+					if (a_length < sizeof(count) || !GetValue(count)) return;
+					for (std::uint32_t i = 0; i < count; ++i) {
+						std::uint64_t h = 0;
+						if (!GetHandle(h)) return;
+						if (h) {
+							RegisterCrosshairRef(h);
+							++g_skseRestored;
+						}
+					}
+					return;
+				}
+			default:
+				break;
+			}
 			if (a_version != kRecVersion) return;
 			std::uint32_t count = 0;
 			if (a_type == kRecMenus || a_type == kRecKeys) {
@@ -551,6 +695,15 @@ namespace skyshim::events
 				}
 			}
 		}
+
+		// SKSE64 が書いた登録を戻したときだけ、その数をログに書く(PLUGIN_COSAVE_CORE skse_registrations=...)。
+		const char* CoreLoadSummary()
+		{
+			static char buf[64];
+			if (g_skseRestored <= 0) return nullptr;
+			std::snprintf(buf, sizeof(buf), "skse_registrations=%d", g_skseRestored);
+			return buf;
+		}
 	}
 
 	std::string DescribeRegistrations()
@@ -573,6 +726,7 @@ namespace skyshim::events
 		core.revert = &CoreRevert;
 		core.save = &CoreSave;
 		core.load = &CoreLoad;
+		core.loadSummary = &CoreLoadSummary;
 		skyshim::plugins::serialization::SetCoreData(core);
 	}
 

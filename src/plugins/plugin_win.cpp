@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 namespace skyshim::plugins::win
 {
@@ -171,5 +172,15 @@ namespace skyshim::plugins::win
 		std::string out(static_cast<std::size_t>(n > 0 ? n : 0), '\0');
 		if (n > 0) WideCharToMultiByte(CP_UTF8, 0, a_text.c_str(), static_cast<int>(a_text.size()), out.data(), n, nullptr, nullptr);
 		return out;
+	}
+
+	std::string ModuleNameOf(const void* a_address)
+	{
+		HMODULE module = nullptr;
+		char    name[MAX_PATH] = "?";
+		if (a_address && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<const char*>(a_address), &module))
+			GetModuleFileNameA(module, name, MAX_PATH);
+		const char* base = std::strrchr(name, '\\');
+		return base ? base + 1 : name;
 	}
 }

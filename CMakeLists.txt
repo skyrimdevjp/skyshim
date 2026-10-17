@@ -56,6 +56,10 @@ target_compile_definitions(skyshim_enginefixes PRIVATE _UNICODE SKSE_SUPPORT_XBY
 target_link_libraries(skyshim_enginefixes PRIVATE CommonLibSSE::CommonLibSSE xbyak::xbyak safetyhook::safetyhook TBB::tbb TBB::tbbmalloc)
 target_link_libraries(skyshim PRIVATE skyshim_enginefixes)
 target_compile_definitions(skyshim PRIVATE SKYSHIM_ENGINE_FIXES=1)
+# 中身の無い EngineFixes.dll(src/enginefixes/stub)。Community Shaders などの「EngineFixes.dll があるか」の確認を通すためのもの。Data\SKSE\Plugins に置く。
+add_library(enginefixes_stub SHARED src/enginefixes/stub/stub.cpp)
+set_target_properties(enginefixes_stub PROPERTIES OUTPUT_NAME EngineFixes)
+target_compile_options(enginefixes_stub PRIVATE /utf-8)
 
 # powerofthree's Tweaks 1.16.0(powerofthree、MIT。コミット c53dc8a)を取り込んだもの(src/po3tweaks。出所は docs/PROVENANCE.md)。
 # SE 用のビルド(1.5.97)だけ。AE 側の ID は 1.6 用で、1.7.104 では確かめていない(docs/BUILD.md の 10.20)。

@@ -37,4 +37,7 @@ namespace skyshim::plugins::win
 	bool IsReadable(const void* a_ptr, std::size_t a_size);
 
 	std::string Utf8(const std::wstring& a_text);
+
+	// a_address を含むモジュール(DLL)のファイル名(フォルダを除く)。見つからなければ "?"。
+	std::string ModuleNameOf(const void* a_address);
 }

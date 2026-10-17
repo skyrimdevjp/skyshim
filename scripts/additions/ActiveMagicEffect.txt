@@ -20,3 +20,13 @@ Function UnregisterForAllModEvents() native
 Function SendModEvent(string eventName, string strArg = "", float numArg = 0.0) native
 Function RegisterForCrosshairRef() native
 Function UnregisterForCrosshairRef() native
+
+; 実装: le\papyrus\skse_api.cpp、le\events\events.cpp(LE だけ。XPMSE が使う)
+; カメラの状態が変わると、OnPlayerCameraState(変わる前、変わった後)が呼ばれる。番号は Game.GetCameraState と同じ。
+Function RegisterForCameraState() native
+Function UnregisterForCameraState() native
+Event OnPlayerCameraState(int oldState, int newState)
+EndEvent
+; RegisterForCrosshairRef で登録すると呼ばれる。
+Event OnCrosshairRefChange(ObjectReference ref)
+EndEvent

@@ -23,3 +23,7 @@ EndFunction
 Form Function GetFormEx(int formId) global native
 ; プレイヤーの髪の色を、表示中の 3D に反映する(1.5.97 だけ)。
 Function UpdateHairColor() global native
+
+; 実装: le\papyrus\skse_api.cpp(LE だけ。SexLab が使う)
+; 照準の先にある参照(無ければ None)。
+ObjectReference Function GetCurrentCrosshairRef() global native
