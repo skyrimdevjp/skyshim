@@ -23,6 +23,9 @@
 #if defined(SKYSHIM_PO3_TWEAKS)
 #include "po3tweaks/po3tweaks.h"
 #endif
+#if defined(SKYSHIM_PAPYRUS_VM)
+#include "papyrusvm/papyrusvm.h"
+#endif
 #if defined(SKYSHIM_SCRAMBLED_BUGS)
 #include "scrambledbugs/scrambledbugs.h"
 #endif
@@ -340,6 +343,31 @@ namespace
 #endif
 	}
 
+	// Papyrus VM 向けの自作調整(src/papyrusvm。PapyrusTweaks とは無関係)。有効なら PapyrusTweaks.dll は読み込まない。
+	// 止める: nopapyrusvm.txt / nopyrustweaks.txt または SKYSHIM_NO_PAPYRUS_VM / SKYSHIM_NO_PAPYRUS_TWEAKS。
+	void InstallPapyrusVm()
+	{
+#if defined(SKYSHIM_PAPYRUS_VM)
+		std::error_code ec;
+		const bool offFile = !g_logDir.empty() &&
+		                     (std::filesystem::exists(g_logDir / L"nopapyrusvm.txt", ec) ||
+							 std::filesystem::exists(g_logDir / L"nopyrustweaks.txt", ec));
+		const bool offEnv = GetEnvironmentVariableW(L"SKYSHIM_NO_PAPYRUS_VM", nullptr, 0) != 0 ||
+		                    GetEnvironmentVariableW(L"SKYSHIM_NO_PAPYRUS_TWEAKS", nullptr, 0) != 0;
+		if (offFile || offEnv) {
+			Log("PAPYRUS_VM=off (nopapyrusvm.txt=%d SKYSHIM_NO_PAPYRUS_VM=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
+			return;
+		}
+		bool ok = false;
+		try {
+			ok = skyshim::papyrusvm::Install(&Log, g_logDir.c_str());
+		} catch (...) {
+			Log("PAPYRUS_VM=FAIL (exception while installing)");
+		}
+		if (ok) skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll", "built-in Skyshim Papyrus VM tweaks are active");
+#endif
+	}
+
 	// 取り込んだ Scrambled Bugs 17(src/scrambledbugs。1.5.97 用。作者の許可を得て取り込んだもの)を、内蔵のプラグインとして登録する。
 	// プラグインの読み込みの中で、DLL のプラグインより先に、元と同じ手順(SKSEPlugin_Query → SKSEPlugin_Load)で入る。co-save も DLL のときと同じ。
 	// 有効なら、外部の ScrambledBugs.dll は読み込まない。
@@ -434,6 +462,7 @@ namespace
 		InstallBugFixes();
 		InstallAnimQueueFix();
 		InstallPo3Tweaks();
+		InstallPapyrusVm();
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);

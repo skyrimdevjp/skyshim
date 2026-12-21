@@ -90,6 +90,17 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | 対象 | Skyrim SE 1.5.97 だけ。AE 側の ID は 1.6 用で、1.7.104 では確かめていない |
 | 追加の依存(vcpkg、`vcpkg.json`) | simpleini(MIT)、boost-unordered(BSL-1.0) |
 
+## Papyrus VM 調整の自作実装(`src\papyrusvm\`、2026-12-21)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | **Skyshim 独自**。Papyrus VM の挙動改善は、公開されている MOD の説明・INI 項目名を参考に、実行ファイルの RV A と CommonLibSSE-NG-MIT の型定義だけを手がかりに実装した。**Nightfallstorm / PapyrusTweaks(GPL-3.0)のソースは master に含めない** |
+| ライセンス | Skyshim 本体と同じ(第三者 MIT 取り込み部分を除き、リポジトリにライセンスファイルが無ければユーザー方針に従う)。simpleini(MIT)、xbyak(BSD)、CommonLib(MIT)に依存 |
+| GPL 版の保管 | PapyrusTweaks 4.2.1 をそのまま組み込んだコミットは Git ブランチ `integrate/papyrustweaks-gpl` のみ |
+| 設定 | `Data\SKSE\Plugins\SkyshimPapyrus.ini` |
+| 無効化 | `Skyshim\nopapyrusvm.txt` または `SKYSHIM_NO_PAPYRUS_VM`（互換で `nopyrustweaks.txt` / `SKYSHIM_NO_PAPYRUS_TWEAKS` も可）。有効時は外部 `PapyrusTweaks.dll` を読み飛ばす |
+| 現状のパッチ | フレームあたり VM op 上限、スタックダンプ待ち時間、ToggleScripts のセーブ整合、深い再帰の緩和(各ファイル先頭のコメント参照) |
+
 ## Scrambled Bugs 17 の取り込み(`src\scrambledbugs\`、2026-10-09)
 
 | 項目 | 内容 |
