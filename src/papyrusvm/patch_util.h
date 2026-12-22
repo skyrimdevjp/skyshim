@@ -38,10 +38,12 @@ namespace skyshim::papyrusvm::patchutil
 	bool WriteBytes(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes);
 	bool WriteTrampolineBytes(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes);
 
+	void ReserveRollback(std::size_t a_slots);
 	void ClearRollback();
 	void PushRollback(SavedSite a_site);
 	[[nodiscard]] bool RollbackAll(LogFn a_log);
 	[[nodiscard]] bool UnrecoverableRollback();
+	[[nodiscard]] bool HadPatchInstallFailure();
 
 	class PatchTransaction final
 	{

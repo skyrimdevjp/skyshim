@@ -12,6 +12,7 @@ namespace skyshim::papyrusvm
 		Verify,
 	};
 
+	bool MaxOpsNeedsTrampoline();
 	bool RunMaxOps(LogFn a_log, PatchPhase a_phase);
 	bool RunStackDumpTimeout(LogFn a_log, PatchPhase a_phase);
 	bool RunToggleScriptFix(LogFn a_log, PatchPhase a_phase);

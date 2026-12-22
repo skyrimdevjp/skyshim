@@ -13,71 +13,63 @@ Skyshim 本体にリンクされる自作モジュール。Nightfallstorm / Papy
 
 | キー | 意味 |
 |------|------|
-| `iMaxOpsPerFrame` | 0=無効。100=**パッチなし（バニラ等価）**。101–2000=有効（範囲外はクランプ） |
-| `iStackDumpTimeoutMS` | -1=バニラ、0=パッチ無効、1–50000000=`add eax, imm32`（5 バイト固定） |
-| `bFixToggleScriptsCommand` | **未検証のため INI true でも無視**（適用なし） |
-| `bFixRecursionOverflow` | **未検証のため INI true でも無視**（適用なし） |
-| `bPreferExternalPapyrusTweaks` | true かつ `PapyrusTweaks.dll` があるとき **内蔵パッチを適用しない** |
+| `iMaxOpsPerFrame` | 0=無効。100=**パッチなし（バニラ等価）**。1–99 は読込後 **100 に正規化**。101–2000=有効 |
+| `iStackDumpTimeoutMS` | -1=バニラ、0=無効、**5000=パッチなし（バニラ等価）**、その他 1–50000000 |
+| `bFixToggleScriptsCommand` | **未検証のため INI true でも無視** |
+| `bFixRecursionOverflow` | **未検証のため INI true でも無視** |
+| `bPreferExternalPapyrusTweaks` | true かつ `PapyrusTweaks.dll` があるとき内蔵パッチを適用しない |
 
-## 外部 `PapyrusTweaks.dll` との関係
+読込時に **適用値へ正規化**し、保存可能な場合は INI に書き戻す。`SI_FILE` かつファイル実在時はアクセス拒否等として **上書きしない**。
 
-| 状況 | 動作 |
-|------|------|
-| 内蔵で max_ops / stack_dump のいずれかが **APPLIED** | 重複書き換え防止のため外部 DLL をスキップ（**全機能の代替ではない**） |
-| `bPreferExternalPapyrusTweaks=true` かつ DLL あり | 内蔵パッチは **SKIPPED**、外部 DLL は読み込まれる |
-| 検証済みパッチがすべて OFF（max_ops=0/100、stack_dump≤0 等） | 外部 DLL を **妨げない** |
-
-## ログ
-
-- `Skyshim/skyshim.log` — `PAPYRUS_VM=` と `PAPYRUS_VM patch <name>=APPLIED|DISABLED|SKIPPED|FAILED`
-- `Skyshim/SkyshimPapyrus.log` — 同上の詳細
-
-## パッチの安全機構（PR #1 第3回）
-
-1. **Validate → Prepare → Apply → Verify → Commit**（`PatchTransaction::Commit` でロールバック用スタックを解放）
-2. Prepare で **期待バイト列の生成・トランポリン確保・（Apply 前の）コードケーブル書き込み**を完了
-3. Apply 直前に **vanilla バイト再検証**；書き込み後 **FlushInstructionCache**
-4. Verify で **サイト全体と分岐先ケーブル**を独立した期待列と読み戻し照合
-5. アドレス: `.text`（ゲーム本体パッチ）または実行可能コミット領域（トランポリン）、**PAGE_GUARD / PAGE_NOACCESS 拒否**、範囲オーバーフロー拒否
-6. ロールバック失敗時はスタック上の `SavedSite` を **削除せず**、`UnrecoverablePatchState()` → ランタイム `STOP: PAPYRUS_VM unrecoverable rollback`
-
-## max_ops 実装概要
+## max_ops 実装（第4回）
 
 | 上限 | 方式 |
 |------|------|
-| 100 | パッチなし（バニラの `cmp r14d, 100` のまま） |
-| 101–127 | 19 バイト列の **imm8 のみ**変更（`41 83 FE xx`） |
-| 128–2000 | トランポリン: `inc/cmp r14d, imm32 / mov r8d / jb loopHead / mov rax, exit / jmp rax`（**r11/rcx 非使用**） |
+| 0 / 100（および 1–99→100） | パッチなし |
+| 101–127 | 19 バイト列の **cmp imm8 のみ**変更 |
+| 128–2000 | **27 バイト cave**：`inc r14d` / `cmp r14d,imm32` / `mov r8d,10760` / `jb rel32→loopHead` / `jmp rel32→loopExit`（**汎用レジスタ非使用**） |
 
-## stack_dump_timeout 実装概要
+サイトは `E9 rel32` + NOP で cave へ。全 rel32 は Prepare で範囲検証・逆算検証。
 
-- `0x05` + imm32 リトルエンディアンの **固定 5 バイト**（Xbyak 非依存）
-- INI 値はクランプ後の **effective ms** を命令に反映し、ログに `ini` と `effective` を記録
+トランポリンは **MaxOps が 128 以上のときのみ**確保。
 
-## コード生成のオフライン確認
+## stack_dump_timeout 実装
 
-```powershell
-skyshim\tools\papyrusvm_verify_codegen.ps1 -MaxOpsLimit 500 -StackDumpMs 15000
+- `0x05` + imm32 LE の固定 5 バイト（`stack_dump_codegen`）
+- **5000 ms はパッチしない**（バニラ `add eax,5000` のまま）
+
+## C++ コード生成試験（オフライン）
+
+```cmd
+skyshim\build-se\papyrusvm_codegen_test.exe
 ```
 
-（`llvm-objdump` があれば生成バイトを逆アセンブル。vanilla 固定表示のみの旧スクリプトは置き換え済み。）
+| 項目 | 結果 |
+|------|------|
+| MaxOps 0/1/99/100/101/127/128/200/500/1000/2000/2001 の有効値・パッチ要否 | **PASS**（2026-12-22 ビルド） |
+| cave サイズ 27・容量不足拒否・rel32 範囲外拒否・分岐逆算 | **PASS** |
+| cave に mov rax 等のスクラッチ無し | **PASS** |
+| Timeout 境界値・5000 無パッチ | **PASS** |
+| SE `build-se-local.bat` | **PASS** |
 
-## 試験（PR #1 第3回 §6）
+## パッチ安全機構
 
-**未実施の項目は PASS と報告しない。** 実施後にチェックと数値を追記すること。
+- Validate → Prepare → Apply → Verify → Commit
+- `VirtualProtect` 復元・`FlushInstructionCache` 失敗を検出
+- `PAGE_EXECUTE`（読取不可）拒否
+- ロールバック不能時 `STOP: PAPYRUS_VM unrecoverable rollback`（通常の install FAIL と区別）
+- Commit 後にファイルログ失敗しても `g_active` / 外部 DLL スキップ判定はコミット済み結果のみ
 
-| 項目 | 状態 | 備考 |
-|------|------|------|
-| 生成機械語の逆アセンブル比較 | 未実施 | ツールは上記 PS1；実機トランポリンアドレスは起動時に異なる |
-| MaxOps 100 バニラ等価 | 未実施 | コード上はパッチなし |
-| レジスタ・フラグ・分岐先 | 未実施 | cave は jb rel32 + rax jmp |
-| 不正アドレス / PAGE_GUARD / 署名不一致 | 未実施 | 単体・実機 |
-| Prepare/Apply 失敗・ロールバック失敗 | 未実施 | |
-| 全 OFF / 個別 ON / 両方 ON | 未実施 | |
-| 旧 INI 未検証機能 true | 未実施 | |
-| 外部 DLL 有無と `bPreferExternalPapyrusTweaks` | 未実施 | |
-| SE 1.5.97 起動・セーブ・ロード | 未実施 | |
-| AE 適用拒否 | 未実施 | `SupportedRuntime` で拒否 |
-| 性能 max_ops 100/200/500/1000 | 未実施 | P50/P95/P99、VM 時間等 |
+## 実機試験（PR #1 第4回 §5）
 
-**ビルド:** SE 1.5.97 `build-se-local.bat` — 第3回対応後ローカルで **成功**（エージェントビルド 2026-12-22）。
+**未実施 — PASS 扱い禁止。**
+
+| # | 内容 | 状態 |
+|---|------|------|
+| 1 | 全機能 OFF 起動 | 未実施 |
+| 2 | MaxOps のみ | 未実施 |
+| 3 | StackDump のみ | 未実施 |
+| 4 | 両方 ON（500 / 15000） | 未実施 |
+| 5 | セーブ・ロード | 未実施 |
+| 6 | 外部 DLL 優先設定 | 未実施 |
+| 7 | MaxOps 100/200/500/1000 性能（P50/P95/P99、VM 時間） | 未実施 |

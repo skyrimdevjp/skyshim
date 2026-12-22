@@ -1,6 +1,10 @@
 #include "RE/Skyrim.h"
 
+#include "max_ops_codegen.h"
 #include "settings.h"
+#include "stack_dump_codegen.h"
+
+#include <filesystem>
 
 namespace skyshim::papyrusvm
 {
@@ -58,14 +62,22 @@ namespace skyshim::papyrusvm
 	{
 		constexpr auto path = L"Data/SKSE/Plugins/SkyshimPapyrus.ini";
 
+		std::error_code fsEc;
+		const bool      fileExists = std::filesystem::exists(path, fsEc);
+
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		const auto rc = ini.LoadFile(path);
-		if (rc == SI_FILE) {
-			iniLoadState = IniLoadState::Missing;
-			LogIni(a_log, "ini missing; defaults will be written on save");
-		} else if (rc == SI_OK || rc == SI_UPDATED) {
+		if (rc == SI_OK || rc == SI_UPDATED) {
 			iniLoadState = IniLoadState::Ok;
+		} else if (rc == SI_FILE) {
+			if (!fileExists) {
+				iniLoadState = IniLoadState::Missing;
+				LogIni(a_log, "ini missing; defaults will be written on save");
+			} else {
+				iniLoadState = IniLoadState::Failed;
+				LogIni(a_log, "ini exists but LoadFile failed (e.g. access denied); defaults kept, not overwritten");
+			}
 		} else {
 			iniLoadState = IniLoadState::Failed;
 			LogIni(a_log, "LoadFile failed; defaults kept (existing file not overwritten)");
@@ -75,7 +87,10 @@ namespace skyshim::papyrusvm
 		GetIniUIntClamped(ini, maxOpsPerFrame, 0, 2000, vm, "iMaxOpsPerFrame",
 			"; Max Papyrus opcodes per frame (vanilla 100). 0 disables. 100=no patch (vanilla). Active range 101-2000 when enabled.", a_log);
 		GetIniIntClamped(ini, stackDumpTimeoutMs, -1, 50'000'000, vm, "iStackDumpTimeoutMS",
-			"; Milliseconds before VM stack dump (vanilla 5000). -1 vanilla; 0 disables patch; 1-50000000 when enabled.", a_log);
+			"; Milliseconds before VM stack dump (vanilla 5000). -1 vanilla; 0 disables patch; 5000=no patch; 1-50000000 when enabled.", a_log);
+
+		maxOpsPerFrame = maxops_codegen::EffectiveLimit(maxOpsPerFrame);
+		stackDumpTimeoutMs = stackdump_codegen::EffectiveTimeoutMs(stackDumpTimeoutMs);
 
 		const char* fixes = "Fixes";
 		GetIniBool(ini, fixToggleScriptsSave, fixes, "bFixToggleScriptsCommand",
@@ -103,6 +118,8 @@ namespace skyshim::papyrusvm
 		}
 
 		if (iniLoadState != IniLoadState::Failed) {
+			ini.SetLongValue(vm, "iMaxOpsPerFrame", static_cast<long>(maxOpsPerFrame), nullptr);
+			ini.SetLongValue(vm, "iStackDumpTimeoutMS", static_cast<long>(stackDumpTimeoutMs), nullptr);
 			if (ini.SaveFile(path) < 0) {
 				LogIni(a_log, "SaveFile failed");
 			}

@@ -23,9 +23,10 @@ function Build-MaxOpsCave([uint64]$CaveAddr, [uint32]$Limit, [uint64]$LoopHead, 
     $jbFrom = $CaveAddr + $buf.Count + 4
     $jbRel = [int32]($LoopHead - $jbFrom)
     $buf.AddRange([BitConverter]::GetBytes($jbRel))
-    $buf.AddRange([byte[]](0x48, 0xB8))
-    $buf.AddRange([BitConverter]::GetBytes($LoopExit))
-    $buf.AddRange([byte[]](0xFF, 0xE0))
+    $buf.AddRange([byte[]](0xE9))
+    $jmpFrom = $CaveAddr + $buf.Count + 4
+    $jmpRel = [int32]($LoopExit - $jmpFrom)
+    $buf.AddRange([BitConverter]::GetBytes($jmpRel))
     return [byte[]]$buf.ToArray()
 }
 

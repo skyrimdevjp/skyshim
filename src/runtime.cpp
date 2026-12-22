@@ -366,7 +366,7 @@ namespace
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
 		if (skyshim::papyrusvm::UnrecoverablePatchState()) {
-			Log("STOP: PAPYRUS_VM unrecoverable rollback");
+			Log("STOP: PAPYRUS_VM unrecoverable rollback (fatal; distinct from ordinary install failure)");
 			return false;
 		}
 		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {

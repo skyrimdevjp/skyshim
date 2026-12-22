@@ -2,7 +2,9 @@
 #include "SKSE/Trampoline.h"
 
 #include "install.h"
+#include "max_ops_codegen.h"
 #include "papyrusvm.h"
+#include "stack_dump_codegen.h"
 #include "patch_report.h"
 #include "patch_util.h"
 #include "settings.h"
@@ -76,8 +78,8 @@ namespace skyshim::papyrusvm
 		bool BuiltinPatchesWouldApply()
 		{
 			const auto& s = Settings::Get();
-			if (s.maxOpsPerFrame != 0 && s.maxOpsPerFrame != 100) return true;
-			if (s.stackDumpTimeoutMs > 0) return true;
+			if (maxops_codegen::ShouldApplyPatch(s.maxOpsPerFrame)) return true;
+			if (stackdump_codegen::ShouldApplyPatch(s.stackDumpTimeoutMs)) return true;
 			return false;
 		}
 	}
@@ -94,7 +96,6 @@ namespace skyshim::papyrusvm
 	bool Install(LogFn a_log, const wchar_t* a_logDir)
 	{
 		g_log = a_log;
-		OpenFileLog(a_logDir);
 		ResetPatchResults();
 		patchutil::ClearRollback();
 		g_active = false;
@@ -130,8 +131,6 @@ namespace skyshim::papyrusvm
 			a_log("PAPYRUS_VM note: builtin preferred; overlapping patches will skip external PapyrusTweaks.dll (not a full replacement)");
 		}
 
-		g_trampoline.create(512);
-
 		patchutil::PatchTransaction tx;
 		try {
 			if (!RunAll(a_log, PatchPhase::Validate)) {
@@ -139,6 +138,12 @@ namespace skyshim::papyrusvm
 				if (a_log) a_log("PAPYRUS_VM=FAIL (validation failed; no bytes written)");
 				return false;
 			}
+
+			patchutil::ReserveRollback(2);
+			if (MaxOpsNeedsTrampoline()) {
+				g_trampoline.create(512);
+			}
+
 			if (!RunAll(a_log, PatchPhase::Prepare)) {
 				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (prepare failed; no bytes written)");
@@ -167,6 +172,9 @@ namespace skyshim::papyrusvm
 				return false;
 			}
 			tx.Commit();
+			if (!OpenFileLog(a_logDir) && a_log) {
+				a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log unavailable; patch state unchanged)");
+			}
 		} catch (...) {
 			MarkAppliedPatchesRolledBack(a_log);
 			if (!tx.Rollback(a_log) && a_log) {
@@ -178,6 +186,9 @@ namespace skyshim::papyrusvm
 			return false;
 		}
 
+		if (!g_fileLog) {
+			OpenFileLog(a_logDir);
+		}
 		LogSummary(a_log);
 		g_active = AnyPatchApplied() && !AnyEnabledPatchFailed();
 
