@@ -102,7 +102,12 @@ namespace skyshim::papyrusvm
 		if (a_log) {
 			a_log("STOP: PAPYRUS_VM unrecoverable patch rollback — terminating process");
 		}
-		TerminateProcess(GetCurrentProcess(), 1);
+		if (TerminateProcess(GetCurrentProcess(), 1) == FALSE) {
+			ExitProcess(1);
+		}
+		for (;;) {
+			Sleep(1000);
+		}
 	}
 
 	bool Install(LogFn a_log, const wchar_t* a_logDir)
@@ -198,10 +203,14 @@ namespace skyshim::papyrusvm
 
 		if (committed) {
 			const PostCommitLogOptions logOpts{};
+			bool                       fileLogOk = false;
 			if (PostCommitFileLogWouldSucceed(logOpts)) {
-				OpenSkyshimPapyrusFileLog(a_logDir);
+				fileLogOk = OpenSkyshimPapyrusFileLog(a_logDir);
+				if (!fileLogOk && a_log) {
+					a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log create failed; committed patch state unchanged)");
+				}
 			} else if (a_log) {
-				a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log unavailable; committed patch state unchanged)");
+				a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log skipped by policy; committed patch state unchanged)");
 			}
 			LogSummaryToFile(a_log);
 

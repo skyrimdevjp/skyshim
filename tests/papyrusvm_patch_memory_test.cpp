@@ -33,18 +33,23 @@ int main()
 	Check(!SpanFitsSinglePage(addr, 4097), "reject cross-page size");
 
 	std::uint32_t protBefore{};
-	Check(QueryPageProtection(addr, &protBefore), "query prot before");
-	Check(WriteSpan(addr, kPatch, nullptr, "test_write"), "write ok");
-	Check(ProtectionMatches(addr, protBefore, nullptr, "test_after_write"), "prot restored");
-	Check(std::memcmp(mem, kPatch, sizeof(kPatch)) == 0, "bytes written");
+	Check(CapturePageProtection(addr, &protBefore), "query prot before");
+
+	const auto writeOk = WriteSpan(addr, kPatch, WriteIntent::Install, 0, nullptr, "test_write");
+	Check(writeOk.ok, "write ok");
+	Check(ProtectionEquals(addr, protBefore, nullptr, "test_after_write"), "prot restored");
 
 	const std::uint8_t kOrig[] = { 0x41, 0xFF, 0xC6, 0x41, 0x83 };
 	std::memcpy(mem, kOrig, sizeof(kOrig));
-	Check(WriteSpan(addr, kPatch, nullptr, "test_write2"), "rewrite");
-	Check(WriteSpan(addr, std::span<const std::uint8_t>{ kOrig, sizeof(kOrig) }, nullptr, "restore"), "restore bytes");
+	Check(CapturePageProtection(addr, &protBefore), "prot before rollback");
+	Check(WriteSpan(addr, kPatch, WriteIntent::Rollback, protBefore, nullptr, "restore").ok, "restore bytes+prot");
+	Check(std::memcmp(mem, kPatch, sizeof(kPatch)) == 0, "bytes written");
+
+	Check(WriteSpan(addr, std::span<const std::uint8_t>{ kOrig, sizeof(kOrig) }, WriteIntent::Rollback, protBefore, nullptr, "rollback").ok,
+		"rollback original");
 	Check(std::memcmp(mem, kOrig, sizeof(kOrig)) == 0, "restored match");
 
-	Check(!WriteSpan(0, kPatch, nullptr, "bad_addr"), "reject null address");
+	Check(!WriteSpan(0, kPatch, WriteIntent::Install, 0, nullptr, "bad_addr").ok, "reject null address");
 
 	VirtualFree(mem, 0, MEM_RELEASE);
 

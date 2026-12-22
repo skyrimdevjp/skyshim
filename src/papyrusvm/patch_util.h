@@ -19,6 +19,7 @@ namespace skyshim::papyrusvm::patchutil
 		std::uintptr_t                            address{ 0 };
 		std::array<std::uint8_t, kMaxPatchSpan> bytes{};
 		std::size_t                               size{ 0 };
+		std::uint32_t                             page_protect_raw{ 0 };
 	};
 
 	bool SupportedRuntime(LogFn a_log);

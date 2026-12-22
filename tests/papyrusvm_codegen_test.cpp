@@ -160,6 +160,24 @@ namespace
 		const auto           built = BuildPatchSiteJmp(patchSite, caveAddr, 19, site, sizeof(site));
 		Check(built.status == BuildStatus::Ok, "site jmp built");
 		Check(VerifyPatchSiteJmp(site, built.size, patchSite, caveAddr), "site jmp verify");
+		Check(BuildPatchSiteJmp(patchSite, caveAddr, 19, nullptr, 19).status == BuildStatus::BufferTooSmall, "site jmp null out");
+	}
+
+	void TestMaxOpsCave500Golden()
+	{
+		using namespace skyshim::papyrusvm::maxops_codegen;
+		const std::uintptr_t caveAddr = 0x00007FF612788000ULL;
+		const std::uintptr_t loopHead = 0x00007FF6127800C0ULL;
+		const std::uintptr_t loopExit = 0x00007FF6127804ABULL;
+		std::uint8_t         cave[kCaveSize]{};
+		const auto           built = BuildCave(caveAddr, 500, loopHead, loopExit, cave, sizeof(cave));
+		Check(built.status == BuildStatus::Ok && built.size == kCaveSize, "cave 500 size");
+		const std::uint8_t golden[] = {
+			0x41, 0xFF, 0xC6, 0x41, 0x81, 0xFE, 0xF4, 0x01, 0x00, 0x00, 0x41, 0xB8, 0x08, 0x2A, 0x00, 0x00,
+			0x0F, 0x82, 0xAA, 0x80, 0xFF, 0xFF, 0xE9, 0x90, 0x84, 0xFF, 0xFF
+		};
+		Check(std::memcmp(cave, golden, sizeof(golden)) == 0, "cave 500 full byte golden");
+		Check(VerifyCaveRel32(cave, kCaveSize, caveAddr, loopHead, loopExit), "cave 500 branch targets");
 	}
 
 	void TestStackDump()
@@ -195,6 +213,7 @@ int main()
 	TestMaxOpsInlineUnchanged();
 	TestMaxOpsRel32Range();
 	TestMaxOpsPatchSiteJmp();
+	TestMaxOpsCave500Golden();
 	TestStackDump();
 	TestStackDumpImm32Bytes();
 

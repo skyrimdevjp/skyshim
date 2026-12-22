@@ -366,11 +366,15 @@ namespace
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
 		skyshim::papyrusvm::HaltIfUnrecoverablePatchState(&Log);
-		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
+		if (skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
 			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
 				"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");
-		} else if (ok) {
-			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied or install failed)");
+		} else if (skyshim::papyrusvm::PatchesInstallCommitted()) {
+			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (committed install without overlapping builtin patches)");
+		} else if (!ok) {
+			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (install failed before commit)");
+		} else {
+			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied)");
 		}
 		return true;
 #else
