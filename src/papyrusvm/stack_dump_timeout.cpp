@@ -84,8 +84,8 @@ namespace skyshim::papyrusvm
 			}
 
 			const auto saved = patchutil::Save(g_site, kPatchSize);
-			if (!saved.address || saved.size != kPatchSize) {
-				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "save original bytes");
+			if (!saved.ValidForRollback() || saved.size != kPatchSize) {
+				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "save original bytes or page protect");
 				return false;
 			}
 			patchutil::PushRollback(saved);

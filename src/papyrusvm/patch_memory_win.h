@@ -44,6 +44,7 @@ namespace skyshim::papyrusvm::patchmemory
 		enum class InjectFailure
 		{
 			None,
+			CaptureProtect,
 			ProtectMakeWritable,
 			ProtectRestore,
 			ProtectVerifyMismatch,

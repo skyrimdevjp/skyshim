@@ -9,6 +9,7 @@
 #include "patch_report.h"
 #include "patch_util.h"
 #include "settings.h"
+#include "unrecoverable_state.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/spdlog.h>
@@ -91,24 +92,6 @@ namespace skyshim::papyrusvm
 	}
 
 	bool Active() { return g_active; }
-
-	bool UnrecoverablePatchState() { return patchutil::UnrecoverableRollback(); }
-
-	void HaltIfUnrecoverablePatchState(LogFn a_log)
-	{
-		if (!patchutil::UnrecoverableRollback()) {
-			return;
-		}
-		if (a_log) {
-			a_log("STOP: PAPYRUS_VM unrecoverable patch rollback — terminating process");
-		}
-		if (TerminateProcess(GetCurrentProcess(), 1) == FALSE) {
-			ExitProcess(1);
-		}
-		for (;;) {
-			Sleep(1000);
-		}
-	}
 
 	bool Install(LogFn a_log, const wchar_t* a_logDir)
 	{

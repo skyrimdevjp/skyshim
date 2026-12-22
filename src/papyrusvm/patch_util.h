@@ -20,6 +20,12 @@ namespace skyshim::papyrusvm::patchutil
 		std::array<std::uint8_t, kMaxPatchSpan> bytes{};
 		std::size_t                               size{ 0 };
 		std::uint32_t                             page_protect_raw{ 0 };
+		bool                                      page_protect_valid{ false };
+
+		[[nodiscard]] bool ValidForRollback() const
+		{
+			return address != 0 && size != 0 && page_protect_valid;
+		}
 	};
 
 	bool SupportedRuntime(LogFn a_log);

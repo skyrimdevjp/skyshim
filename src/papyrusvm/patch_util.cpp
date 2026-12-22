@@ -4,6 +4,7 @@
 
 #include "patch_memory_win.h"
 #include "patch_write_policy.h"
+#include "unrecoverable_state.h"
 
 #include <Windows.h>
 
@@ -20,7 +21,6 @@ namespace skyshim::papyrusvm::patchutil
 			return stack;
 		}
 
-		bool g_unrecoverableRollback{ false };
 		bool g_patchInstallFailed{ false };
 
 		bool PageOkForReadExecute(DWORD a_protect, LogFn a_log, std::uintptr_t a_p)
@@ -50,7 +50,11 @@ namespace skyshim::papyrusvm::patchutil
 			std::uint32_t a_expectedProtectRaw, LogFn a_log, const char* a_label)
 		{
 			const auto outcome = patchmemory::WriteSpan(a_dst, a_src, a_intent, a_expectedProtectRaw, a_log, a_label);
-			patchwrite::ApplyOutcome(outcome, a_intent, g_unrecoverableRollback, g_patchInstallFailed);
+			bool unrec = false;
+			patchwrite::ApplyOutcome(outcome, a_intent, unrec, g_patchInstallFailed);
+			if (unrec) {
+				SetUnrecoverablePatchState(true);
+			}
 			return outcome.ok;
 		}
 	}
@@ -176,11 +180,13 @@ namespace skyshim::papyrusvm::patchutil
 	SavedSite Save(std::uintptr_t a_site, std::size_t a_size)
 	{
 		SavedSite s{};
-		if (a_size > kMaxPatchSpan) return s;
+		if (a_size > kMaxPatchSpan || a_size == 0) return s;
+		if (!patchmemory::SpanFitsSinglePage(a_site, a_size)) return s;
 		if (!AddressInExecutableModule(a_site, a_size, nullptr)) return s;
+		if (!patchmemory::CapturePageProtection(a_site, &s.page_protect_raw)) return s;
 		s.address = a_site;
 		s.size = a_size;
-		(void)patchmemory::CapturePageProtection(a_site, &s.page_protect_raw);
+		s.page_protect_valid = true;
 		std::memcpy(s.bytes.data(), reinterpret_cast<const void*>(a_site), a_size);
 		return s;
 	}
@@ -188,6 +194,11 @@ namespace skyshim::papyrusvm::patchutil
 	bool RestoreAndVerify(const SavedSite& a_site, LogFn a_log)
 	{
 		if (!a_site.address || !a_site.size) return true;
+		if (!a_site.page_protect_valid || a_site.page_protect_raw == 0) {
+			if (a_log) a_log("PAPYRUS_VM rollback=FAIL (missing saved page protection %p)", reinterpret_cast<void*>(a_site.address));
+			SetUnrecoverablePatchState(true);
+			return false;
+		}
 		if (!AddressInExecutableModule(a_site.address, a_site.size, a_log)) return false;
 		const auto span = std::span<const std::uint8_t>{ a_site.bytes.data(), a_site.size };
 		if (!SafeWriteSpan(a_site.address, span, patchmemory::WriteIntent::Rollback, a_site.page_protect_raw, a_log, "rollback")) {
@@ -197,7 +208,7 @@ namespace skyshim::papyrusvm::patchutil
 			if (a_log) {
 				a_log("PAPYRUS_VM rollback=FAIL (readback mismatch at %p)", reinterpret_cast<void*>(a_site.address));
 			}
-			g_unrecoverableRollback = true;
+			SetUnrecoverablePatchState(true);
 			return false;
 		}
 		return true;
@@ -210,12 +221,23 @@ namespace skyshim::papyrusvm::patchutil
 			g_patchInstallFailed = true;
 			return false;
 		}
+		if (!patchmemory::SpanFitsSinglePage(a_site, a_bytes.size())) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (span not in single page %p)", a_label, reinterpret_cast<void*>(a_site));
+			g_patchInstallFailed = true;
+			return false;
+		}
 		if (!AddressInExecutableMemory(a_site, a_bytes.size(), a_log)) {
 			if (a_log) a_log("PAPYRUS_VM %s=FAIL (trampoline address check)", a_label);
 			g_patchInstallFailed = true;
 			return false;
 		}
-		return SafeWriteSpan(a_site, a_bytes, patchmemory::WriteIntent::Install, 0, a_log, a_label);
+		std::uint32_t protBefore{};
+		if (!patchmemory::CapturePageProtection(a_site, &protBefore)) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (capture page protection %p)", a_label, reinterpret_cast<void*>(a_site));
+			g_patchInstallFailed = true;
+			return false;
+		}
+		return SafeWriteSpan(a_site, a_bytes, patchmemory::WriteIntent::Install, protBefore, a_log, a_label);
 	}
 
 	bool WriteBytes(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
@@ -225,12 +247,23 @@ namespace skyshim::papyrusvm::patchutil
 			g_patchInstallFailed = true;
 			return false;
 		}
+		if (!patchmemory::SpanFitsSinglePage(a_site, a_bytes.size())) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (span not in single page %p)", a_label, reinterpret_cast<void*>(a_site));
+			g_patchInstallFailed = true;
+			return false;
+		}
 		if (!AddressInExecutableModule(a_site, a_bytes.size(), a_log)) {
 			if (a_log) a_log("PAPYRUS_VM %s=FAIL (address check before write)", a_label);
 			g_patchInstallFailed = true;
 			return false;
 		}
-		return SafeWriteSpan(a_site, a_bytes, patchmemory::WriteIntent::Install, 0, a_log, a_label);
+		std::uint32_t protBefore{};
+		if (!patchmemory::CapturePageProtection(a_site, &protBefore)) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (capture page protection %p)", a_label, reinterpret_cast<void*>(a_site));
+			g_patchInstallFailed = true;
+			return false;
+		}
+		return SafeWriteSpan(a_site, a_bytes, patchmemory::WriteIntent::Install, protBefore, a_log, a_label);
 	}
 
 	void ReserveRollback(std::size_t a_slots) { RollbackStack().reserve(a_slots); }
@@ -238,13 +271,13 @@ namespace skyshim::papyrusvm::patchutil
 	void ClearRollback()
 	{
 		RollbackStack().clear();
-		g_unrecoverableRollback = false;
+		SetUnrecoverablePatchState(false);
 		g_patchInstallFailed = false;
 	}
 
 	void PushRollback(SavedSite a_site)
 	{
-		if (a_site.address && a_site.size) RollbackStack().push_back(a_site);
+		if (a_site.ValidForRollback()) RollbackStack().push_back(a_site);
 	}
 
 	bool RollbackAll(LogFn a_log)
@@ -255,7 +288,7 @@ namespace skyshim::papyrusvm::patchutil
 			const auto site = stack.back();
 			if (!RestoreAndVerify(site, a_log)) {
 				ok = false;
-				g_unrecoverableRollback = true;
+				SetUnrecoverablePatchState(true);
 				break;
 			}
 			stack.pop_back();
@@ -264,7 +297,7 @@ namespace skyshim::papyrusvm::patchutil
 		return ok;
 	}
 
-	bool UnrecoverableRollback() { return g_unrecoverableRollback; }
+	bool UnrecoverableRollback() { return UnrecoverablePatchState(); }
 
 	bool HadPatchInstallFailure() { return g_patchInstallFailed; }
 
@@ -276,14 +309,14 @@ namespace skyshim::papyrusvm::patchutil
 			return;
 		}
 		if (!RollbackAll(nullptr)) {
-			g_unrecoverableRollback = true;
+			SetUnrecoverablePatchState(true);
 		}
 	}
 
 	bool PatchTransaction::Rollback(LogFn a_log)
 	{
 		if (_committed || _rolledBack) {
-			return !g_unrecoverableRollback;
+			return !UnrecoverablePatchState();
 		}
 		_rolledBack = true;
 		if (!RollbackAll(a_log)) {

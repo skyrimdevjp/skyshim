@@ -40,6 +40,9 @@ namespace skyshim::papyrusvm::patchmemory
 	bool CapturePageProtection(std::uintptr_t a_address, std::uint32_t* a_outProtectRaw)
 	{
 		if (!a_outProtectRaw) return false;
+		if (g_inject == test::InjectFailure::CaptureProtect) {
+			return false;
+		}
 		MEMORY_BASIC_INFORMATION mbi{};
 		if (!VirtualQuery(reinterpret_cast<const void*>(a_address), &mbi, sizeof(mbi))) {
 			return false;
@@ -84,7 +87,15 @@ namespace skyshim::papyrusvm::patchmemory
 			return Fail(WriteFailure::ProtectMakeWritable);
 		}
 
-		const std::uint32_t restoreTarget = a_intent == WriteIntent::Rollback && a_expectedProtectRaw != 0 ? a_expectedProtectRaw : protBefore;
+		if (a_intent == WriteIntent::Rollback) {
+			if (a_expectedProtectRaw == 0) {
+				if (a_log) a_log("PAPYRUS_VM %s=FAIL (rollback missing saved protect %p)", a_label, reinterpret_cast<void*>(a_dst));
+				return Fail(WriteFailure::ProtectVerify);
+			}
+		}
+
+		const std::uint32_t restoreTarget =
+			a_intent == WriteIntent::Rollback ? a_expectedProtectRaw : protBefore;
 
 		if (g_inject == test::InjectFailure::ProtectMakeWritable) {
 			if (a_log) a_log("PAPYRUS_VM %s=FAIL (VirtualProtect writable %p injected)", a_label, reinterpret_cast<void*>(a_dst));
