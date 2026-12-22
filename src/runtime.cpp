@@ -364,7 +364,11 @@ namespace
 		} catch (...) {
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
-		if (ok) skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll", "built-in Skyshim Papyrus VM tweaks are active");
+		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
+			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll", "built-in Skyshim Papyrus VM tweaks are active");
+		} else if (ok) {
+			Log("PAPYRUS_VM external PapyrusTweaks.dll not skipped (no patch applied or a patch failed)");
+		}
 #endif
 	}
 

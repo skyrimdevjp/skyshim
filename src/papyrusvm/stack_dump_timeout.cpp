@@ -1,38 +1,91 @@
 #include "RE/Skyrim.h"
 
-#include "papyrusvm.h"
+#include "install.h"
+#include "patch_report.h"
+#include "patch_util.h"
 #include "settings.h"
+
+#include "REL/Relocation.h"
 
 #include <algorithm>
 #include <xbyak/xbyak.h>
 
 namespace skyshim::papyrusvm
 {
-	bool InstallStackDumpTimeout(LogFn a_log)
+	namespace
 	{
-		const int ms = Settings::Get().stackDumpTimeoutMs;
-		if (ms < 0) {
-			if (a_log) a_log("PAPYRUS_VM stack_dump_timeout=skip (ini -1, vanilla)");
-			return false;
+		// SE 1.5.97 @ id 53195 + 0x6E: add eax, 5000
+		constexpr std::uint8_t kSeVanillaAdd[] = { 0x05, 0x88, 0x13, 0x00, 0x00 };
+		constexpr std::size_t  kPatchSize = sizeof(kSeVanillaAdd);
+
+		std::uintptr_t g_site{ 0 };
+		int            g_ms{ 0 };
+		bool           g_willApply{ false };
+	}
+
+	bool RunStackDumpTimeout(LogFn a_log, PatchPhase a_phase)
+	{
+		g_ms = Settings::Get().stackDumpTimeoutMs;
+		if (g_ms < 0) {
+			if (a_phase == PatchPhase::Validate) {
+				g_willApply = false;
+				RecordPatch("stack_dump_timeout", PatchOutcome::Disabled, "ini -1 vanilla");
+			}
+			return true;
 		}
-		if (ms == 0) {
-			if (a_log) a_log("PAPYRUS_VM stack_dump_timeout=skip (disable not implemented; use -1 or positive ms)");
-			return false;
+		if (g_ms == 0) {
+			if (a_phase == PatchPhase::Validate) {
+				g_willApply = false;
+				RecordPatch("stack_dump_timeout", PatchOutcome::Disabled, "ini 0 disables patch");
+			}
+			return true;
 		}
 
-		const auto capped = static_cast<int>((std::min)(ms, 50'000'000));
-		const auto site = RELOCATION_ID(53195, 54006).address() + 0x6E;
+		g_ms = static_cast<int>((std::min)(g_ms, 50'000'000));
+		g_site = RELOCATION_ID(53195, 54006).address() + 0x6E;
+
+#if defined(SKYRIM_SUPPORT_AE)
+		if (REL::Module::IsAE()) {
+			if (a_phase == PatchPhase::Validate) {
+				g_willApply = false;
+				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "AE byte signature not verified yet");
+			}
+			return false;
+		}
+#endif
+
+		if (a_phase == PatchPhase::Validate) {
+			const auto expected = std::span<const std::uint8_t>{ kSeVanillaAdd, kPatchSize };
+			if (!patchutil::ValidateVanillaOrAbort(a_log, "stack_dump_timeout", g_site, expected)) {
+				g_willApply = false;
+				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "vanilla signature");
+				return false;
+			}
+			g_willApply = true;
+			return true;
+		}
+
+		if (!g_willApply) return true;
 
 		struct AddTimeout : Xbyak::CodeGenerator
 		{
 			explicit AddTimeout(int a_ms) { add(eax, a_ms); }
 		};
 
-		AddTimeout patch(capped);
-		REL::safe_fill(site, REL::NOP, 5);
-		REL::safe_write(site, patch.getCode(), patch.getSize());
+		AddTimeout patch(g_ms);
+		if (patch.getSize() != kPatchSize) {
+			RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "codegen size mismatch");
+			if (a_log) {
+				a_log("PAPYRUS_VM stack_dump_timeout=FAIL (xbyak size %zu expected %zu)", patch.getSize(), kPatchSize);
+			}
+			return false;
+		}
 
-		if (a_log) a_log("PAPYRUS_VM stack_dump_timeout=PASS ms=%d site=%p", capped, reinterpret_cast<void*>(site));
+		patchutil::PushRollback(patchutil::Save(g_site, kPatchSize));
+		REL::safe_fill(g_site, REL::NOP, kPatchSize);
+		REL::safe_write(g_site, patch.getCode(), patch.getSize());
+		RecordPatch("stack_dump_timeout", PatchOutcome::Applied, nullptr);
+		if (a_log) a_log("PAPYRUS_VM stack_dump_timeout applied ms=%d site=%p", g_ms, reinterpret_cast<void*>(g_site));
 		return true;
 	}
 }

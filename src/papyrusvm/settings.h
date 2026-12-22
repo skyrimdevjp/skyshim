@@ -14,7 +14,7 @@ namespace skyshim::papyrusvm
 		std::uint32_t maxOpsPerFrame{ 500 };
 		int           stackDumpTimeoutMs{ 15000 };
 
-		bool fixToggleScriptsSave{ true };
-		bool fixRecursionOverflow{ true };
+		bool fixToggleScriptsSave{ false };
+		bool fixRecursionOverflow{ false };
 	};
 }

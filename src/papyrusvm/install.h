@@ -4,8 +4,14 @@ namespace skyshim::papyrusvm
 {
 	using LogFn = void (*)(const char* fmt, ...);
 
-	bool InstallMaxOps(LogFn a_log);
-	bool InstallRecursionFix(LogFn a_log);
-	bool InstallToggleScriptFix(LogFn a_log);
-	bool InstallStackDumpTimeout(LogFn a_log);
+	enum class PatchPhase
+	{
+		Validate,
+		Apply,
+	};
+
+	bool RunMaxOps(LogFn a_log, PatchPhase a_phase);
+	bool RunStackDumpTimeout(LogFn a_log, PatchPhase a_phase);
+	bool RunToggleScriptFix(LogFn a_log, PatchPhase a_phase);
+	bool RunRecursionFix(LogFn a_log, PatchPhase a_phase);
 }

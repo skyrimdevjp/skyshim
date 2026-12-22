@@ -44,15 +44,15 @@ namespace skyshim::papyrusvm
 
 		const char* vm = "VM";
 		GetIniUInt(ini, maxOpsPerFrame, vm, "iMaxOpsPerFrame",
-			"; Max Papyrus opcodes per frame (vanilla 100). 0 disables the patch.");
+			"; Max Papyrus opcodes per frame (vanilla 100). 0 disables. Active range 100-2000 (out of range is clamped).");
 		GetIniInt(ini, stackDumpTimeoutMs, vm, "iStackDumpTimeoutMS",
-			"; Milliseconds before VM stack dump when overstressed (vanilla 5000). -1 leaves vanilla; 0 disables check.");
+			"; Milliseconds before VM stack dump when overstressed (vanilla 5000). -1 leaves vanilla; 0 disables the patch.");
 
 		const char* fixes = "Fixes";
 		GetIniBool(ini, fixToggleScriptsSave, fixes, "bFixToggleScriptsCommand",
-			"; Keep ToggleScripts off/on across save and stack dump.");
+			"; Keep ToggleScripts off/on across save and stack dump. Default off until save/load path is verified.");
 		GetIniBool(ini, fixRecursionOverflow, fixes, "bFixRecursionOverflow",
-			"; Mitigate runaway nested script calls (1000+ depth).");
+			"; Mitigate runaway nested script calls (1000+ depth). Default off until ABI/runtime verification.");
 
 		ini.SaveFile(path);
 	}

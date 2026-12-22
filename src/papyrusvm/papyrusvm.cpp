@@ -3,6 +3,8 @@
 
 #include "install.h"
 #include "papyrusvm.h"
+#include "patch_report.h"
+#include "patch_util.h"
 #include "settings.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -34,6 +36,36 @@ namespace skyshim::papyrusvm
 				return false;
 			}
 		}
+
+		using Runner = bool (*)(LogFn, PatchPhase);
+
+		bool RunAll(LogFn a_log, PatchPhase a_phase)
+		{
+			const Runner runners[] = {
+				RunMaxOps,
+				RunStackDumpTimeout,
+				RunToggleScriptFix,
+				RunRecursionFix,
+			};
+			for (auto* fn : runners) {
+				if (!fn(a_log, a_phase)) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		void LogSummary(LogFn a_log)
+		{
+			std::size_t count = 0;
+			const auto* results = GetPatchResults(count);
+			for (std::size_t i = 0; i < count; ++i) {
+				LogPatchResult(a_log, results[i]);
+				if (g_fileLog && results[i].name) {
+					g_fileLog->info("patch {} outcome {}", results[i].name, static_cast<int>(results[i].outcome));
+				}
+			}
+		}
 	}
 
 	SKSE::Trampoline& Trampoline()
@@ -47,24 +79,45 @@ namespace skyshim::papyrusvm
 	{
 		g_log = a_log;
 		OpenFileLog(a_logDir);
+		ResetPatchResults();
+		patchutil::ClearRollback();
+
 		Settings::Get().Load();
+
+		if (!patchutil::SupportedRuntime(a_log)) {
+			if (a_log) a_log("PAPYRUS_VM=FAIL (unsupported runtime)");
+			return false;
+		}
 
 		g_trampoline.create(512);
 
-		int ok = 0;
-		if (InstallMaxOps(a_log)) ++ok;
-		if (InstallStackDumpTimeout(a_log)) ++ok;
-		if (InstallToggleScriptFix(a_log)) ++ok;
-		if (InstallRecursionFix(a_log)) ++ok;
-
-		g_active = ok > 0;
-		if (a_log) {
-			a_log("PAPYRUS_VM=%s (%d patches; settings=Data/SKSE/Plugins/SkyshimPapyrus.ini)",
-				g_active ? "PASS" : "WARN(no patches applied)",
-				ok);
+		if (!RunAll(a_log, PatchPhase::Validate)) {
+			LogSummary(a_log);
+			if (a_log) a_log("PAPYRUS_VM=FAIL (pre-install validation failed; no bytes written)");
+			g_active = false;
+			return false;
 		}
-		if (g_fileLog) {
-			g_fileLog->info("installed {} patches", ok);
+
+		patchutil::ClearRollback();
+		if (!RunAll(a_log, PatchPhase::Apply)) {
+			patchutil::RollbackAll(a_log);
+			LogSummary(a_log);
+			if (a_log) a_log("PAPYRUS_VM=FAIL (apply failed; rollback attempted)");
+			g_active = false;
+			return false;
+		}
+
+		LogSummary(a_log);
+		g_active = AnyPatchApplied() && !AnyEnabledPatchFailed();
+
+		if (a_log) {
+			if (g_active) {
+				a_log("PAPYRUS_VM=PASS (patches applied; settings=Data/SKSE/Plugins/SkyshimPapyrus.ini)");
+			} else if (AnyEnabledPatchFailed()) {
+				a_log("PAPYRUS_VM=FAIL (one or more patches failed)");
+			} else {
+				a_log("PAPYRUS_VM=WARN (no patches applied; all disabled or skipped)");
+			}
 		}
 		return g_active;
 	}
