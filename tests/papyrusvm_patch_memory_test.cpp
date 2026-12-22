@@ -50,6 +50,14 @@ int main()
 	Check(std::memcmp(mem, kOrig, sizeof(kOrig)) == 0, "restored match");
 
 	Check(!WriteSpan(0, kPatch, WriteIntent::Install, 0, nullptr, "bad_addr").ok, "reject null address");
+	Check(!WriteSpan(addr, kPatch, WriteIntent::Rollback, 0, nullptr, "rollback_no_protect").ok, "rollback rejects protect 0");
+
+	std::memcpy(mem, kOrig, sizeof(kOrig));
+	test::SetInjectFailure(test::InjectFailure::CaptureProtect);
+	const auto blocked = WriteSpan(addr, kPatch, WriteIntent::Install, 0, nullptr, "capture_fail");
+	test::ClearInjectFailure();
+	Check(!blocked.ok, "capture protect fail");
+	Check(std::memcmp(mem, kOrig, sizeof(kOrig)) == 0, "bytes unchanged on capture fail");
 
 	VirtualFree(mem, 0, MEM_RELEASE);
 

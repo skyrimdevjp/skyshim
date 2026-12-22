@@ -12,5 +12,5 @@ namespace skyshim::papyrusvm
 	bool UnrecoverablePatchState();
 
 	// 復元不能時はプロセスを終了する（通常の install 失敗では呼ばない）。
-	void HaltIfUnrecoverablePatchState(LogFn a_log);
+	void HaltIfUnrecoverablePatchState(LogFn a_log) noexcept;
 }

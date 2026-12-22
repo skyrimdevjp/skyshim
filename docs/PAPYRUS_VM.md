@@ -52,7 +52,9 @@ Skyshim 本体にリンクされる自作モジュール。Nightfallstorm / Papy
 - 書込は **単一ページ内**（`SpanFitsSinglePage`）
 - `WriteSpan` は `WriteIntent`（Install/Rollback）と `WriteFailure` で失敗種別を区別
 - 書込前に `VirtualQuery.Protect`（修飾フラグ含む生値）を保存し、ロールバックで **元バイト + 元保護**を復元・検証
-- 復元不能時 `UnrecoverablePatchState` → `HaltIfUnrecoverablePatchState`（`TerminateProcess`、失敗時 `ExitProcess`、さらに `Sleep` ループ）
+- `Save` / `WriteBytes` は `CapturePageProtection` 失敗時に書込まない。`SavedSite::ValidForRollback()` のみロールバックスタックへ
+- Rollback は保存済み `page_protect_raw` のみ復元（**0 へのフォールバックなし**）
+- 復元不能時 `UnrecoverablePatchState` → `HaltIfUnrecoverablePatchState`（**noexcept**、`TerminateProcess` → `ExitProcess` → `__fastfail`）
 - 異常判定は `patch_write_policy::ApplyOutcome` の列挙型ベース（文字列ラベル比較に依存しない）
 
 ## 自動試験
@@ -63,21 +65,25 @@ skyshim\build-se\papyrusvm_codegen_test.exe
 skyshim\build-se\papyrusvm_post_commit_test.exe
 skyshim\build-se\papyrusvm_patch_memory_test.exe
 skyshim\build-se\papyrusvm_patch_memory_fault_test.exe
+skyshim\build-se\papyrusvm_halt_path_test.exe
 ```
 
-| 試験 | 主な内容 | 第5回 | 第6回（2026-12-22 ローカル） |
+| 試験 | 主な内容 | 第6回 | 第7回（2026-12-22 ローカル） |
 |------|----------|-------|------------------------------|
-| codegen | 有効値・27B cave・rel32・5B timeout・`BuildPatchSiteJmp` null 拒否・500 の 27B golden | PASS | **PASS** |
-| post_commit | Commit スナップショット、未コミット skip=false、ログ失敗模擬、擬似 rollback 報告 | PASS | **PASS** |
-| patch_memory | 単一ページ・保護保存/復元・Rollback | PASS | **PASS** |
-| patch_memory_fault | 注入 VP/Flush/verify 失敗、本体 `WriteSpan`+`ApplyOutcome` | — | **PASS** |
-| SE ビルド | `build-se-local.bat` | PASS | **PASS** |
+| codegen | 有効値・27B cave・rel32・5B timeout 等 | PASS | **PASS** |
+| post_commit | Commit スナップショット・外部 DLL 判定 | PASS | **PASS** |
+| patch_memory | 単一ページ・保護復元・**capture 失敗でバイト不変** | PASS | **PASS** |
+| patch_memory_fault | VP/Flush/verify 注入 | PASS | **PASS** |
+| halt_path | 子プロセスで `HaltIfUnrecoverablePatchState`（exit code 1） | — | **PASS** |
+| SE ビルド | `build-se-local.bat` → `build-se\skyshim_loader.exe` / `skyshim.dll` | PASS | **PASS** |
 
-**復元不能プロセス停止**そのものは `TerminateProcess` のため別プロセス自動試験は未実装。`ApplyOutcome` による `UnrecoverablePatchState` 設定は fault 試験でカバー。
+## 実機検証キット
 
-## 実機試験（第6回 §6）
+`skyshim/deploy/papyrusvm-realdevice/` — INI サンプル（all-off / max / stack / both / maxops 100–1000）、依存 DLL 一覧、ログ判定、MO2 パス、復元手順。
 
-**未実施 — PASS 扱い禁止**（開発環境に SE 1.5.97 実機がないため）。
+## 実機試験
+
+**NOT RUN**（CI／開発環境に SE 1.5.97 実機なし。**PASS 扱い禁止**）。ユーザーは上記キットで開始する。
 
 | # | 内容 | 状態 |
 |---|------|------|
@@ -90,13 +96,6 @@ skyshim\build-se\papyrusvm_patch_memory_fault_test.exe
 | 7 | 旧 INI の未検証機能 true が無視されること | 未実施 |
 | 8 | MaxOps 100/200/500/1000 性能（フレーム P50/P95/P99、VM 時間、スクリプト量） | 未実施 |
 
-### ユーザー側手順（実機）
+性能の VM 指標は専用ツールが無い場合 **フレーム時間のみ測定**とし、未測定項目は明記する（キット README 参照）。
 
-1. MO2 等で本ブランチの `skyshim.dll`、SKSE、Address Library（1.5.97）を配置
-2. `Data/SKSE/Plugins/SkyshimPapyrus.ini` をケースごとに編集（全 0/無効、max のみ、stack のみ、両方）
-3. 起動 → `Skyshim.log` / `SkyshimPapyrus.log` で `PAPYRUS_VM=` 行を確認
-4. セーブスロットでセーブ・ロード
-5. 外部 DLL ケース: `PapyrusTweaks.dll` の有無と `bPreferExternalPapyrusTweaks`
-6. 性能: 同一セーブ・同一地点で Display Tweaks 等のフレーム計測と、可能なら Papyrus プロファイラで MaxOps を 100/200/500/1000 と比較
-
-結果は上表と本節に日付付きで追記すること。
+結果は上表に **日付・ログ抜粋** を追記すること。

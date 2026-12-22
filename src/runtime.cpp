@@ -44,6 +44,20 @@ namespace
 	HMODULE g_self = nullptr;
 	std::filesystem::path g_logDir;  // <Documents>\My Games\Skyrim Special Edition\Skyshim
 
+	void LogNoexcept(const char* fmt, ...) noexcept
+	{
+		try {
+			if (!g_log) return;
+			va_list a;
+			va_start(a, fmt);
+			vfprintf(g_log, fmt, a);
+			va_end(a);
+			fputc('\n', g_log);
+			fflush(g_log);
+		} catch (...) {
+		}
+	}
+
 	void Log(const char* fmt, ...)
 	{
 		if (!g_log) return;
@@ -363,18 +377,21 @@ namespace
 		try {
 			ok = skyshim::papyrusvm::Install(&Log, g_logDir.c_str());
 		} catch (...) {
-			Log("PAPYRUS_VM=FAIL (exception while installing)");
+			LogNoexcept("PAPYRUS_VM=FAIL (exception while installing)");
 		}
 		skyshim::papyrusvm::HaltIfUnrecoverablePatchState(&Log);
-		if (skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
-			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
-				"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");
-		} else if (skyshim::papyrusvm::PatchesInstallCommitted()) {
-			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (committed install without overlapping builtin patches)");
-		} else if (!ok) {
-			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (install failed before commit)");
-		} else {
-			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied)");
+		try {
+			if (skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
+				skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
+					"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");
+			} else if (skyshim::papyrusvm::PatchesInstallCommitted()) {
+				LogNoexcept("PAPYRUS_VM PapyrusTweaks.dll not skipped (committed install without overlapping builtin patches)");
+			} else if (!ok) {
+				LogNoexcept("PAPYRUS_VM PapyrusTweaks.dll not skipped (install failed before commit)");
+			} else {
+				LogNoexcept("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied)");
+			}
+		} catch (...) {
 		}
 		return true;
 #else
