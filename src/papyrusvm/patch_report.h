@@ -29,4 +29,7 @@ namespace skyshim::papyrusvm
 
 	bool AnyPatchApplied();
 	bool AnyEnabledPatchFailed();
+	void MarkAppliedPatchesRolledBack(LogFn a_log);
+
+	bool ShouldSkipExternalPapyrusTweaks();
 }

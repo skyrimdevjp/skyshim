@@ -88,10 +88,11 @@ namespace skyshim::papyrusvm
 
 	bool RunRecursionFix(LogFn a_log, PatchPhase a_phase)
 	{
-		if (!Settings::Get().fixRecursionOverflow) {
+		if (!Settings::Get().fixRecursionOverflow || !Settings::kVerifiedRecursionPatch) {
 			if (a_phase == PatchPhase::Validate) {
 				g_willApply = false;
-				RecordPatch("recursion", PatchOutcome::Disabled, "ini off (default until verified)");
+				RecordPatch("recursion", PatchOutcome::Disabled,
+					Settings::kVerifiedRecursionPatch ? "ini off" : "unverified (ini true ignored)");
 			}
 			return true;
 		}

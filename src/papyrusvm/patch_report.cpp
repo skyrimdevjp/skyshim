@@ -65,12 +65,20 @@ namespace skyshim::papyrusvm
 		return false;
 	}
 
-}
+	void MarkAppliedPatchesRolledBack(LogFn a_log)
+	{
+		for (std::size_t i = 0; i < g_count; ++i) {
+			if (g_results[i].outcome == PatchOutcome::Applied) {
+				g_results[i].outcome = PatchOutcome::Failed;
+				g_results[i].detail = "rolled back";
+			}
+		}
+		if (a_log) a_log("PAPYRUS_VM patch outcomes: rolled back APPLIED entries");
+	}
 
-namespace skyshim::papyrusvm
-{
 	bool ShouldSkipExternalPapyrusTweaks()
 	{
+		// 内蔵は PapyrusTweaks の部分セット。重複パッチ防止のためスキップするが、全機能の代替ではない。
 		return AnyPatchApplied() && !AnyEnabledPatchFailed();
 	}
 }

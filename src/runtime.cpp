@@ -25,6 +25,7 @@
 #endif
 #if defined(SKYSHIM_PAPYRUS_VM)
 #include "papyrusvm/papyrusvm.h"
+#include "papyrusvm/patch_report.h"
 #endif
 #if defined(SKYSHIM_SCRAMBLED_BUGS)
 #include "scrambledbugs/scrambledbugs.h"
@@ -365,9 +366,10 @@ namespace
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
 		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
-			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll", "built-in Skyshim Papyrus VM tweaks are active");
+			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
+				"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");
 		} else if (ok) {
-			Log("PAPYRUS_VM external PapyrusTweaks.dll not skipped (no patch applied or a patch failed)");
+			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied or install failed)");
 		}
 #endif
 	}

@@ -42,17 +42,15 @@ namespace skyshim::papyrusvm
 		}
 
 		g_ms = static_cast<int>((std::min)(g_ms, 50'000'000));
-		g_site = RELOCATION_ID(53195, 54006).address() + 0x6E;
-
-#if defined(SKYRIM_SUPPORT_AE)
-		if (REL::Module::IsAE()) {
+		if (g_ms < 1) {
 			if (a_phase == PatchPhase::Validate) {
 				g_willApply = false;
-				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "AE byte signature not verified yet");
+				RecordPatch("stack_dump_timeout", PatchOutcome::Failed, "effective ms < 1");
 			}
 			return false;
 		}
-#endif
+
+		g_site = RELOCATION_ID(53195, 54006).address() + 0x6E;
 
 		if (a_phase == PatchPhase::Validate) {
 			const auto expected = std::span<const std::uint8_t>{ kSeVanillaAdd, kPatchSize };
@@ -82,8 +80,11 @@ namespace skyshim::papyrusvm
 		}
 
 		patchutil::PushRollback(patchutil::Save(g_site, kPatchSize));
-		REL::safe_fill(g_site, REL::NOP, kPatchSize);
 		REL::safe_write(g_site, patch.getCode(), patch.getSize());
+		if (!patchutil::BytesMatch(g_site, std::span<const std::uint8_t>{ patch.getCode(), patch.getSize() })) {
+			if (a_log) a_log("PAPYRUS_VM stack_dump_timeout=FAIL (write readback)");
+			return false;
+		}
 		RecordPatch("stack_dump_timeout", PatchOutcome::Applied, nullptr);
 		if (a_log) a_log("PAPYRUS_VM stack_dump_timeout applied ms=%d site=%p", g_ms, reinterpret_cast<void*>(g_site));
 		return true;
