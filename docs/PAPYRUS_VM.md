@@ -83,18 +83,31 @@ skyshim\build-se\papyrusvm_halt_path_test.exe
 
 ## 実機試験
 
-**NOT RUN**（CI／開発環境に SE 1.5.97 実機なし。**PASS 扱い禁止**）。ユーザーは上記キットで開始する。
+**マトリクス全体は未完了**（全ケース・性能は NOT RUN）。下記はユーザー環境での部分結果のみ。
+
+**環境（2026-12-22）:** MO2 実行ファイル `build-se\skyshim_loader.exe`、開始 `skyrimSECK`、「ライブラリを強制的にロードする」ON。ログ `%USERPROFILE%\Documents\My Games\Skyrim Special Edition\Skyshim\`。
 
 | # | 内容 | 状態 |
 |---|------|------|
 | 1 | 全機能 OFF 起動 | 未実施 |
 | 2 | MaxOps のみ ON | 未実施 |
 | 3 | StackDump のみ ON | 未実施 |
-| 4 | 両方 ON（例: 500 / 15000） | 未実施 |
-| 5 | セーブ・ロード・短時間プレイ | 未実施 |
+| 4 | 両方 ON（500 / 15000） | **起動 OK**（2026-12-22。INI 未存在時の既定で両パッチ適用） |
+| 5 | セーブ・ロード・短時間プレイ | 未報告 |
 | 6 | `bPreferExternalPapyrusTweaks` と外部 DLL 優先 | 未実施 |
-| 7 | 旧 INI の未検証機能 true が無視されること | 未実施 |
-| 8 | MaxOps 100/200/500/1000 性能（フレーム P50/P95/P99、VM 時間、スクリプト量） | 未実施 |
+| 7 | 旧 INI の未検証機能 true が無視されること | **ログ確認**（2026-12-22 `toggle_scripts`/`recursion` DISABLED・ini true ignored） |
+| 8 | MaxOps 100/200/500/1000 性能 | 未実施 |
+
+### ログ抜粋（2026-12-22 14:52 頃・skyshim.log）
+
+```
+PAPYRUS_VM max_ops applied limit=500 ... mode=cave27
+PAPYRUS_VM stack_dump_timeout applied ms=15000
+PAPYRUS_VM patch toggle_scripts=DISABLED (unverified (ini true ignored))
+PAPYRUS_VM=PASS (patches applied; ...)
+```
+
+`SkyshimPapyrus.log` も同セッションで作成済み（max_ops / stack_dump outcome=APPLIED）。
 
 性能の VM 指標は専用ツールが無い場合 **フレーム時間のみ測定**とし、未測定項目は明記する（キット README 参照）。
 
