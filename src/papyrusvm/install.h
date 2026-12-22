@@ -7,7 +7,9 @@ namespace skyshim::papyrusvm
 	enum class PatchPhase
 	{
 		Validate,
+		Prepare,
 		Apply,
+		Verify,
 	};
 
 	bool RunMaxOps(LogFn a_log, PatchPhase a_phase);

@@ -17,7 +17,7 @@ namespace skyshim::papyrusvm
 			a_ini.SetBoolValue(a_section, a_key, a_value, a_comment);
 		}
 
-		bool GetIniIntClamped(CSimpleIniA& a_ini, int& a_value, int a_min, int a_max, const char* a_section, const char* a_key,
+		void GetIniIntClamped(CSimpleIniA& a_ini, int& a_value, int a_min, int a_max, const char* a_section, const char* a_key,
 			const char* a_comment, LogFn a_log)
 		{
 			const long raw = a_ini.GetLongValue(a_section, a_key, a_value);
@@ -28,10 +28,9 @@ namespace skyshim::papyrusvm
 				a_value = static_cast<int>(raw);
 			}
 			a_ini.SetLongValue(a_section, a_key, a_value, a_comment);
-			return true;
 		}
 
-		bool GetIniUIntClamped(CSimpleIniA& a_ini, std::uint32_t& a_value, std::uint32_t a_min, std::uint32_t a_max, const char* a_section,
+		void GetIniUIntClamped(CSimpleIniA& a_ini, std::uint32_t& a_value, std::uint32_t a_min, std::uint32_t a_max, const char* a_section,
 			const char* a_key, const char* a_comment, LogFn a_log)
 		{
 			const long raw = a_ini.GetLongValue(a_section, a_key, static_cast<long>(a_value));
@@ -46,7 +45,6 @@ namespace skyshim::papyrusvm
 				a_value = static_cast<std::uint32_t>(raw);
 			}
 			a_ini.SetLongValue(a_section, a_key, static_cast<long>(a_value), a_comment);
-			return true;
 		}
 	}
 
@@ -63,14 +61,19 @@ namespace skyshim::papyrusvm
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		const auto rc = ini.LoadFile(path);
-		iniLoadOk = (rc == SI_OK || rc == SI_UPDATED);
-		if (!iniLoadOk) {
-			LogIni(a_log, "LoadFile failed; defaults kept");
+		if (rc == SI_FILE) {
+			iniLoadState = IniLoadState::Missing;
+			LogIni(a_log, "ini missing; defaults will be written on save");
+		} else if (rc == SI_OK || rc == SI_UPDATED) {
+			iniLoadState = IniLoadState::Ok;
+		} else {
+			iniLoadState = IniLoadState::Failed;
+			LogIni(a_log, "LoadFile failed; defaults kept (existing file not overwritten)");
 		}
 
 		const char* vm = "VM";
 		GetIniUIntClamped(ini, maxOpsPerFrame, 0, 2000, vm, "iMaxOpsPerFrame",
-			"; Max Papyrus opcodes per frame (vanilla 100). 0 disables. Active range 100-2000 when enabled.", a_log);
+			"; Max Papyrus opcodes per frame (vanilla 100). 0 disables. 100=no patch (vanilla). Active range 101-2000 when enabled.", a_log);
 		GetIniIntClamped(ini, stackDumpTimeoutMs, -1, 50'000'000, vm, "iStackDumpTimeoutMS",
 			"; Milliseconds before VM stack dump (vanilla 5000). -1 vanilla; 0 disables patch; 1-50000000 when enabled.", a_log);
 
@@ -80,19 +83,29 @@ namespace skyshim::papyrusvm
 		GetIniBool(ini, fixRecursionOverflow, fixes, "bFixRecursionOverflow",
 			"; Recursion mitigation (unverified; ini true is ignored until kVerifiedRecursionPatch).", a_log);
 
+		const char* external = "External";
+		GetIniBool(ini, preferExternalPapyrusTweaks, external, "bPreferExternalPapyrusTweaks",
+			"; When true and PapyrusTweaks.dll exists, builtin VM patches are not applied.", a_log);
+
 		if (fixToggleScriptsSave && !kVerifiedToggleScriptsPatch) {
 			fixToggleScriptsSave = false;
 			LogIni(a_log, "bFixToggleScriptsCommand=true ignored (patch not verified)");
-			ini.SetBoolValue(fixes, "bFixToggleScriptsCommand", false, nullptr);
+			if (iniLoadState != IniLoadState::Failed) {
+				ini.SetBoolValue(fixes, "bFixToggleScriptsCommand", false, nullptr);
+			}
 		}
 		if (fixRecursionOverflow && !kVerifiedRecursionPatch) {
 			fixRecursionOverflow = false;
 			LogIni(a_log, "bFixRecursionOverflow=true ignored (patch not verified)");
-			ini.SetBoolValue(fixes, "bFixRecursionOverflow", false, nullptr);
+			if (iniLoadState != IniLoadState::Failed) {
+				ini.SetBoolValue(fixes, "bFixRecursionOverflow", false, nullptr);
+			}
 		}
 
-		if (ini.SaveFile(path) < 0) {
-			LogIni(a_log, "SaveFile failed");
+		if (iniLoadState != IniLoadState::Failed) {
+			if (ini.SaveFile(path) < 0) {
+				LogIni(a_log, "SaveFile failed");
+			}
 		}
 	}
 }

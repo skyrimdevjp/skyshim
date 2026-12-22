@@ -16,6 +16,28 @@ namespace skyshim::papyrusvm::patchutil
 			static std::vector<SavedSite> stack;
 			return stack;
 		}
+
+		bool g_unrecoverableRollback{ false };
+
+		bool PageOkForReadExecute(DWORD a_protect, LogFn a_log, std::uintptr_t a_p)
+		{
+			if (a_protect & PAGE_GUARD) {
+				if (a_log) a_log("PAPYRUS_VM address=FAIL (PAGE_GUARD at %p)", reinterpret_cast<void*>(a_p));
+				return false;
+			}
+			if ((a_protect & 0xFF) == PAGE_NOACCESS) {
+				if (a_log) a_log("PAPYRUS_VM address=FAIL (PAGE_NOACCESS at %p)", reinterpret_cast<void*>(a_p));
+				return false;
+			}
+			const DWORD prot = a_protect & ~(PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE);
+			const bool exec = prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE ||
+			                  prot == PAGE_EXECUTE_WRITECOPY;
+			if (!exec) {
+				if (a_log) a_log("PAPYRUS_VM address=FAIL (not executable %p prot=0x%lx)", reinterpret_cast<void*>(a_p), a_protect);
+				return false;
+			}
+			return true;
+		}
 	}
 
 	bool SupportedRuntime(LogFn a_log)
@@ -34,23 +56,16 @@ namespace skyshim::papyrusvm::patchutil
 		return true;
 	}
 
-	bool AddressInExecutableModule(std::uintptr_t a_address, std::size_t a_length, LogFn a_log)
+	bool AddressInExecutableMemory(std::uintptr_t a_address, std::size_t a_length, LogFn a_log)
 	{
 		if (a_address == 0 || a_length == 0 || a_length > kMaxPatchSpan) {
 			if (a_log) a_log("PAPYRUS_VM address=FAIL (invalid span %p len=%zu)", reinterpret_cast<void*>(a_address), a_length);
 			return false;
 		}
 
-		const auto        base = REL::Module::get().base();
-		const auto&       text = REL::Module::get().segment(REL::Segment::textx);
-		const std::uintptr_t textBegin = text.address();
-		const std::uintptr_t textEnd = textBegin + text.size();
 		const std::uintptr_t end = a_address + a_length;
-		if (a_address < textBegin || end < a_address || end > textEnd) {
-			if (a_log) {
-				a_log("PAPYRUS_VM address=FAIL (%p not in .text [%p,%p))", reinterpret_cast<void*>(a_address),
-					reinterpret_cast<void*>(textBegin), reinterpret_cast<void*>(textEnd));
-			}
+		if (end < a_address) {
+			if (a_log) a_log("PAPYRUS_VM address=FAIL (overflow %p len=%zu)", reinterpret_cast<void*>(a_address), a_length);
 			return false;
 		}
 
@@ -64,15 +79,35 @@ namespace skyshim::papyrusvm::patchutil
 				if (a_log) a_log("PAPYRUS_VM address=FAIL (not committed %p)", reinterpret_cast<void*>(p));
 				return false;
 			}
-			const DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE);
-			const bool exec = prot == PAGE_EXECUTE || prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE ||
-			                  prot == PAGE_EXECUTE_WRITECOPY;
-			if (!exec) {
-				if (a_log) a_log("PAPYRUS_VM address=FAIL (not executable %p prot=0x%lx)", reinterpret_cast<void*>(p), mbi.Protect);
+			if (!PageOkForReadExecute(mbi.Protect, a_log, p)) {
 				return false;
 			}
 		}
-		(void)base;
+		return true;
+	}
+
+	bool AddressInExecutableModule(std::uintptr_t a_address, std::size_t a_length, LogFn a_log)
+	{
+		const auto         text = REL::Module::get().segment(REL::Segment::textx);
+		const std::uintptr_t textBegin = text.address();
+		const std::uintptr_t textEnd = textBegin + text.size();
+		const std::uintptr_t end = a_address + a_length;
+		if (a_address < textBegin || end < a_address || end > textEnd) {
+			if (a_log) {
+				a_log("PAPYRUS_VM address=FAIL (%p not in .text [%p,%p))", reinterpret_cast<void*>(a_address),
+					reinterpret_cast<void*>(textBegin), reinterpret_cast<void*>(textEnd));
+			}
+			return false;
+		}
+		return AddressInExecutableMemory(a_address, a_length, a_log);
+	}
+
+	bool ValidateBranchTarget(std::uintptr_t a_target, LogFn a_log, const char* a_label)
+	{
+		if (!AddressInExecutableModule(a_target, 1, a_log)) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (branch target %p)", a_label, reinterpret_cast<void*>(a_target));
+			return false;
+		}
 		return true;
 	}
 
@@ -118,10 +153,16 @@ namespace skyshim::papyrusvm::patchutil
 		return true;
 	}
 
+	bool RevalidateVanillaBeforeWrite(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_expected)
+	{
+		return ValidateVanillaOrAbort(a_log, a_label, a_site, a_expected);
+	}
+
 	SavedSite Save(std::uintptr_t a_site, std::size_t a_size)
 	{
 		SavedSite s{};
 		if (a_size > kMaxPatchSpan) return s;
+		if (!AddressInExecutableModule(a_site, a_size, nullptr)) return s;
 		s.address = a_site;
 		s.size = a_size;
 		std::memcpy(s.bytes.data(), reinterpret_cast<const void*>(a_site), a_size);
@@ -131,7 +172,9 @@ namespace skyshim::papyrusvm::patchutil
 	bool RestoreAndVerify(const SavedSite& a_site, LogFn a_log)
 	{
 		if (!a_site.address || !a_site.size) return true;
+		if (!AddressInExecutableModule(a_site.address, a_site.size, a_log)) return false;
 		REL::safe_write(a_site.address, a_site.bytes.data(), a_site.size);
+		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(a_site.address), a_site.size);
 		if (!BytesMatch(a_site.address, std::span<const std::uint8_t>{ a_site.bytes.data(), a_site.size })) {
 			if (a_log) {
 				a_log("PAPYRUS_VM rollback=FAIL (readback mismatch at %p)", reinterpret_cast<void*>(a_site.address));
@@ -141,7 +184,41 @@ namespace skyshim::papyrusvm::patchutil
 		return true;
 	}
 
-	void ClearRollback() { RollbackStack().clear(); }
+	bool WriteTrampolineBytes(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
+	{
+		if (a_bytes.empty() || a_bytes.size() > kMaxPatchSpan) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (invalid write span)", a_label);
+			return false;
+		}
+		if (!AddressInExecutableMemory(a_site, a_bytes.size(), a_log)) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (trampoline address check)", a_label);
+			return false;
+		}
+		REL::safe_write(a_site, a_bytes.data(), a_bytes.size());
+		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(a_site), a_bytes.size());
+		return true;
+	}
+
+	bool WriteBytes(LogFn a_log, const char* a_label, std::uintptr_t a_site, std::span<const std::uint8_t> a_bytes)
+	{
+		if (a_bytes.empty() || a_bytes.size() > kMaxPatchSpan) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (invalid write span)", a_label);
+			return false;
+		}
+		if (!AddressInExecutableModule(a_site, a_bytes.size(), a_log)) {
+			if (a_log) a_log("PAPYRUS_VM %s=FAIL (address check before write)", a_label);
+			return false;
+		}
+		REL::safe_write(a_site, a_bytes.data(), a_bytes.size());
+		FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(a_site), a_bytes.size());
+		return true;
+	}
+
+	void ClearRollback()
+	{
+		RollbackStack().clear();
+		g_unrecoverableRollback = false;
+	}
 
 	void PushRollback(SavedSite a_site)
 	{
@@ -153,20 +230,42 @@ namespace skyshim::papyrusvm::patchutil
 		auto& stack = RollbackStack();
 		bool  ok = true;
 		while (!stack.empty()) {
-			if (!RestoreAndVerify(stack.back(), a_log)) ok = false;
+			const auto site = stack.back();
+			if (!RestoreAndVerify(site, a_log)) {
+				ok = false;
+				g_unrecoverableRollback = true;
+				break;
+			}
 			stack.pop_back();
 		}
-		if (a_log) a_log("PAPYRUS_VM rollback=%s", ok ? "verified" : "FAILED");
+		if (a_log) a_log("PAPYRUS_VM rollback=%s", ok ? "verified" : "FAILED (site retained on stack)");
 		return ok;
 	}
+
+	bool UnrecoverableRollback() { return g_unrecoverableRollback; }
 
 	PatchTransaction::PatchTransaction() { ClearRollback(); }
 
 	PatchTransaction::~PatchTransaction()
 	{
-		if (!_committed) {
-			RollbackAll(nullptr);
+		if (_committed || _rolledBack) {
+			return;
 		}
+		if (!RollbackAll(nullptr)) {
+			g_unrecoverableRollback = true;
+		}
+	}
+
+	bool PatchTransaction::Rollback(LogFn a_log)
+	{
+		if (_committed || _rolledBack) {
+			return !g_unrecoverableRollback;
+		}
+		_rolledBack = true;
+		if (!RollbackAll(a_log)) {
+			return false;
+		}
+		return true;
 	}
 
 	void PatchTransaction::Commit()

@@ -66,6 +66,20 @@ namespace skyshim::papyrusvm
 				}
 			}
 		}
+
+		bool ExternalPapyrusTweaksDllExists()
+		{
+			std::error_code ec;
+			return std::filesystem::exists(L"Data/SKSE/Plugins/PapyrusTweaks.dll", ec);
+		}
+
+		bool BuiltinPatchesWouldApply()
+		{
+			const auto& s = Settings::Get();
+			if (s.maxOpsPerFrame != 0 && s.maxOpsPerFrame != 100) return true;
+			if (s.stackDumpTimeoutMs > 0) return true;
+			return false;
+		}
 	}
 
 	SKSE::Trampoline& Trampoline()
@@ -74,6 +88,8 @@ namespace skyshim::papyrusvm
 	}
 
 	bool Active() { return g_active; }
+
+	bool UnrecoverablePatchState() { return patchutil::UnrecoverableRollback(); }
 
 	bool Install(LogFn a_log, const wchar_t* a_logDir)
 	{
@@ -90,35 +106,75 @@ namespace skyshim::papyrusvm
 			return false;
 		}
 
+		const auto& settings = Settings::Get();
+		if (settings.preferExternalPapyrusTweaks && ExternalPapyrusTweaksDllExists()) {
+			if (a_log) {
+				a_log("PAPYRUS_VM=SKIP builtin (bPreferExternalPapyrusTweaks=true; PapyrusTweaks.dll present)");
+				a_log("PAPYRUS_VM note: external DLL owns VM tweaks; builtin max_ops/stack_dump not applied");
+			}
+			RecordPatch("max_ops", PatchOutcome::Skipped, "external preferred");
+			RecordPatch("stack_dump_timeout", PatchOutcome::Skipped, "external preferred");
+			RecordPatch("toggle_scripts", PatchOutcome::Disabled, "unverified");
+			RecordPatch("recursion", PatchOutcome::Disabled, "unverified");
+			LogSummary(a_log);
+			return true;
+		}
+
+		if (settings.preferExternalPapyrusTweaks && !ExternalPapyrusTweaksDllExists()) {
+			if (a_log) a_log("PAPYRUS_VM=WARN (bPreferExternalPapyrusTweaks=true but PapyrusTweaks.dll missing; using builtin)");
+		}
+
+		if (!BuiltinPatchesWouldApply()) {
+			if (a_log) a_log("PAPYRUS_VM=WARN (all verified builtin patches disabled; external PapyrusTweaks.dll not blocked)");
+		} else if (ExternalPapyrusTweaksDllExists() && a_log) {
+			a_log("PAPYRUS_VM note: builtin preferred; overlapping patches will skip external PapyrusTweaks.dll (not a full replacement)");
+		}
+
 		g_trampoline.create(512);
 
+		patchutil::PatchTransaction tx;
 		try {
 			if (!RunAll(a_log, PatchPhase::Validate)) {
 				LogSummary(a_log);
-				if (a_log) a_log("PAPYRUS_VM=FAIL (pre-install validation failed; no bytes written)");
+				if (a_log) a_log("PAPYRUS_VM=FAIL (validation failed; no bytes written)");
 				return false;
 			}
-
-			patchutil::PatchTransaction tx;
+			if (!RunAll(a_log, PatchPhase::Prepare)) {
+				LogSummary(a_log);
+				if (a_log) a_log("PAPYRUS_VM=FAIL (prepare failed; no bytes written)");
+				return false;
+			}
 			if (!RunAll(a_log, PatchPhase::Apply)) {
 				MarkAppliedPatchesRolledBack(a_log);
-				if (!patchutil::RollbackAll(a_log)) {
-					if (a_log) a_log("PAPYRUS_VM=ABORT (rollback verify failed; treat patches as inactive)");
+				if (!tx.Rollback(a_log)) {
 					LogSummary(a_log);
+					if (a_log) a_log("PAPYRUS_VM=ABORT (apply failed; rollback unrecoverable)");
 					return false;
 				}
 				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (apply failed; rolled back)");
 				return false;
 			}
+			if (!RunAll(a_log, PatchPhase::Verify)) {
+				MarkAppliedPatchesRolledBack(a_log);
+				if (!tx.Rollback(a_log)) {
+					LogSummary(a_log);
+					if (a_log) a_log("PAPYRUS_VM=ABORT (verify failed; rollback unrecoverable)");
+					return false;
+				}
+				LogSummary(a_log);
+				if (a_log) a_log("PAPYRUS_VM=FAIL (verify failed; rolled back)");
+				return false;
+			}
 			tx.Commit();
 		} catch (...) {
 			MarkAppliedPatchesRolledBack(a_log);
-			if (!patchutil::RollbackAll(a_log) && a_log) {
-				a_log("PAPYRUS_VM=ABORT (exception and rollback verify failed)");
+			if (!tx.Rollback(a_log) && a_log) {
+				a_log("PAPYRUS_VM=ABORT (exception; rollback unrecoverable)");
+			} else if (a_log) {
+				a_log("PAPYRUS_VM=FAIL (exception during install)");
 			}
 			LogSummary(a_log);
-			if (a_log) a_log("PAPYRUS_VM=FAIL (exception during install)");
 			return false;
 		}
 
@@ -134,6 +190,6 @@ namespace skyshim::papyrusvm
 				a_log("PAPYRUS_VM=WARN (no patches applied; all disabled or skipped)");
 			}
 		}
-		return g_active;
+		return !UnrecoverablePatchState();
 	}
 }

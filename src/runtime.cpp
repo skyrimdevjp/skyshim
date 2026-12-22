@@ -346,7 +346,7 @@ namespace
 
 	// Papyrus VM 向けの自作調整(src/papyrusvm。PapyrusTweaks とは無関係)。有効なら PapyrusTweaks.dll は読み込まない。
 	// 止める: nopapyrusvm.txt / nopyrustweaks.txt または SKYSHIM_NO_PAPYRUS_VM / SKYSHIM_NO_PAPYRUS_TWEAKS。
-	void InstallPapyrusVm()
+	bool InstallPapyrusVm()
 	{
 #if defined(SKYSHIM_PAPYRUS_VM)
 		std::error_code ec;
@@ -357,7 +357,7 @@ namespace
 		                    GetEnvironmentVariableW(L"SKYSHIM_NO_PAPYRUS_TWEAKS", nullptr, 0) != 0;
 		if (offFile || offEnv) {
 			Log("PAPYRUS_VM=off (nopapyrusvm.txt=%d SKYSHIM_NO_PAPYRUS_VM=%d)", offFile ? 1 : 0, offEnv ? 1 : 0);
-			return;
+			return true;
 		}
 		bool ok = false;
 		try {
@@ -365,12 +365,19 @@ namespace
 		} catch (...) {
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
+		if (skyshim::papyrusvm::UnrecoverablePatchState()) {
+			Log("STOP: PAPYRUS_VM unrecoverable rollback");
+			return false;
+		}
 		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
 			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
 				"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");
 		} else if (ok) {
 			Log("PAPYRUS_VM PapyrusTweaks.dll not skipped (no overlapping patch applied or install failed)");
 		}
+		return true;
+#else
+		return true;
 #endif
 	}
 
@@ -468,7 +475,7 @@ namespace
 		InstallBugFixes();
 		InstallAnimQueueFix();
 		InstallPo3Tweaks();
-		InstallPapyrusVm();
+		if (!InstallPapyrusVm()) return;
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);

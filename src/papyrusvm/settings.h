@@ -13,6 +13,13 @@ namespace skyshim::papyrusvm
 		static constexpr bool kVerifiedToggleScriptsPatch = false;
 		static constexpr bool kVerifiedRecursionPatch = false;
 
+		enum class IniLoadState
+		{
+			Missing,
+			Ok,
+			Failed,
+		};
+
 		static Settings& Get();
 
 		void Load(LogFn a_log = nullptr);
@@ -23,6 +30,9 @@ namespace skyshim::papyrusvm
 		bool fixToggleScriptsSave{ false };
 		bool fixRecursionOverflow{ false };
 
-		bool iniLoadOk{ true };
+		// true: 外部 PapyrusTweaks.dll があるとき内蔵パッチを適用しない（重複書き換え回避）
+		bool preferExternalPapyrusTweaks{ false };
+
+		IniLoadState iniLoadState{ IniLoadState::Missing };
 	};
 }
