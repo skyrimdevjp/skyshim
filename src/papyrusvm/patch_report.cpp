@@ -94,9 +94,9 @@ namespace skyshim::papyrusvm
 
 	bool ShouldSkipExternalPapyrusTweaks()
 	{
-		if (g_installCommitted) {
-			return g_snapshotSkipExternal;
+		if (!g_installCommitted) {
+			return false;
 		}
-		return AnyPatchApplied() && !AnyEnabledPatchFailed();
+		return g_snapshotSkipExternal;
 	}
 }

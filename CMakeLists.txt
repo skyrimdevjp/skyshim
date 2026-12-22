@@ -83,6 +83,10 @@ add_executable(papyrusvm_patch_memory_test tests/papyrusvm_patch_memory_test.cpp
 target_include_directories(papyrusvm_patch_memory_test PRIVATE src)
 target_compile_options(papyrusvm_patch_memory_test PRIVATE /utf-8)
 
+add_executable(papyrusvm_patch_memory_fault_test tests/papyrusvm_patch_memory_fault_test.cpp src/papyrusvm/patch_memory_win.cpp)
+target_include_directories(papyrusvm_patch_memory_fault_test PRIVATE src)
+target_compile_options(papyrusvm_patch_memory_fault_test PRIVATE /utf-8)
+
 # 中身の無い EngineFixes.dll(src/enginefixes/stub)。Community Shaders などの「EngineFixes.dll があるか」の確認を通すためのもの。Data\SKSE\Plugins に置く。
 add_library(enginefixes_stub SHARED src/enginefixes/stub/stub.cpp)
 set_target_properties(enginefixes_stub PROPERTIES OUTPUT_NAME EngineFixes)

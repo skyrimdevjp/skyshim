@@ -138,6 +138,10 @@ namespace skyshim::papyrusvm::maxops_codegen
 			r.status = BuildStatus::BufferTooSmall;
 			return r;
 		}
+		if (!a_out) {
+			r.status = BuildStatus::BufferTooSmall;
+			return r;
+		}
 		std::memset(a_out, 0x90, a_nopSpan);
 		a_out[0] = 0xE9;
 		const std::uintptr_t branchEnd = a_patchSite + 5;
