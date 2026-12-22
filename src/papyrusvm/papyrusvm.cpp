@@ -2,6 +2,7 @@
 #include "SKSE/Trampoline.h"
 
 #include "install.h"
+#include "install_post_commit.h"
 #include "max_ops_codegen.h"
 #include "papyrusvm.h"
 #include "stack_dump_codegen.h"
@@ -18,13 +19,13 @@ namespace skyshim::papyrusvm
 {
 	namespace
 	{
-		LogFn                     g_log{ nullptr };
-		bool                      g_active{ false };
+		LogFn                           g_log{ nullptr };
+		bool                            g_active{ false };
 		std::shared_ptr<spdlog::logger> g_fileLog;
 
 		SKSE::Trampoline g_trampoline{ std::string_view{ "SkyshimPapyrusVM" } };
 
-		bool OpenFileLog(const wchar_t* a_logDir)
+		bool OpenSkyshimPapyrusFileLog(const wchar_t* a_logDir)
 		{
 			try {
 				auto path = std::filesystem::path(a_logDir ? a_logDir : L".");
@@ -36,6 +37,18 @@ namespace skyshim::papyrusvm
 				return true;
 			} catch (...) {
 				return false;
+			}
+		}
+
+		void LogSummaryToFile(LogFn a_log)
+		{
+			std::size_t count = 0;
+			const auto* results = GetPatchResults(count);
+			for (std::size_t i = 0; i < count; ++i) {
+				LogPatchResult(a_log, results[i]);
+				if (g_fileLog && results[i].name) {
+					g_fileLog->info("patch {} outcome {}", results[i].name, static_cast<int>(results[i].outcome));
+				}
 			}
 		}
 
@@ -55,18 +68,6 @@ namespace skyshim::papyrusvm
 				}
 			}
 			return true;
-		}
-
-		void LogSummary(LogFn a_log)
-		{
-			std::size_t count = 0;
-			const auto* results = GetPatchResults(count);
-			for (std::size_t i = 0; i < count; ++i) {
-				LogPatchResult(a_log, results[i]);
-				if (g_fileLog && results[i].name) {
-					g_fileLog->info("patch {} outcome {}", results[i].name, static_cast<int>(results[i].outcome));
-				}
-			}
 		}
 
 		bool ExternalPapyrusTweaksDllExists()
@@ -93,6 +94,17 @@ namespace skyshim::papyrusvm
 
 	bool UnrecoverablePatchState() { return patchutil::UnrecoverableRollback(); }
 
+	void HaltIfUnrecoverablePatchState(LogFn a_log)
+	{
+		if (!patchutil::UnrecoverableRollback()) {
+			return;
+		}
+		if (a_log) {
+			a_log("STOP: PAPYRUS_VM unrecoverable patch rollback — terminating process");
+		}
+		TerminateProcess(GetCurrentProcess(), 1);
+	}
+
 	bool Install(LogFn a_log, const wchar_t* a_logDir)
 	{
 		g_log = a_log;
@@ -117,7 +129,7 @@ namespace skyshim::papyrusvm
 			RecordPatch("stack_dump_timeout", PatchOutcome::Skipped, "external preferred");
 			RecordPatch("toggle_scripts", PatchOutcome::Disabled, "unverified");
 			RecordPatch("recursion", PatchOutcome::Disabled, "unverified");
-			LogSummary(a_log);
+			LogSummaryToFile(a_log);
 			return true;
 		}
 
@@ -131,10 +143,10 @@ namespace skyshim::papyrusvm
 			a_log("PAPYRUS_VM note: builtin preferred; overlapping patches will skip external PapyrusTweaks.dll (not a full replacement)");
 		}
 
+		bool committed = false;
 		patchutil::PatchTransaction tx;
 		try {
 			if (!RunAll(a_log, PatchPhase::Validate)) {
-				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (validation failed; no bytes written)");
 				return false;
 			}
@@ -145,62 +157,65 @@ namespace skyshim::papyrusvm
 			}
 
 			if (!RunAll(a_log, PatchPhase::Prepare)) {
-				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (prepare failed; no bytes written)");
 				return false;
 			}
 			if (!RunAll(a_log, PatchPhase::Apply)) {
 				MarkAppliedPatchesRolledBack(a_log);
 				if (!tx.Rollback(a_log)) {
-					LogSummary(a_log);
 					if (a_log) a_log("PAPYRUS_VM=ABORT (apply failed; rollback unrecoverable)");
 					return false;
 				}
-				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (apply failed; rolled back)");
 				return false;
 			}
 			if (!RunAll(a_log, PatchPhase::Verify)) {
 				MarkAppliedPatchesRolledBack(a_log);
 				if (!tx.Rollback(a_log)) {
-					LogSummary(a_log);
 					if (a_log) a_log("PAPYRUS_VM=ABORT (verify failed; rollback unrecoverable)");
 					return false;
 				}
-				LogSummary(a_log);
 				if (a_log) a_log("PAPYRUS_VM=FAIL (verify failed; rolled back)");
 				return false;
 			}
 			tx.Commit();
-			if (!OpenFileLog(a_logDir) && a_log) {
-				a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log unavailable; patch state unchanged)");
-			}
+			CommitPatchInstallState();
+			std::size_t resultCount = 0;
+			const auto* results = GetPatchResults(resultCount);
+			g_active = ComputeActiveFromResults(resultCount, results);
+			committed = true;
 		} catch (...) {
-			MarkAppliedPatchesRolledBack(a_log);
+			if (!PatchesInstallCommitted()) {
+				MarkAppliedPatchesRolledBack(a_log);
+			}
 			if (!tx.Rollback(a_log) && a_log) {
 				a_log("PAPYRUS_VM=ABORT (exception; rollback unrecoverable)");
 			} else if (a_log) {
 				a_log("PAPYRUS_VM=FAIL (exception during install)");
 			}
-			LogSummary(a_log);
 			return false;
 		}
 
-		if (!g_fileLog) {
-			OpenFileLog(a_logDir);
-		}
-		LogSummary(a_log);
-		g_active = AnyPatchApplied() && !AnyEnabledPatchFailed();
+		if (committed) {
+			const PostCommitLogOptions logOpts{};
+			if (PostCommitFileLogWouldSucceed(logOpts)) {
+				OpenSkyshimPapyrusFileLog(a_logDir);
+			} else if (a_log) {
+				a_log("PAPYRUS_VM=WARN (SkyshimPapyrus.log unavailable; committed patch state unchanged)");
+			}
+			LogSummaryToFile(a_log);
 
-		if (a_log) {
-			if (g_active) {
-				a_log("PAPYRUS_VM=PASS (patches applied; subset of PapyrusTweaks; settings=Data/SKSE/Plugins/SkyshimPapyrus.ini)");
-			} else if (AnyEnabledPatchFailed()) {
-				a_log("PAPYRUS_VM=FAIL (one or more patches failed)");
-			} else {
-				a_log("PAPYRUS_VM=WARN (no patches applied; all disabled or skipped)");
+			if (a_log) {
+				if (g_active) {
+					a_log("PAPYRUS_VM=PASS (patches applied; subset of PapyrusTweaks; settings=Data/SKSE/Plugins/SkyshimPapyrus.ini)");
+				} else if (AnyEnabledPatchFailed()) {
+					a_log("PAPYRUS_VM=FAIL (one or more patches failed)");
+				} else {
+					a_log("PAPYRUS_VM=WARN (no patches applied; all disabled or skipped)");
+				}
 			}
 		}
+
 		return !UnrecoverablePatchState();
 	}
 }

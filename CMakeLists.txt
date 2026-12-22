@@ -61,7 +61,8 @@ target_compile_definitions(skyshim PRIVATE SKYSHIM_ENGINE_FIXES=1)
 find_path(SIMPLEINI_INCLUDE_DIRS "SimpleIni.h" REQUIRED)
 add_library(skyshim_papyrusvm STATIC
 	src/papyrusvm/papyrusvm.cpp src/papyrusvm/patch_report.cpp src/papyrusvm/patch_util.cpp src/papyrusvm/settings.cpp
-	src/papyrusvm/max_ops_codegen.cpp src/papyrusvm/stack_dump_codegen.cpp src/papyrusvm/max_ops.cpp
+	src/papyrusvm/max_ops_codegen.cpp src/papyrusvm/stack_dump_codegen.cpp src/papyrusvm/patch_memory_win.cpp
+	src/papyrusvm/install_post_commit.cpp src/papyrusvm/max_ops.cpp
 	src/papyrusvm/recursion.cpp src/papyrusvm/toggle_script.cpp src/papyrusvm/stack_dump_timeout.cpp)
 target_include_directories(skyshim_papyrusvm PRIVATE src ${SIMPLEINI_INCLUDE_DIRS})
 target_compile_options(skyshim_papyrusvm PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
@@ -73,6 +74,14 @@ target_compile_definitions(skyshim PRIVATE SKYSHIM_PAPYRUS_VM=1)
 add_executable(papyrusvm_codegen_test tests/papyrusvm_codegen_test.cpp src/papyrusvm/max_ops_codegen.cpp src/papyrusvm/stack_dump_codegen.cpp)
 target_include_directories(papyrusvm_codegen_test PRIVATE src)
 target_compile_options(papyrusvm_codegen_test PRIVATE /utf-8)
+
+add_executable(papyrusvm_post_commit_test tests/papyrusvm_post_commit_test.cpp src/papyrusvm/patch_report.cpp src/papyrusvm/install_post_commit.cpp)
+target_include_directories(papyrusvm_post_commit_test PRIVATE src)
+target_compile_options(papyrusvm_post_commit_test PRIVATE /utf-8)
+
+add_executable(papyrusvm_patch_memory_test tests/papyrusvm_patch_memory_test.cpp src/papyrusvm/patch_memory_win.cpp)
+target_include_directories(papyrusvm_patch_memory_test PRIVATE src)
+target_compile_options(papyrusvm_patch_memory_test PRIVATE /utf-8)
 
 # 中身の無い EngineFixes.dll(src/enginefixes/stub)。Community Shaders などの「EngineFixes.dll があるか」の確認を通すためのもの。Data\SKSE\Plugins に置く。
 add_library(enginefixes_stub SHARED src/enginefixes/stub/stub.cpp)

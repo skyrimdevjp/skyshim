@@ -2,6 +2,8 @@
 
 #include "patch_util.h"
 
+#include "patch_memory_win.h"
+
 #include <Windows.h>
 
 #include <cstring>
@@ -43,47 +45,15 @@ namespace skyshim::papyrusvm::patchutil
 			return true;
 		}
 
-		bool MemoryProtectionMatches(std::uintptr_t a_addr, DWORD a_expected, LogFn a_log, const char* a_label)
-		{
-			MEMORY_BASIC_INFORMATION mbi{};
-			if (!VirtualQuery(reinterpret_cast<const void*>(a_addr), &mbi, sizeof(mbi))) {
-				if (a_log) a_log("PAPYRUS_VM %s=FAIL (VirtualQuery after protect %p)", a_label, reinterpret_cast<void*>(a_addr));
-				return false;
-			}
-			const DWORD prot = mbi.Protect & ~(PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE);
-			if (prot != a_expected) {
-				if (a_log) {
-					a_log("PAPYRUS_VM %s=FAIL (protect restore mismatch %p expected=0x%lx got=0x%lx)", a_label,
-						reinterpret_cast<void*>(a_addr), a_expected, prot);
-				}
-				return false;
-			}
-			return true;
-		}
-
 		bool SafeWriteSpan(std::uintptr_t a_dst, std::span<const std::uint8_t> a_src, LogFn a_log, const char* a_label)
 		{
-			DWORD oldProt{};
-			if (!VirtualProtect(reinterpret_cast<void*>(a_dst), a_src.size(), PAGE_EXECUTE_READWRITE, &oldProt)) {
-				if (a_log) a_log("PAPYRUS_VM %s=FAIL (VirtualProtect writable %p err=%lu)", a_label, reinterpret_cast<void*>(a_dst), GetLastError());
-				g_patchInstallFailed = true;
-				return false;
-			}
-			std::memcpy(reinterpret_cast<void*>(a_dst), a_src.data(), a_src.size());
-
-			DWORD restoredProt{};
-			if (!VirtualProtect(reinterpret_cast<void*>(a_dst), a_src.size(), oldProt, &restoredProt)) {
-				if (a_log) a_log("PAPYRUS_VM %s=FAIL (VirtualProtect restore %p err=%lu)", a_label, reinterpret_cast<void*>(a_dst), GetLastError());
-				g_unrecoverableRollback = true;
-				return false;
-			}
-			if (restoredProt != oldProt && !MemoryProtectionMatches(a_dst, oldProt, a_log, a_label)) {
-				g_unrecoverableRollback = true;
-				return false;
-			}
-			if (!FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(a_dst), a_src.size())) {
-				if (a_log) a_log("PAPYRUS_VM %s=FAIL (FlushInstructionCache %p err=%lu)", a_label, reinterpret_cast<void*>(a_dst), GetLastError());
-				g_patchInstallFailed = true;
+			const bool rollback = std::strcmp(a_label, "rollback") == 0;
+			if (!patchmemory::WriteSpan(a_dst, a_src, a_log, a_label)) {
+				if (rollback) {
+					g_unrecoverableRollback = true;
+				} else {
+					g_patchInstallFailed = true;
+				}
 				return false;
 			}
 			return true;

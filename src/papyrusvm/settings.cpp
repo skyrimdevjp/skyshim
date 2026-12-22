@@ -64,23 +64,29 @@ namespace skyshim::papyrusvm
 
 		std::error_code fsEc;
 		const bool      fileExists = std::filesystem::exists(path, fsEc);
+		if (fsEc) {
+			iniLoadState = IniLoadState::Failed;
+			LogIni(a_log, "ini exists check failed; defaults kept, not overwritten");
+		}
 
 		CSimpleIniA ini;
 		ini.SetUnicode();
 		const auto rc = ini.LoadFile(path);
-		if (rc == SI_OK || rc == SI_UPDATED) {
-			iniLoadState = IniLoadState::Ok;
-		} else if (rc == SI_FILE) {
-			if (!fileExists) {
-				iniLoadState = IniLoadState::Missing;
-				LogIni(a_log, "ini missing; defaults will be written on save");
+		if (iniLoadState != IniLoadState::Failed) {
+			if (rc == SI_OK || rc == SI_UPDATED) {
+				iniLoadState = IniLoadState::Ok;
+			} else if (rc == SI_FILE) {
+				if (!fileExists && !fsEc) {
+					iniLoadState = IniLoadState::Missing;
+					LogIni(a_log, "ini missing; defaults will be written on save");
+				} else {
+					iniLoadState = IniLoadState::Failed;
+					LogIni(a_log, "ini exists but LoadFile failed (e.g. access denied); defaults kept, not overwritten");
+				}
 			} else {
 				iniLoadState = IniLoadState::Failed;
-				LogIni(a_log, "ini exists but LoadFile failed (e.g. access denied); defaults kept, not overwritten");
+				LogIni(a_log, "LoadFile failed; defaults kept (existing file not overwritten)");
 			}
-		} else {
-			iniLoadState = IniLoadState::Failed;
-			LogIni(a_log, "LoadFile failed; defaults kept (existing file not overwritten)");
 		}
 
 		const char* vm = "VM";

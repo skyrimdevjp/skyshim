@@ -365,10 +365,7 @@ namespace
 		} catch (...) {
 			Log("PAPYRUS_VM=FAIL (exception while installing)");
 		}
-		if (skyshim::papyrusvm::UnrecoverablePatchState()) {
-			Log("STOP: PAPYRUS_VM unrecoverable rollback (fatal; distinct from ordinary install failure)");
-			return false;
-		}
+		skyshim::papyrusvm::HaltIfUnrecoverablePatchState(&Log);
 		if (ok && skyshim::papyrusvm::ShouldSkipExternalPapyrusTweaks()) {
 			skyshim::plugins::SetSkipped(L"PapyrusTweaks.dll",
 				"overlapping papyrusvm patches active (not a full PapyrusTweaks replacement; load external DLL for other tweaks)");

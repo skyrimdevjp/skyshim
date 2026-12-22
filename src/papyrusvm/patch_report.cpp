@@ -8,6 +8,8 @@ namespace skyshim::papyrusvm
 	{
 		std::array<PatchResult, 4> g_results{};
 		std::size_t                g_count{ 0 };
+		bool                       g_installCommitted{ false };
+		bool                       g_snapshotSkipExternal{ false };
 
 		void Push(const char* a_name, PatchOutcome a_outcome, const char* a_detail)
 		{
@@ -19,6 +21,8 @@ namespace skyshim::papyrusvm
 	void ResetPatchResults()
 	{
 		g_count = 0;
+		g_installCommitted = false;
+		g_snapshotSkipExternal = false;
 	}
 
 	const PatchResult* GetPatchResults(std::size_t& a_count)
@@ -65,8 +69,20 @@ namespace skyshim::papyrusvm
 		return false;
 	}
 
+	void CommitPatchInstallState()
+	{
+		g_snapshotSkipExternal = AnyPatchApplied() && !AnyEnabledPatchFailed();
+		g_installCommitted = true;
+	}
+
+	bool PatchesInstallCommitted() { return g_installCommitted; }
+
 	void MarkAppliedPatchesRolledBack(LogFn a_log)
 	{
+		if (g_installCommitted) {
+			if (a_log) a_log("PAPYRUS_VM patch outcomes: rollback report skipped (already committed)");
+			return;
+		}
 		for (std::size_t i = 0; i < g_count; ++i) {
 			if (g_results[i].outcome == PatchOutcome::Applied) {
 				g_results[i].outcome = PatchOutcome::Failed;
@@ -78,7 +94,9 @@ namespace skyshim::papyrusvm
 
 	bool ShouldSkipExternalPapyrusTweaks()
 	{
-		// 内蔵は PapyrusTweaks の部分セット。重複パッチ防止のためスキップするが、全機能の代替ではない。
+		if (g_installCommitted) {
+			return g_snapshotSkipExternal;
+		}
 		return AnyPatchApplied() && !AnyEnabledPatchFailed();
 	}
 }

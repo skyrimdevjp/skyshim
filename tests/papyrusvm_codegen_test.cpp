@@ -97,6 +97,58 @@ namespace
 
 		const std::uintptr_t farTarget = 0xFFFF000000000000ULL;
 		Check(TryEncodeRel32(0x1000, farTarget, &rel) == BuildStatus::Rel32OutOfRange, "rel32 far reject");
+
+		Check(TryEncodeRel32(0, 0x7FFFFFFFULL, &rel) == BuildStatus::Ok && rel == 0x7FFFFFFF, "rel32 INT32_MAX");
+		Check(TryEncodeRel32(0, 0x80000000ULL, &rel) == BuildStatus::Rel32OutOfRange, "just past INT32_MAX");
+		Check(TryEncodeRel32(0x80000000ULL, 0, &rel) == BuildStatus::Ok && rel == static_cast<std::int32_t>(0x80000000U), "rel32 INT32_MIN");
+		Check(TryEncodeRel32(0x80000001ULL, 0, &rel) == BuildStatus::Rel32OutOfRange, "just past INT32_MIN");
+		Check(TryEncodeRel32(0, 0, nullptr) != BuildStatus::Ok, "null rel out rejected");
+	}
+
+	void TestMaxOpsCaveBytesFull()
+	{
+		using namespace skyshim::papyrusvm::maxops_codegen;
+		const std::uintptr_t caveAddr = 0x00007FF612788000ULL;
+		const std::uintptr_t loopHead = 0x00007FF6127800C0ULL;
+		const std::uintptr_t loopExit = 0x00007FF6127804ABULL;
+		std::uint8_t         cave[kCaveSize]{};
+		const auto           built = BuildCave(caveAddr, 500, loopHead, loopExit, cave, sizeof(cave));
+		Check(built.status == BuildStatus::Ok, "cave 500 built");
+		const std::uint8_t expectPrefix[] = { 0x41, 0xFF, 0xC6, 0x41, 0x81, 0xFE };
+		Check(std::memcmp(cave, expectPrefix, sizeof(expectPrefix)) == 0, "inc+cmp prefix");
+		std::uint32_t imm{};
+		std::memcpy(&imm, cave + 6, 4);
+		Check(imm == 500U, "cmp imm32 limit");
+		Check(cave[10] == 0x41 && cave[11] == 0xB8 && cave[12] == 0x08 && cave[13] == 0x2A, "mov r8d 10760");
+		Check(cave[16] == 0x0F && cave[17] == 0x82, "jb opcode");
+		Check(cave[22] == 0xE9, "jmp rel32 opcode");
+		Check(VerifyCaveRel32(cave, kCaveSize, caveAddr, loopHead, loopExit), "branch targets exact");
+		Check(BuildCave(caveAddr, 500, loopHead, loopExit, nullptr, kCaveSize).status == BuildStatus::BufferTooSmall, "null out rejected");
+	}
+
+	void TestMaxOpsInlineUnchanged()
+	{
+		using namespace skyshim::papyrusvm::maxops_codegen;
+		std::uint8_t out[kInlinePatchSize]{};
+		const auto   r = BuildInlineImm8(101, kVanilla19, out, sizeof(out));
+		Check(r.status == BuildStatus::Ok, "inline 101");
+		for (std::size_t i = 0; i < kInlinePatchSize; ++i) {
+			if (i == 6) continue;
+			if (out[i] != kVanilla19[i]) {
+				Check(false, "inline byte unchanged");
+				break;
+			}
+		}
+		Check(out[6] == 101, "inline imm8 only changes limit");
+	}
+
+	void TestStackDumpImm32Bytes()
+	{
+		using namespace skyshim::papyrusvm::stackdump_codegen;
+		const auto b15000 = MakeAddEaxImm32(15000);
+		Check(b15000[0] == 0x05 && b15000[1] == 0x98 && b15000[2] == 0x3A && b15000[3] == 0x00 && b15000[4] == 0x00, "15000 imm le");
+		const auto b128 = MakeAddEaxImm32(128);
+		Check(b128[1] == 0x80 && b128[2] == 0x00, "128 imm le");
 	}
 
 	void TestMaxOpsPatchSiteJmp()
@@ -139,9 +191,12 @@ int main()
 	TestMaxOpsEffective();
 	TestMaxOpsInline();
 	TestMaxOpsCave27();
+	TestMaxOpsCaveBytesFull();
+	TestMaxOpsInlineUnchanged();
 	TestMaxOpsRel32Range();
 	TestMaxOpsPatchSiteJmp();
 	TestStackDump();
+	TestStackDumpImm32Bytes();
 
 	if (g_failures == 0) {
 		std::printf("papyrusvm_codegen_test: PASS (all cases)\n");

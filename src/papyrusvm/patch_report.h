@@ -31,5 +31,8 @@ namespace skyshim::papyrusvm
 	bool AnyEnabledPatchFailed();
 	void MarkAppliedPatchesRolledBack(LogFn a_log);
 
+	void CommitPatchInstallState();
+	[[nodiscard]] bool PatchesInstallCommitted();
+
 	bool ShouldSkipExternalPapyrusTweaks();
 }

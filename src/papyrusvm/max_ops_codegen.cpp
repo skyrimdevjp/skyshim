@@ -53,7 +53,11 @@ namespace skyshim::papyrusvm::maxops_codegen
 			r.status = BuildStatus::BadLimit;
 			return r;
 		}
-		if (!a_out || a_cap < kCaveSize) {
+		if (!a_out) {
+			r.status = BuildStatus::BufferTooSmall;
+			return r;
+		}
+		if (a_cap < kCaveSize) {
 			r.status = BuildStatus::BufferTooSmall;
 			return r;
 		}
@@ -111,7 +115,11 @@ namespace skyshim::papyrusvm::maxops_codegen
 			r.status = BuildStatus::BadLimit;
 			return r;
 		}
-		if (!a_out || a_cap < kInlinePatchSize) {
+		if (!a_out) {
+			r.status = BuildStatus::BufferTooSmall;
+			return r;
+		}
+		if (a_cap < kInlinePatchSize) {
 			r.status = BuildStatus::BufferTooSmall;
 			return r;
 		}

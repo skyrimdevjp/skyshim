@@ -10,4 +10,7 @@ namespace skyshim::papyrusvm
 
 	// パッチのロールバックが検証できなかった場合 true（起動を中止すべき）。
 	bool UnrecoverablePatchState();
+
+	// 復元不能時はプロセスを終了する（通常の install 失敗では呼ばない）。
+	void HaltIfUnrecoverablePatchState(LogFn a_log);
 }
