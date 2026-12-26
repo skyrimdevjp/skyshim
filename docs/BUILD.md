@@ -1115,8 +1115,16 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 
 **隔離した試験**: 環境変数 `SKYSHIM_USER_DIR=<フォルダ>` を付けて起動すると、ゲームの「ドキュメント」が `<フォルダ>\Documents`、`AppData\Local` が `<フォルダ>\AppData` になる。Skyshim のログもそちらに書く。利用者のセーブ、ini、`plugins.txt` には触れない。先に `<フォルダ>\Documents\My Games\Skyrim Special Edition` に ini を置く。
 
-- 替わるのは、ゲーム本体、Skyshim、内蔵の機能(ログ、co-save、co-save の掃除)。**外部のプラグイン**が自分で調べる場所は替わらない(SSE Display Tweaks のログは、本来の `SKSE` フォルダに書かれる)。
+- 替わるのは、ゲーム本体、Skyshim、内蔵の機能(ログ、co-save、co-save の掃除)と、`SHGetFolderPathA/W`、`SHGetKnownFolderPath` を取り込み表から呼ぶ外部のプラグイン。`GetProcAddress` などで調べるプラグインの分は替わらない。
 - 背面のウィンドウでも進むように、ini の `[General]` に `bAlwaysActive=1` を書く。
+
+- `SKYSHIM_SELFTEST` に `SKYSHIM_SELFTEST_DELETE=1` を足すと、ロードの後にそのセーブを消し、`.ess` と `.skse` の有無を記録する(`SKYSHIM_USER_DIR` を使うときだけ)。
+- 試験用のゲームの `Data\Scripts` に、`build-se\Scripts` の `.pex` を入れておく。無いまま `SKYSHIM_SELFTEST_PAPYRUS` を使うと、`not dispatched` の後に落ちる。
+
+**内蔵の Display Tweaks(D1、既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
+
+- `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`、`passive` は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間をログに書く。
+- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。
 
 **メモリの比較**: `SKYSHIM_DUMP_MEMORY=<フォルダ>` で、メインメニューの時点のメモリを書き出す。**同じ `skyshim.dll`** で取った 2 回分を比べる(ビルドし直すと、内蔵機能の飛び先が全部ずれる)。
 
@@ -1128,5 +1136,6 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
     build-se\skyshim_loader.exe <ゲームのフォルダ>
     python tools\renderperf_stats.py renderperf.csv
 
+- CSV の `main_cpu_ms` は、そのフレームでメインスレッドが使った CPU の時間(待つ間の空回りも含む)。
 - 普通のウィンドウでは、`iVSyncPresentInterval=0` でも約 60 FPS に張り付いた(この PC の場合)。外部の SSE Display Tweaks で `EnableVSync=false`、`EnableTearing=true`、`SwapEffect=flip_discard`、`FramerateLimit=0` にすると外れる。
 - ほかの重い処理が動いていると、フレームの時間が大きくばらつく。区間を短くして、交互に多く測る。
