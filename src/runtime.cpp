@@ -17,6 +17,7 @@
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #include "animqueuefix/animqueuefix.h"
+#include "renderperf/renderperf.h"
 #include "user_dir.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
@@ -499,6 +500,7 @@ namespace
 		InstallAnimQueueFix();
 		InstallPo3Tweaks();
 		if (!InstallPapyrusVm()) return;
+		if (!skyshim::renderperf::Install(&Log)) return;  // 計測を頼まれたときだけ、割り込みを入れる
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);
