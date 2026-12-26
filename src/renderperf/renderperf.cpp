@@ -44,6 +44,7 @@ namespace skyshim::renderperf
 			std::uint32_t scene, segment;
 			char          arm;
 			std::int64_t  interval, collect, shadow, render;
+			std::uint64_t cycles;  // 前のフレームの区切りから、メインスレッドが使った CPU の周期(待ちの間の空回りも含む)
 			std::uint32_t collectCalls;
 			std::uint32_t added[4];
 			std::uint32_t skipped, mismatched;
@@ -95,6 +96,9 @@ namespace skyshim::renderperf
 			if (!(b.radius > 0.0f) || !std::isfinite(b.radius) || !std::isfinite(b.center.x + b.center.y + b.center.z)) return kBadBound;
 			return kOpaque;
 		}
+
+		std::uint64_t g_cycles = 0, g_lastCycles = 0, g_firstTsc = 0;
+		std::int64_t  g_firstTick = 0;
 
 		std::int64_t Ticks()
 		{
@@ -219,15 +223,16 @@ namespace skyshim::renderperf
 		{
 			FILE* f = fopen(g_out.c_str(), "w");
 			if (!f) { g_log("RENDERPERF_BENCH=FAIL (cannot write %s)", g_out.c_str()); return; }
-			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms,alpha,skinned,moving,flagged,badbound,opaque,lt4,lt8,lt16,lt32,lt64,ge64,units_per_texel\n");
+			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms,alpha,skinned,moving,flagged,badbound,opaque,lt4,lt8,lt16,lt32,lt64,ge64,units_per_texel,main_cpu_ms\n");
 			const double ms = 1000.0 / static_cast<double>(g_frequency);
+			const double cycleMs = static_cast<double>(Ticks() - g_firstTick) * ms / static_cast<double>(__rdtsc() - g_firstTsc);
 			for (std::size_t i = 0; i < g_rowCount; ++i) {
 				const auto& r = g_rows[i];
 				fprintf(f, "%u,%s,%u,%c,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%u,%u,%.4f,%.4f", r.scene, g_scenes[r.scene].cell.c_str(), r.segment, r.arm, r.interval * ms, r.collect * ms, r.shadow * ms, r.render * ms,
 					r.collectCalls, r.added[0], r.added[1], r.added[2], r.added[3], r.skipped, r.mismatched, r.gpuRender, r.gpuShadow);
 				for (const auto n : r.classes) fprintf(f, ",%u", n);
 				for (const auto n : r.sizes) fprintf(f, ",%u", n);
-				fprintf(f, ",%.4f\n", r.unitsPerTexel);
+				fprintf(f, ",%.4f,%.4f\n", r.unitsPerTexel, r.cycles * cycleMs);
 			}
 			fclose(f);
 			g_log("RENDERPERF_BENCH=PASS (%zu rows, %u GPU frames dropped, %u calls on another thread, %s)", g_rowCount, g_gpu.Dropped(), g_foreignThread.load(), g_out.c_str());
@@ -250,6 +255,7 @@ namespace skyshim::renderperf
 			g_now.segment = static_cast<std::uint32_t>(g_segment);
 			g_now.arm = g_pattern[g_segment];
 			g_now.interval = a_interval;
+			g_now.cycles = g_cycles - g_lastCycles;
 			g_now.gpuRender = g_now.gpuShadow = -1.0f;
 			g_rows[g_rowCount++] = g_now;
 			if (g_rowCount == g_rows.size()) return true;
@@ -317,6 +323,9 @@ namespace skyshim::renderperf
 		void OnFrame()
 		{
 			if (!g_start.load(std::memory_order_relaxed)) return;
+			if (!g_firstTsc) { g_firstTsc = __rdtsc(); g_firstTick = Ticks(); }
+			g_lastCycles = g_cycles;
+			QueryThreadCycleTime(GetCurrentThread(), &g_cycles);
 			const auto now = Ticks();
 			if (!g_mainThread) {
 				g_mainThread = GetCurrentThreadId();
