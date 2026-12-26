@@ -10,6 +10,8 @@
 #include "selftest_papyrus.h"
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
+#include "diag/memory_dump.h"
+#include "renderperf/renderperf.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -62,19 +64,19 @@ namespace skyshim::engine
 		return true;
 	}
 
+	// コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)。
+	void RunConsole(const char* a_command)
+	{
+		auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
+		auto* script = factory ? factory->Create() : nullptr;
+		if (!script) return;
+		script->SetCommand(a_command);
+		script->CompileAndRun(nullptr);
+		delete script;
+	}
+
 	namespace
 	{
-		// コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)。
-		void RunConsole(const char* a_command)
-		{
-			auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
-			auto* script = factory ? factory->Create() : nullptr;
-			if (!script) return;
-			script->SetCommand(a_command);
-			script->CompileAndRun(nullptr);
-			delete script;
-		}
-
 		// 自動の確認(環境変数 SKYSHIM_SELFTEST を設定して起動したときだけ動く)。人が操作しなくても、セーブとロードの処理を通す。
 		// メインメニューから、コンソールの命令でゲームを始め(coc)、「SkyshimSelfTest」という名前でセーブし、そのセーブをロードする。
 		// プラグインへのメッセージと co-save(.skse)の確認に使う(docs\BUILD.md の 10.8)。できたセーブは、確認のあとで消す。
@@ -299,6 +301,8 @@ namespace skyshim::engine
 					// SKSE プラグインへの kDataLoaded。SKSE はデータの読み込みの直後に送るが、その場所への割り込みは無いので、
 					// メインメニューが開いた時点(データの読み込みは済んでいる)で、メインスレッドから送る。
 					skyshim::plugins::NotifyDataLoaded();
+					skyshim::diag::DumpMemoryIfRequested(a_log);  // 調査用(SKYSHIM_DUMP_MEMORY)
+					skyshim::renderperf::OnDataLoaded();          // 計測用(SKYSHIM_RENDERPERF_BENCH)
 					if (std::getenv("SKYSHIM_SELFTEST")) std::thread([a_log] { SelfTest(a_log); }).detach();
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。

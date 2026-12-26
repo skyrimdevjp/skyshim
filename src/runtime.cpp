@@ -17,6 +17,8 @@
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #include "animqueuefix/animqueuefix.h"
+#include "renderperf/renderperf.h"
+#include "user_dir.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -71,8 +73,12 @@ namespace
 	void OpenLog()
 	{
 		wchar_t docs[MAX_PATH]{};
-		if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) return;
-		auto dir = std::filesystem::path(docs) / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
+		auto    base = skyshim::TestUserDir(L"Documents");
+		if (base.empty()) {
+			if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) return;
+			base = docs;
+		}
+		auto dir = base / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
 		g_logDir = dir;
@@ -494,6 +500,7 @@ namespace
 		InstallAnimQueueFix();
 		InstallPo3Tweaks();
 		if (!InstallPapyrusVm()) return;
+		if (!skyshim::renderperf::Install(&Log)) return;  // 計測を頼まれたときだけ、割り込みを入れる
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);
@@ -573,8 +580,26 @@ namespace
 		return nullptr;
 	}
 
+	using SHGetFolderPathA_t = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPSTR);
+	SHGetFolderPathA_t g_origSHGetFolderPathA = nullptr;
+
+	HRESULT WINAPI Hook_SHGetFolderPathA(HWND a_window, int a_folder, HANDLE a_token, DWORD a_flags, LPSTR a_path)
+	{
+		const int id = a_folder & 0xFF;
+		if (id == CSIDL_PERSONAL || id == CSIDL_LOCAL_APPDATA) {
+			const auto dir = skyshim::TestUserDir(id == CSIDL_PERSONAL ? L"Documents" : L"AppData");
+			if (!dir.empty() && WideCharToMultiByte(CP_ACP, 0, dir.c_str(), -1, a_path, MAX_PATH, nullptr, nullptr)) return S_OK;
+		}
+		return g_origSHGetFolderPathA(a_window, a_folder, a_token, a_flags, a_path);
+	}
+
 	bool HookIAT()
 	{
+		if (!skyshim::TestUserDir(L"Documents").empty()) {
+			g_origSHGetFolderPathA = static_cast<SHGetFolderPathA_t>(PatchIAT("SHELL32.dll", "SHGetFolderPathA", reinterpret_cast<void*>(&Hook_SHGetFolderPathA)));
+			Log("USER_DIR=%s", g_origSHGetFolderPathA ? "PASS (test folder)" : "FAIL (SHGetFolderPathA not imported)");
+			if (!g_origSHGetFolderPathA) TerminateProcess(GetCurrentProcess(), 2);  // 利用者のセーブと ini に触れないよう、ここで止める
+		}
 		g_origGetSystemMetrics = static_cast<GetSystemMetrics_t>(PatchIAT("USER32.dll", "GetSystemMetrics", reinterpret_cast<void*>(&Hook_GetSystemMetrics)));
 		Log("REMOTE_SESSION_HIDE=%s", g_origGetSystemMetrics ? "PASS (GetSystemMetrics hooked)" : "SKIPPED (not imported)");
 		g_origInitTermE = static_cast<InitTermE_t>(PatchIAT("api-ms-win-crt-runtime-l1-1-0.dll", "_initterm_e", reinterpret_cast<void*>(&Hook_initterm_e)));
