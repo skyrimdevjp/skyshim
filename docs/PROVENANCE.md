@@ -101,6 +101,15 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | 無効化 | `Skyshim\nopapyrusvm.txt` または `SKYSHIM_NO_PAPYRUS_VM`（互換で `nopyrustweaks.txt` / `SKYSHIM_NO_PAPYRUS_TWEAKS` も可）。有効時は外部 `PapyrusTweaks.dll` を読み飛ばす |
 | 現状のパッチ | フレームあたり VM op 上限、スタックダンプ待ち時間、ToggleScripts のセーブ整合、深い再帰の緩和(各ファイル先頭のコメント参照) |
 
+## 割り込みの土台、メモリの書き出し、描画の計測(`src\hooks\`、`src\diag\`、`src\renderperf\`、2026-12-26)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | **Skyshim 独自**。他者のコードは含まない |
+| 割り込みの土台 | `DISPLAY_TWEAKS_SPS_PLAN.md` の 3 章から書いた。使うのは Windows の API だけ |
+| 描画の計測 | `RENDER_PERF_SPEC.md` の 2.2、2.3、3 章と 5.1 の、[G](自分の逆アセンブル)と [H](MIT 版 CommonLib)の事実だけを使う。[S](SPS の調査)は使っていない。場所は 101494 +0xB2、288074 の 0x18、305885 の 0x0A、35556 +0x2DC |
+| SSE Display Tweaks | まだコードは入れていない。D0 では、外部の DLL(0.5.25、MIT)を試験用のフォルダで動かし、書き換えた場所を記録した |
+
 ## Scrambled Bugs 17 の取り込み(`src\scrambledbugs\`、2026-10-09)
 
 | 項目 | 内容 |
