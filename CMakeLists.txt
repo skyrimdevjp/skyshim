@@ -91,6 +91,14 @@ add_executable(papyrusvm_halt_path_test tests/papyrusvm_halt_path_test.cpp src/p
 target_include_directories(papyrusvm_halt_path_test PRIVATE src)
 target_compile_options(papyrusvm_halt_path_test PRIVATE /utf-8)
 
+# 割り込みの共通の土台(src/hooks。ゲームにも CommonLib にも依存しない)。
+add_library(skyshim_hooks STATIC src/hooks/patchset.cpp)
+target_compile_options(skyshim_hooks PRIVATE /utf-8 /permissive- /W4)
+add_executable(hooks_patchset_test tests/hooks_patchset_test.cpp)
+target_include_directories(hooks_patchset_test PRIVATE src)
+target_compile_options(hooks_patchset_test PRIVATE /utf-8)
+target_link_libraries(hooks_patchset_test PRIVATE skyshim_hooks)
+
 # 中身の無い EngineFixes.dll(src/enginefixes/stub)。Community Shaders などの「EngineFixes.dll があるか」の確認を通すためのもの。Data\SKSE\Plugins に置く。
 add_library(enginefixes_stub SHARED src/enginefixes/stub/stub.cpp)
 set_target_properties(enginefixes_stub PROPERTIES OUTPUT_NAME EngineFixes)
