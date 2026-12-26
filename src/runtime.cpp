@@ -17,6 +17,7 @@
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #include "animqueuefix/animqueuefix.h"
+#include "displaytweaks/displaytweaks.h"
 #include "renderperf/renderperf.h"
 #include "user_dir.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
@@ -405,6 +406,34 @@ namespace
 #endif
 	}
 
+	// SSE Display Tweaks の内蔵版(src/displaytweaks。MIT)。Havok と操作の修正がまだ無いので、既定は off。
+	// 入れる: ログのフォルダに displaytweaks.txt を置くか、環境変数 SKYSHIM_DISPLAY_TWEAKS を設定する。
+	// 止める(こちらが優先): nodisplaytweaks.txt / SKYSHIM_NO_DISPLAY_TWEAKS。off のときは、外部の SSEDisplayTweaks.dll が今までどおり読み込まれる。
+	void InstallDisplayTweaks()
+	{
+		std::error_code ec;
+		const auto requested = [&](const wchar_t* a_file, const wchar_t* a_env) {
+			return (!g_logDir.empty() && std::filesystem::exists(g_logDir / a_file, ec)) || GetEnvironmentVariableW(a_env, nullptr, 0) != 0;
+		};
+		if (!requested(L"displaytweaks.txt", L"SKYSHIM_DISPLAY_TWEAKS")) return;
+		if (requested(L"nodisplaytweaks.txt", L"SKYSHIM_NO_DISPLAY_TWEAKS")) { Log("DISPLAY_TWEAKS=off (nodisplaytweaks.txt or SKYSHIM_NO_DISPLAY_TWEAKS)"); return; }
+		constexpr const wchar_t* dll = L"SSEDisplayTweaks.dll";
+		// メモリを確保する登録は、ゲームのコードを書き換える前に済ませる。
+		auto result = skyshim::displaytweaks::Result::kOff;
+		try {
+			skyshim::plugins::AddInternalListener([](skyshim::plugins::Message a_type) { skyshim::displaytweaks::OnMessage(a_type); });
+			skyshim::plugins::SetSkipped(dll, "built-in Display Tweaks is active");
+			result = skyshim::displaytweaks::Install(&Log);
+		} catch (...) {
+			Log("DISPLAY_TWEAKS=off (exception while preparing)");
+		}
+		if (result == skyshim::displaytweaks::Result::kOff) skyshim::plugins::ClearSkipped(dll);
+		if (result == skyshim::displaytweaks::Result::kCorrupted) {
+			Log("STOP: DISPLAY_TWEAKS cannot restore the game code - terminating the process");
+			TerminateProcess(GetCurrentProcess(), 1);
+		}
+	}
+
 	// 取り込んだ Scrambled Bugs 17(src/scrambledbugs。1.5.97 用。作者の許可を得て取り込んだもの)を、内蔵のプラグインとして登録する。
 	// プラグインの読み込みの中で、DLL のプラグインより先に、元と同じ手順(SKSEPlugin_Query → SKSEPlugin_Load)で入る。co-save も DLL のときと同じ。
 	// 有効なら、外部の ScrambledBugs.dll は読み込まない。
@@ -501,6 +530,7 @@ namespace
 		InstallPo3Tweaks();
 		if (!InstallPapyrusVm()) return;
 		if (!skyshim::renderperf::Install(&Log)) return;  // 計測を頼まれたときだけ、割り込みを入れる
+		InstallDisplayTweaks();
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);
