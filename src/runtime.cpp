@@ -554,9 +554,10 @@ namespace
 	}
 
 	// 実行ファイルの取り込み表の中の、指定した関数を差し替える。差し替え前の関数を返す(無ければ nullptr)。
-	void* PatchIAT(const char* a_dll, const char* a_func, void* a_new)
+	// a_module が nullptr なら、ゲームの実行ファイル。
+	void* PatchIAT(const char* a_dll, const char* a_func, void* a_new, void* a_module = nullptr)
 	{
-		auto base = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+		auto base = static_cast<BYTE*>(a_module ? a_module : GetModuleHandleW(nullptr));
 		auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
 		auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
 		auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -591,6 +592,32 @@ namespace
 			if (!dir.empty() && WideCharToMultiByte(CP_ACP, 0, dir.c_str(), -1, a_path, MAX_PATH, nullptr, nullptr)) return S_OK;
 		}
 		return g_origSHGetFolderPathA(a_window, a_folder, a_token, a_flags, a_path);
+	}
+
+	HRESULT WINAPI Hook_SHGetFolderPathW(HWND a_window, int a_folder, HANDLE a_token, DWORD a_flags, LPWSTR a_path)
+	{
+		const int id = a_folder & 0xFF;
+		if (id == CSIDL_PERSONAL || id == CSIDL_LOCAL_APPDATA) {
+			const auto dir = skyshim::TestUserDir(id == CSIDL_PERSONAL ? L"Documents" : L"AppData");
+			if (!dir.empty() && wcscpy_s(a_path, MAX_PATH, dir.c_str()) == 0) return S_OK;
+		}
+		return SHGetFolderPathW(a_window, a_folder, a_token, a_flags, a_path);
+	}
+
+	HRESULT WINAPI Hook_SHGetKnownFolderPath(REFKNOWNFOLDERID a_id, DWORD a_flags, HANDLE a_token, PWSTR* a_path)
+	{
+		const bool documents = a_id == FOLDERID_Documents;
+		if (documents || a_id == FOLDERID_LocalAppData) {
+			const auto dir = skyshim::TestUserDir(documents ? L"Documents" : L"AppData").wstring();
+			const auto size = (dir.size() + 1) * sizeof(wchar_t);
+			// 呼び出し側が CoTaskMemFree で解放する。
+			if (auto* const out = dir.empty() ? nullptr : static_cast<wchar_t*>(CoTaskMemAlloc(size))) {
+				memcpy(out, dir.c_str(), size);
+				*a_path = out;
+				return S_OK;
+			}
+		}
+		return SHGetKnownFolderPath(a_id, a_flags, a_token, a_path);
 	}
 
 	bool HookIAT()
@@ -636,6 +663,18 @@ bool skyshim::engine::GameInForeground()
 	if (!window) return false;
 	GetWindowThreadProcessId(window, &pid);
 	return pid == GetCurrentProcessId();
+}
+
+namespace skyshim
+{
+	void RedirectUserDir(void* a_module)
+	{
+		if (TestUserDir(L"Documents").empty()) return;
+		if (!g_origSHGetFolderPathA) return;
+		PatchIAT("SHELL32.dll", "SHGetFolderPathA", reinterpret_cast<void*>(&Hook_SHGetFolderPathA), a_module);
+		PatchIAT("SHELL32.dll", "SHGetFolderPathW", reinterpret_cast<void*>(&Hook_SHGetFolderPathW), a_module);
+		PatchIAT("SHELL32.dll", "SHGetKnownFolderPath", reinterpret_cast<void*>(&Hook_SHGetKnownFolderPath), a_module);
+	}
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)

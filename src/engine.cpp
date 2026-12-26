@@ -13,6 +13,7 @@
 #include "diag/memory_dump.h"
 #include "renderperf/renderperf.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
+#include "user_dir.h"
 #include "enginefixes/enginefixes.h"
 #endif
 #if defined(SKYSHIM_PO3_TWEAKS)
@@ -174,6 +175,18 @@ namespace skyshim::engine
 			}
 			if (ok) std::this_thread::sleep_for(40s);
 			if (events) a_log("SELFTEST registrations after load: %s", skyshim::events::DescribeRegistrations().c_str());
+			// SKYSHIM_SELFTEST_DELETE: ロードのあとで、そのセーブを消し、.ess と .skse の両方が消えたかを記録する。
+			// 試験用のフォルダ(SKYSHIM_USER_DIR)を使っているときだけ(利用者のセーブのフォルダでは行わない)。
+			if (const auto docs = skyshim::TestUserDir(L"Documents"); ok && !docs.empty() && std::getenv("SKYSHIM_SELFTEST_DELETE")) {
+				const auto base = docs / "My Games" / "Skyrim Special Edition" / "Saves";
+				const auto state = [base, a_log](const char* a_when) {
+					std::error_code ec;
+					a_log("SELFTEST %s: ess=%d skse=%d", a_when, std::filesystem::exists(base / "SkyshimSelfTest.ess", ec) ? 1 : 0, std::filesystem::exists(base / "SkyshimSelfTest.skse", ec) ? 1 : 0);
+				};
+				state("before delete");
+				ok = RunOnMain(a_log, "delete", 60, [] { skyshim::plugins::DeleteSaveForTest("SkyshimSelfTest"); });
+				state("after delete");
+			}
 			// 途中で止まったときは INCOMPLETE を付ける(「done」だけを見て、通ったと読み違えないように)。
 			a_log(ok ? "SELFTEST done" : "SELFTEST done INCOMPLETE (a step was not executed; rerun with the game window in the foreground)");
 		}

@@ -724,6 +724,13 @@ namespace skyshim::plugins
 		g_skipped.emplace_back(a_fileName, a_reason);
 	}
 
+	bool DeleteSaveForTest(const char* a_name)
+	{
+		if (!g_origDelete) return false;
+		DeleteSavegame_Hook(RE::BGSSaveLoadManager::GetSingleton(), a_name, 0);
+		return true;
+	}
+
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen)
 	{
 		std::size_t                    listeners = 0;

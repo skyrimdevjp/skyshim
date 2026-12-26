@@ -57,6 +57,9 @@ namespace skyshim::plugins
 	// この名前の DLL を、LoadAll で読み込まない(同じ機能を Skyshim が持っているとき)。a_reason はログに出す。LoadAll より前に呼ぶ。
 	void SetSkipped(const wchar_t* a_fileName, const char* a_reason);
 
+	// 自動の確認用: 割り込みと同じ道筋(kDeleteGame → ゲームの削除 → .skse の削除)で、セーブを消す。割り込みが無ければ false。メインスレッドで呼ぶ。
+	bool DeleteSaveForTest(const char* a_name);
+
 	// 「SKSE」からのメッセージを、登録ずみのプラグインへ送る。
 	void Dispatch(Message a_type, void* a_data, std::uint32_t a_dataLen);
 

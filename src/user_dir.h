@@ -18,4 +18,8 @@ namespace skyshim
 		std::free(value);
 		return dir;
 	}
+
+	// 試験用のフォルダを使っているとき、a_module(プラグインの DLL)が「ドキュメント」と「AppData\Local」を調べる関数も差し替える
+	// (プラグインのログや設定が、利用者のフォルダに書かれないように)。使っていなければ、何もしない。runtime.cpp にある。
+	void RedirectUserDir(void* a_module);
 }
