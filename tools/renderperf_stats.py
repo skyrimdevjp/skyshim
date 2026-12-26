@@ -34,7 +34,7 @@ for cell, segments in cells.items():
     for (run, seg), rows in segments.items():
         t = [float(r['interval_ms']) for r in rows]
         line = f'{run:3} {seg:3}  {rows[0]["arm"]}  {len(rows):6} {st.fmean(t):8.3f} {pct(t, .95):6.2f} {pct(t, .99):6.2f}'
-        if rows[0]['arm'] in 'AB':
+        if rows[0]['arm'] in 'ABR':
             line += f' | {mean(rows, "collect_ms"):6.3f} {mean(rows, "shadow_ms"):6.3f} {mean(rows, "render_ms"):7.3f}     | {mean(rows, "gpu_render_ms"):7.3f} {mean(rows, "gpu_shadow_ms"):8.3f}   |'
             line += ' '.join(f' {mean(rows, k):.0f}' for k in ('added0', 'added1', 'added2', 'added3', 'skipped', 'mismatched'))
         print(line)
@@ -43,8 +43,16 @@ for cell, segments in cells.items():
     keys = [k for k, rows in sorted(segments.items()) if rows[0]['arm'] == 'N']
     noise = [(b / a - 1) * 100 for a, b, k, m in zip(free, free[1:], keys, keys[1:]) if k[0] == m[0] and m[1] == k[1] + 1]
     if noise:
-        print('N vs N (noise): ' + ', '.join(f'{d:+.2f}%' for d in noise))
-    for arm in 'ABC':
+        text = 'N vs N (noise): ' + ', '.join(f'{d:+.2f}%' for d in noise)
+        if len(noise) > 2:
+            half = T95[min(len(noise) - 1, 20)] * st.stdev(noise) / math.sqrt(len(noise))
+            text += f'  mean {st.fmean(noise):+.2f}%  95% CI [{st.fmean(noise) - half:+.2f}, {st.fmean(noise) + half:+.2f}]'
+        print(text)
+    census = [r for rows in segments.values() if rows[0]['arm'] == 'R' for r in rows]
+    if census:
+        print('census (far cascades, per frame): ' + ', '.join(f'{k} {mean(census, k):.0f}' for k in ('alpha', 'skinned', 'moving', 'flagged', 'badbound', 'opaque')))
+        print('  opaque by size in texels: ' + ', '.join(f'{k} {mean(census, k):.0f}' for k in ('lt4', 'lt8', 'lt16', 'lt32', 'lt64', 'ge64')) + f'  (units per texel {mean(census, "units_per_texel"):.3f})')
+    for arm in 'ABCDE':
         diffs, stats = [], {k: [] for k in ('mean', 'p95', 'p99')}
         for run in {k[0] for k in segments}:
             order = [(seg, rows) for (r, seg), rows in sorted(segments.items()) if r == run]

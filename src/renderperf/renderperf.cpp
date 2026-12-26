@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -30,7 +31,11 @@ namespace skyshim::renderperf
 #else
 	namespace
 	{
-		enum Mode : std::uint32_t { kMeasure = 1, kCap = 2 };
+		enum Mode : std::uint32_t { kMeasure = 1, kCap = 2, kCensus = 4, kRule = 8, kRuleSmall = 16 };
+
+		// 影に追加される物の内訳(仕様書 5.2 の条件)。最初に当てはまった種類に数える。
+		enum Class : std::uint32_t { kAlpha, kSkinned, kMoving, kFlagged, kBadBound, kOpaque, kClassCount };
+		constexpr std::uint32_t kSizeCount = 6;  // 不透明の静的な物の、影の地図での直径。4、8、16、32、64 テクセル未満と、それ以上
 		enum GpuKind : std::uint32_t { kGpuFrame = 0, kGpuShadow = 1 };
 
 		// 1 フレーム分の記録。段階 B と描画は、フレームの区切り(メインスレッド)と同じスレッドで動くときだけ書く。違うときは g_foreignThread で数える。
@@ -43,6 +48,8 @@ namespace skyshim::renderperf
 			std::uint32_t added[4];
 			std::uint32_t skipped, mismatched;
 			float         gpuRender, gpuShadow;  // 負の値は、結果が無い
+			std::uint32_t classes[kClassCount], sizes[kSizeCount];  // 範囲 1 以降だけ
+			float         unitsPerTexel;                            // 範囲 1
 		};
 
 		struct Scene { std::string cell, hour, angle; };
@@ -67,8 +74,27 @@ namespace skyshim::renderperf
 			PassScope::Slot slot;
 			std::uint32_t   mode{ 0 };
 			std::uint32_t   added{ 0 }, skipped{ 0 }, mismatched{ 0 };
+			float           unitsPerTexel{ 0 };
 		};
 		thread_local Collect t_collect;
+
+		float g_shadowMapSize = 4096.0f, g_ruleTexels = 16.0f;
+
+		Class Classify(const RE::BSGeometry& a_geometry)
+		{
+			using Type = RE::BSGeometry::Type;
+			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
+			const auto* const shader = a_geometry.shaderProperty.get();
+			if (a_geometry.alphaProperty) return kAlpha;
+			if (a_geometry.skinInstance) return kSkinned;
+			const auto type = a_geometry.type.get();
+			if (!shader || shader->flags.any(Flag::kTreeAnim, Flag::kSkinned) ||
+				(type != Type::kTriShape && type != Type::kMeshLODTriShape && type != Type::kLODMultiIndexTriShape && type != Type::kMultiIndexTriShape && type != Type::kSubIndexTriShape)) return kMoving;
+			if (a_geometry.flags.any(RE::NiAVObject::Flag::kAlwaysDraw, RE::NiAVObject::Flag::kIgnoreFade, RE::NiAVObject::Flag::kFixedBound)) return kFlagged;
+			const auto& b = a_geometry.worldBound;
+			if (!(b.radius > 0.0f) || !std::isfinite(b.radius) || !std::isfinite(b.center.x + b.center.y + b.center.z)) return kBadBound;
+			return kOpaque;
+		}
 
 		std::int64_t Ticks()
 		{
@@ -92,6 +118,11 @@ namespace skyshim::renderperf
 			std::int64_t  start = 0, stop = 0;
 			c.mode = mode;
 			c.added = c.skipped = c.mismatched = 0;
+			c.unitsPerTexel = 0.0f;
+			if ((mode & (kCensus | kRuleSmall)) && camera) {
+				const auto& f = static_cast<const RE::NiCamera*>(camera)->viewFrustum;
+				if (f.bOrtho) c.unitsPerTexel = std::abs(f.fRight - f.fLeft) / g_shadowMapSize;
+			}
 			{
 				PassScope scope(c.slot, frame, { .camera = camera, .cascade = cascade });
 				if (mode & kMeasure) start = Ticks();
@@ -105,6 +136,7 @@ namespace skyshim::renderperf
 					g_now.added[(std::min)(cascade, 3u)] += c.added;
 					g_now.skipped += c.skipped;
 					g_now.mismatched += c.mismatched;
+					if (cascade == 1) g_now.unitsPerTexel = c.unitsPerTexel;
 				} else {
 					g_foreignThread.fetch_add(1, std::memory_order_relaxed);
 				}
@@ -121,6 +153,15 @@ namespace skyshim::renderperf
 					const auto* p = reinterpret_cast<const std::byte*>(a_process);
 					if (reinterpret_cast<std::uintptr_t>(a_process) == g_cullingProcess && *reinterpret_cast<void* const*>(p + 0x18) == pass->camera && p[0x121] == std::byte{ 1 }) {
 						if ((c.mode & kCap) && pass->cascade > 0) { ++c.skipped; return; }
+						if ((c.mode & (kCensus | kRule | kRuleSmall)) && pass->cascade > 0 && a_geometry) {
+							const auto  kind = Classify(*a_geometry);
+							const float texels = c.unitsPerTexel > 0.0f ? a_geometry->worldBound.radius * 2.0f / c.unitsPerTexel : 1e9f;
+							if (kind == kOpaque && ((c.mode & kRule) || ((c.mode & kRuleSmall) && texels < g_ruleTexels))) { ++c.skipped; return; }
+							if ((c.mode & kCensus) && GetCurrentThreadId() == g_mainThread) {
+								++g_now.classes[kind];
+								if (kind == kOpaque) ++g_now.sizes[texels < 4 ? 0 : texels < 8 ? 1 : texels < 16 ? 2 : texels < 32 ? 3 : texels < 64 ? 4 : 5];
+							}
+						}
 						++c.added;
 					} else {
 						++c.mismatched;
@@ -178,12 +219,15 @@ namespace skyshim::renderperf
 		{
 			FILE* f = fopen(g_out.c_str(), "w");
 			if (!f) { g_log("RENDERPERF_BENCH=FAIL (cannot write %s)", g_out.c_str()); return; }
-			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms\n");
+			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms,alpha,skinned,moving,flagged,badbound,opaque,lt4,lt8,lt16,lt32,lt64,ge64,units_per_texel\n");
 			const double ms = 1000.0 / static_cast<double>(g_frequency);
 			for (std::size_t i = 0; i < g_rowCount; ++i) {
 				const auto& r = g_rows[i];
-				fprintf(f, "%u,%s,%u,%c,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%u,%u,%.4f,%.4f\n", r.scene, g_scenes[r.scene].cell.c_str(), r.segment, r.arm, r.interval * ms, r.collect * ms, r.shadow * ms, r.render * ms,
+				fprintf(f, "%u,%s,%u,%c,%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%u,%u,%u,%u,%.4f,%.4f", r.scene, g_scenes[r.scene].cell.c_str(), r.segment, r.arm, r.interval * ms, r.collect * ms, r.shadow * ms, r.render * ms,
 					r.collectCalls, r.added[0], r.added[1], r.added[2], r.added[3], r.skipped, r.mismatched, r.gpuRender, r.gpuShadow);
+				for (const auto n : r.classes) fprintf(f, ",%u", n);
+				for (const auto n : r.sizes) fprintf(f, ",%u", n);
+				fprintf(f, ",%.4f\n", r.unitsPerTexel);
 			}
 			fclose(f);
 			g_log("RENDERPERF_BENCH=PASS (%zu rows, %u GPU frames dropped, %u calls on another thread, %s)", g_rowCount, g_gpu.Dropped(), g_foreignThread.load(), g_out.c_str());
@@ -192,7 +236,7 @@ namespace skyshim::renderperf
 		void StartSegment()
 		{
 			const char arm = g_pattern[g_segment];
-			g_mode.store(arm == 'A' ? kMeasure : arm == 'B' ? kMeasure | kCap : arm == 'C' ? kCap : 0, std::memory_order_relaxed);
+			g_mode.store(arm == 'A' ? kMeasure : arm == 'B' ? kMeasure | kCap : arm == 'C' ? kCap : arm == 'R' ? kMeasure | kCensus : arm == 'D' ? kRule : arm == 'E' ? kRuleSmall : 0, std::memory_order_relaxed);
 			g_segmentFrames = 0;
 			g_recording = false;
 		}
@@ -325,9 +369,11 @@ namespace skyshim::renderperf
 			}
 			g_pattern = Env("SKYSHIM_RENDERPERF_PATTERN", "NCCN");
 			g_out = Env("SKYSHIM_RENDERPERF_OUT", "renderperf.csv");
+			g_ruleTexels = static_cast<float>(std::atof(Env("SKYSHIM_RENDERPERF_TEXELS", "16")));
+			g_shadowMapSize = static_cast<float>((std::max)(1, std::atoi(Env("SKYSHIM_RENDERPERF_SHADOWMAP", "4096"))));
 			g_seconds = std::atof(Env("SKYSHIM_RENDERPERF_SECONDS", "10"));
 			g_frames = static_cast<std::uint32_t>(std::atoi(Env("SKYSHIM_RENDERPERF_FRAMES", "1000")));
-			return !g_scenes.empty() && g_pattern.find_first_not_of("NABC") == std::string::npos;
+			return !g_scenes.empty() && g_pattern.find_first_not_of("NABCDER") == std::string::npos;
 		}
 	}
 
