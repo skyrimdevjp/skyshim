@@ -22,6 +22,7 @@ namespace skyshim::hooks
 	{
 	public:
 		static constexpr std::size_t kMaxSites = 48;
+		static constexpr std::size_t kMaxBytes = 32;
 
 		explicit PatchSet(const char* a_name) : _name(a_name) {}
 		PatchSet(const PatchSet&) = delete;
@@ -31,6 +32,11 @@ namespace skyshim::hooks
 		void AddCall(const char* a_label, std::uintptr_t a_site, std::uintptr_t a_expected, const void* a_hook, std::uintptr_t* a_original);
 		// 仮想関数表などの、8 バイトのポインターを a_hook に替える。
 		void AddPointer(const char* a_label, std::uintptr_t a_slot, std::uintptr_t a_expected, const void* a_hook, std::uintptr_t* a_original);
+		// a_size バイトの命令を a_replacement に替える。元の命令が a_expected と 1 バイトでも違えば、Prepare が失敗する。
+		void AddBytes(const char* a_label, std::uintptr_t a_site, const void* a_expected, const void* a_replacement, std::size_t a_size);
+		// a_size バイト(5 以上)の命令を、a_hook の呼び出し(call rel32)と NOP に替える。元の命令がしていた仕事は、a_hook が全部引き受ける。
+		// 呼び出し規約(rsp の揃え、引数のレジスター、壊れるレジスター)が合う場所だけに使う。
+		void AddInlineCall(const char* a_label, std::uintptr_t a_site, const void* a_expected, std::size_t a_size, const void* a_hook);
 
 		// 全部の場所を検査し、中継コードを作る。1 つでも想定と違えば false(何も書かない。知らない飛び先は上書きしない)。
 		bool Prepare(LogFn a_log);
@@ -43,16 +49,20 @@ namespace skyshim::hooks
 		[[nodiscard]] std::size_t size() const { return _count; }
 
 	private:
+		enum class Kind { kCall, kPointer, kBytes, kInlineCall };
+
 		struct Site
 		{
+			Kind                        kind{ Kind::kCall };
 			const char*                 label{ nullptr };
 			std::uintptr_t              address{ 0 };
 			std::uintptr_t              expected{ 0 };
 			std::uintptr_t              hook{ 0 };
 			std::uintptr_t*             original{ nullptr };
 			std::size_t                 size{ 0 };
-			std::array<std::uint8_t, 8> before{};
-			std::array<std::uint8_t, 8> after{};
+			std::array<std::uint8_t, kMaxBytes> before{};
+			std::array<std::uint8_t, kMaxBytes> after{};
+			std::array<std::uint8_t, kMaxBytes> want{};  // 元の命令(kBytes と kInlineCall)
 		};
 
 		void Add(const Site& a_site);

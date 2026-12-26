@@ -95,6 +95,47 @@ namespace
 		CHECK(*im.slot == reinterpret_cast<std::uintptr_t>(&GetTickCount));
 	}
 
+	// 命令のまとまりを、定数と、関数の呼び出しに替える。境界をまたぐ長い範囲も、失敗したときの復旧も確かめる。
+	int __fastcall Inline(int a) { ++g_hits; return a * 3; }
+	void Bytes(int a_failAt)
+	{
+		printf("bytes and inline call, failing write %d\n", a_failAt);
+		Image im(3);
+		// F の中の call(5 バイト)の後ろに、10 バイトの命令(mov eax,imm32 と nop 5 個)を持つ関数を作る。
+		DWORD old;
+		VirtualProtect(im.page, 4096, PAGE_READWRITE, &old);
+		const std::uint8_t g[] = { 0x48, 0x83, 0xEC, 0x28, 0xB8, 7, 0, 0, 0, 0x0F, 0x1F, 0x44, 0, 0, 0x48, 0x83, 0xC4, 0x28, 0xC3 };
+		const std::uint8_t h[] = { 0xB8, 5, 0, 0, 0, 0xC3 };
+		memcpy(im.page + 256 + 1, g, sizeof(g));
+		memcpy(im.page + 512, h, sizeof(h));
+		VirtualProtect(im.page, 4096, PAGE_EXECUTE_READ, &old);
+		const auto G = reinterpret_cast<int(__fastcall*)(int)>(im.page + 257);
+		const auto H = reinterpret_cast<int(__fastcall*)()>(im.page + 512);
+		const std::uint8_t nine[] = { 0xB8, 9, 0, 0, 0 };
+		PatchSet set("test");
+		set.AddInlineCall("inline", reinterpret_cast<std::uintptr_t>(im.page + 257 + 4), g + 4, 10, &Inline);
+		set.AddBytes("bytes", reinterpret_cast<std::uintptr_t>(im.page + 512), h, nine, 5);
+		CHECK(G(4) == 7 && H() == 5);
+		CHECK(set.Prepare(Log));
+		CHECK(G(4) == 7 && H() == 5);
+		test::InjectWriteFailure(a_failAt, false);
+		const auto state = set.Commit(Log);
+		test::InjectWriteFailure(-1, false);
+		if (a_failAt < 0) {
+			CHECK(state == State::kApplied && G(4) == 12 && H() == 9);
+			CHECK(set.StillOurs(Log));
+		} else {
+			CHECK(state == State::kNotApplied && G(4) == 7 && H() == 5);
+		}
+		// 元の命令が違えば、書かない。
+		PatchSet wrong("test");
+		wrong.AddBytes("bytes", reinterpret_cast<std::uintptr_t>(im.page + 512), g, nine, 5);
+		CHECK(!wrong.Prepare(Log));
+		PatchSet tooLong("test");
+		tooLong.AddBytes("bytes", reinterpret_cast<std::uintptr_t>(im.page + 512), g, nine, PatchSet::kMaxBytes + 1);
+		CHECK(!tooLong.Prepare(Log));
+	}
+
 	void UnknownTarget()
 	{
 		printf("unknown target\n");
@@ -174,7 +215,8 @@ namespace
 int main()
 {
 	for (std::size_t a = 0; a < 8; ++a) Normal(a);
-	UnknownTarget();
+	for (int fail : { -1, 0, 1 }) Bytes(fail);
+		UnknownTarget();
 	Failure(0, false, State::kNotApplied);
 	Failure(1, false, State::kNotApplied);
 	Failure(1, true, State::kCorrupted);

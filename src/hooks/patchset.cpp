@@ -173,18 +173,38 @@ namespace skyshim::hooks
 
 	void PatchSet::Add(const Site& a_site)
 	{
-		if (_count == kMaxSites || _prepared) { _overflow = true; return; }
+		if (_count == kMaxSites || _prepared || a_site.size > kMaxBytes) { _overflow = true; return; }
 		_sites[_count++] = a_site;
 	}
 
 	void PatchSet::AddCall(const char* a_label, std::uintptr_t a_site, std::uintptr_t a_expected, const void* a_hook, std::uintptr_t* a_original)
 	{
-		Add({ .label = a_label, .address = a_site, .expected = a_expected, .hook = reinterpret_cast<std::uintptr_t>(a_hook), .original = a_original, .size = 5 });
+		Add({ .kind = Kind::kCall, .label = a_label, .address = a_site, .expected = a_expected, .hook = reinterpret_cast<std::uintptr_t>(a_hook), .original = a_original, .size = 5 });
 	}
 
 	void PatchSet::AddPointer(const char* a_label, std::uintptr_t a_slot, std::uintptr_t a_expected, const void* a_hook, std::uintptr_t* a_original)
 	{
-		Add({ .label = a_label, .address = a_slot, .expected = a_expected, .hook = reinterpret_cast<std::uintptr_t>(a_hook), .original = a_original, .size = 8 });
+		Add({ .kind = Kind::kPointer, .label = a_label, .address = a_slot, .expected = a_expected, .hook = reinterpret_cast<std::uintptr_t>(a_hook), .original = a_original, .size = 8 });
+	}
+
+	void PatchSet::AddBytes(const char* a_label, std::uintptr_t a_site, const void* a_expected, const void* a_replacement, std::size_t a_size)
+	{
+		Site s{ .kind = Kind::kBytes, .label = a_label, .address = a_site, .size = a_size };
+		if (a_size && a_size <= kMaxBytes) {
+			std::memcpy(s.want.data(), a_expected, a_size);
+			std::memcpy(s.after.data(), a_replacement, a_size);
+		} else {
+			_overflow = true;
+		}
+		Add(s);
+	}
+
+	void PatchSet::AddInlineCall(const char* a_label, std::uintptr_t a_site, const void* a_expected, std::size_t a_size, const void* a_hook)
+	{
+		Site s{ .kind = Kind::kInlineCall, .label = a_label, .address = a_site, .hook = reinterpret_cast<std::uintptr_t>(a_hook), .size = a_size };
+		if (a_size >= 5 && a_size <= kMaxBytes) std::memcpy(s.want.data(), a_expected, a_size);
+		else _overflow = true;
+		Add(s);
 	}
 
 	bool PatchSet::Prepare(LogFn a_log)
@@ -196,8 +216,16 @@ namespace skyshim::hooks
 			auto& s = _sites[i];
 			if (!Readable(s.address, s.size)) { a_log("HOOKS %s %s=FAIL (address %p is not readable)", _name, s.label, reinterpret_cast<void*>(s.address)); ok = false; continue; }
 			std::memcpy(s.before.data(), reinterpret_cast<const void*>(s.address), s.size);
+			if (s.kind == Kind::kBytes || s.kind == Kind::kInlineCall) {
+				if (s.kind == Kind::kInlineCall) ++calls;
+				if (std::memcmp(s.before.data(), s.want.data(), s.size) != 0) {
+					a_log("HOOKS %s %s=FAIL (unexpected code at %p, first bytes %02X %02X %02X; not overwritten)", _name, s.label, reinterpret_cast<void*>(s.address), s.before[0], s.before[1], s.before[2]);
+					ok = false;
+				}
+				continue;
+			}
 			std::uintptr_t target = 0;
-			if (s.size == 5) {
+			if (s.kind == Kind::kCall) {
 				++calls;
 				if (s.before[0] != 0xE8) { a_log("HOOKS %s %s=FAIL (byte %02X at %p, expected a call)", _name, s.label, s.before[0], reinterpret_cast<void*>(s.address)); ok = false; continue; }
 				std::int32_t rel;
@@ -220,14 +248,14 @@ namespace skyshim::hooks
 		if (calls) {
 			// 同じ実行ファイルの中の場所だけを扱うので、最初の場所の近くに 1 つ確保すれば届く(届くかは、下で 1 つずつ確かめる)。
 			std::uintptr_t first = 0;
-			for (std::size_t i = 0; i < _count && !first; ++i) if (_sites[i].size == 5) first = _sites[i].address;
+			for (std::size_t i = 0; i < _count && !first; ++i) if (_sites[i].kind == Kind::kCall || _sites[i].kind == Kind::kInlineCall) first = _sites[i].address;
 			stub = AllocateNear(first, calls * kStubSize);
 			if (!stub) { a_log("HOOKS %s=FAIL (no memory near the game image)", _name); return false; }
 		}
 		std::uint8_t* const stubs = stub;
 		for (std::size_t i = 0; i < _count; ++i) {
 			auto& s = _sites[i];
-			if (s.size == 5) {
+			if (s.kind == Kind::kCall || s.kind == Kind::kInlineCall) {
 				constexpr std::uint8_t jmp[8] = { 0xFF, 0x25, 0x02, 0x00, 0x00, 0x00, 0xCC, 0xCC };
 				std::memcpy(stub, jmp, 8);
 				std::memcpy(stub + 8, &s.hook, 8);
@@ -236,8 +264,9 @@ namespace skyshim::hooks
 				const auto rel32 = static_cast<std::int32_t>(rel);
 				s.after[0] = 0xE8;
 				std::memcpy(s.after.data() + 1, &rel32, 4);
+				std::memset(s.after.data() + 5, 0x90, s.size - 5);
 				stub += kStubSize;
-			} else {
+			} else if (s.kind == Kind::kPointer) {
 				std::memcpy(s.after.data(), &s.hook, 8);
 			}
 		}
@@ -292,12 +321,12 @@ namespace skyshim::hooks
 		bool ok = true;
 		for (std::size_t i = 0; i < _count; ++i) {
 			const auto&  s = _sites[i];
-			std::uint8_t now[8];
+			std::uint8_t now[kMaxBytes];
 			std::memcpy(now, reinterpret_cast<const void*>(s.address), s.size);
 			if (std::memcmp(now, s.after.data(), s.size) == 0) continue;
 			std::uintptr_t target = 0;
-			if (s.size == 8) std::memcpy(&target, now, 8);
-			else if (now[0] == 0xE8 || now[0] == 0xE9) { std::int32_t rel; std::memcpy(&rel, now + 1, 4); target = s.address + 5 + static_cast<std::intptr_t>(rel); }
+			if (s.kind == Kind::kPointer) std::memcpy(&target, now, 8);
+			else if ((now[0] == 0xE8 || now[0] == 0xE9) && s.size >= 5) { std::int32_t rel; std::memcpy(&rel, now + 1, 4); target = s.address + 5 + static_cast<std::intptr_t>(rel); }
 			char who[MAX_PATH + 32];
 			DescribeAddress(target, who, sizeof(who));
 			a_log("HOOKS %s %s was changed by another module (now %s)", _name, s.label, who);
