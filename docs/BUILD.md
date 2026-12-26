@@ -1110,3 +1110,23 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 
 確認(2026-10-05、内蔵の Engine Fixes に変えたあとの `dist\Skyshim-SE-1.5.97-20261005`。ローダー、DLL、`Data\SKSE\Plugins` をそのまま使った自動の確認):
 `ENGINE_FIXES=PASS`、`PLUGINS_LOADED=1 of 1`(SSE Display Tweaks)、ゲームの開始、セーブ、ロードまで通り、終了コード 0。
+
+### 10.28 隔離した試験、メモリの比較、描画の計測(SE 1.5.97、2026-12-26)
+
+**隔離した試験**: 環境変数 `SKYSHIM_USER_DIR=<フォルダ>` を付けて起動すると、ゲームの「ドキュメント」が `<フォルダ>\Documents`、`AppData\Local` が `<フォルダ>\AppData` になる。Skyshim のログもそちらに書く。利用者のセーブ、ini、`plugins.txt` には触れない。先に `<フォルダ>\Documents\My Games\Skyrim Special Edition` に ini を置く。
+
+- 替わるのは、ゲーム本体、Skyshim、内蔵の機能(ログ、co-save、co-save の掃除)。**外部のプラグイン**が自分で調べる場所は替わらない(SSE Display Tweaks のログは、本来の `SKSE` フォルダに書かれる)。
+- 背面のウィンドウでも進むように、ini の `[General]` に `bAlwaysActive=1` を書く。
+
+**メモリの比較**: `SKYSHIM_DUMP_MEMORY=<フォルダ>` で、メインメニューの時点のメモリを書き出す。**同じ `skyshim.dll`** で取った 2 回分を比べる(ビルドし直すと、内蔵機能の飛び先が全部ずれる)。
+
+    python tools\patch_diff.py <version-1-5-97-0.bin> <元のフォルダ> <比べるフォルダ>
+
+**描画の計測**: `SKYSHIM_RENDERPERF_BENCH` に場面を並べて起動すると、自動で場面に入り、測り、CSV を書いて終了する。変数の意味は `src\renderperf\renderperf.h`。変数が無ければ、割り込みは 1 つも入らない。
+
+    set SKYSHIM_RENDERPERF_BENCH=Riverwood,14,180
+    build-se\skyshim_loader.exe <ゲームのフォルダ>
+    python tools\renderperf_stats.py renderperf.csv
+
+- 普通のウィンドウでは、`iVSyncPresentInterval=0` でも約 60 FPS に張り付いた(この PC の場合)。外部の SSE Display Tweaks で `EnableVSync=false`、`EnableTearing=true`、`SwapEffect=flip_discard`、`FramerateLimit=0` にすると外れる。
+- ほかの重い処理が動いていると、フレームの時間が大きくばらつく。区間を短くして、交互に多く測る。

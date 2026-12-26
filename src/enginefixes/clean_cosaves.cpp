@@ -1,5 +1,7 @@
 #include "clean_cosaves.h"
 
+#include "../user_dir.h"
+
 // Skyshim: 元は boost::regex(.*\.skse$、大文字小文字を区別しない)で拡張子を調べる。同じ判定を、拡張子の比較で行う。
 
 namespace Util::CoSaves
@@ -13,6 +15,8 @@ namespace Util::CoSaves
             return std::nullopt;
 
         std::filesystem::path path = mydocs.get();
+        if (const auto test = skyshim::TestUserDir(L"Documents"); !test.empty())  // Skyshim: 試験用のフォルダ
+            path = test;
         path /= "My Games"sv;
         path /= "Skyrim Special Edition"sv;
 
