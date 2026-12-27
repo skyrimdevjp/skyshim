@@ -11,6 +11,8 @@
 
 #include <Windows.h>
 
+#include <dxgi.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -49,6 +51,7 @@ namespace skyshim::renderperf
 			std::uint32_t added[4];
 			std::uint32_t skipped, mismatched;
 			float         gpuRender, gpuShadow;  // 負の値は、結果が無い
+			std::int64_t  display;               // 入力を読む前のフレームの区切りから、そのフレームが画面に出るまで(TrackDisplay)。0 は、結果が無い
 			std::uint32_t classes[kClassCount], sizes[kSizeCount];  // 範囲 1 以降だけ
 			float         unitsPerTexel;                            // 範囲 1
 		};
@@ -214,7 +217,7 @@ namespace skyshim::renderperf
 		std::uint32_t      g_segmentFrames = 0;
 		bool               g_aiOff = false, g_recording = false;
 		constexpr std::uint32_t kDiscard = 60;      // 切り替えのあとに捨てるフレーム
-		constexpr double        kSettle = 25.0;     // 場面に入ってから計測までの秒数(読み込みと LOD が落ち着くまで)
+		double                  g_settle = 25.0;    // 場面に入ってから計測までの秒数(読み込みと LOD が落ち着くまで)
 
 		void Go(Step a_step) { g_step = a_step; g_stepStart = Ticks(); }
 		double Elapsed(std::int64_t a_from) { return static_cast<double>(Ticks() - a_from) / static_cast<double>(g_frequency); }
@@ -223,7 +226,7 @@ namespace skyshim::renderperf
 		{
 			FILE* f = fopen(g_out.c_str(), "w");
 			if (!f) { g_log("RENDERPERF_BENCH=FAIL (cannot write %s)", g_out.c_str()); return; }
-			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms,alpha,skinned,moving,flagged,badbound,opaque,lt4,lt8,lt16,lt32,lt64,ge64,units_per_texel,main_cpu_ms\n");
+			fprintf(f, "scene,cell,segment,arm,interval_ms,collect_ms,shadow_ms,render_ms,collect_calls,added0,added1,added2,added3,skipped,mismatched,gpu_render_ms,gpu_shadow_ms,alpha,skinned,moving,flagged,badbound,opaque,lt4,lt8,lt16,lt32,lt64,ge64,units_per_texel,main_cpu_ms,display_ms\n");
 			const double ms = 1000.0 / static_cast<double>(g_frequency);
 			const double cycleMs = static_cast<double>(Ticks() - g_firstTick) * ms / static_cast<double>(__rdtsc() - g_firstTsc);
 			for (std::size_t i = 0; i < g_rowCount; ++i) {
@@ -232,7 +235,7 @@ namespace skyshim::renderperf
 					r.collectCalls, r.added[0], r.added[1], r.added[2], r.added[3], r.skipped, r.mismatched, r.gpuRender, r.gpuShadow);
 				for (const auto n : r.classes) fprintf(f, ",%u", n);
 				for (const auto n : r.sizes) fprintf(f, ",%u", n);
-				fprintf(f, ",%.4f,%.4f\n", r.unitsPerTexel, r.cycles * cycleMs);
+				fprintf(f, ",%.4f,%.4f,%.4f\n", r.unitsPerTexel, r.cycles * cycleMs, r.display > 0 ? r.display * ms : -1.0);
 			}
 			fclose(f);
 			g_log("RENDERPERF_BENCH=PASS (%zu rows, %u GPU frames dropped, %u calls on another thread, %s)", g_rowCount, g_gpu.Dropped(), g_foreignThread.load(), g_out.c_str());
@@ -288,7 +291,7 @@ namespace skyshim::renderperf
 				break;
 			}
 			case Step::kSettling:
-				if (Elapsed(g_stepStart) < kSettle) break;
+				if (Elapsed(g_stepStart) < g_settle) break;
 				{
 					const auto* player = RE::PlayerCharacter::GetSingleton();
 					const auto* sky = RE::Sky::GetSingleton();
@@ -320,6 +323,30 @@ namespace skyshim::renderperf
 			}
 		}
 
+		// 表示の回数ごとに、そのフレームが始まった時刻を覚えておき、Windows が知らせる「最後に画面に出た表示」と突き合わせる。
+		// ゲームは、フレームの区切りの直後に入力を読むので、入力から表示までの時間の近似になる(マウスと画面の遅れは含まない)。
+		// 値は、結果が届いたフレームの行に入る。待たないので、結果が無いフレームもある。
+		IDXGISwapChain* g_swapChain = nullptr;
+		std::int64_t    g_presentStart[64]{};
+		UINT            g_lastShown = 0;
+
+		std::int64_t TrackDisplay()
+		{
+			UINT count = 0;
+			if (!g_swapChain || FAILED(g_swapChain->GetLastPresentCount(&count))) return 0;
+			g_presentStart[count % 64] = g_lastTick;
+			DXGI_FRAME_STATISTICS s{};
+			const HRESULT hr = g_swapChain->GetFrameStatistics(&s);
+			if (static HRESULT logged = E_PENDING; hr != logged) {
+				logged = hr;  // 作成の形式によっては、時刻が得られない
+				g_log("RENDERPERF frame statistics 0x%08lX presents=%u shown=%u", static_cast<unsigned long>(hr), count, s.PresentCount);
+			}
+			if (FAILED(hr) || s.PresentCount == g_lastShown || count - s.PresentCount >= 64) return 0;
+			g_lastShown = s.PresentCount;
+			const auto latency = s.SyncQPCTime.QuadPart - g_presentStart[s.PresentCount % 64];
+			return g_presentStart[s.PresentCount % 64] && latency > 0 && latency < g_frequency ? latency : 0;
+		}
+
 		void OnFrame()
 		{
 			if (!g_start.load(std::memory_order_relaxed)) return;
@@ -330,6 +357,7 @@ namespace skyshim::renderperf
 			if (!g_mainThread) {
 				g_mainThread = GetCurrentThreadId();
 				const auto* r = RE::BSGraphics::Renderer::GetRendererData();
+				if (r) g_swapChain = reinterpret_cast<IDXGISwapChain*>(r->renderWindows[0].swapChain);
 				if (!r || !g_gpu.Create(r->forwarder, r->context)) g_log("RENDERPERF GPU timer=FAIL (CPU only)");
 				// Present の待ちを外す。ゲームは iVSyncPresentInterval=0 を 1 に直すので、Present が毎回読む値(75461 +0x34)を直接替える。
 				if (auto* const renderer = *reinterpret_cast<std::byte**>(REL::ID(524728).address())) {
@@ -345,6 +373,7 @@ namespace skyshim::renderperf
 				g_rows[result.tag].gpuRender = result.ms[kGpuFrame];
 				g_rows[result.tag].gpuShadow = result.ms[kGpuShadow];
 			}
+			g_now.display = TrackDisplay();
 			Advance(now - g_lastTick);
 			g_lastTick = now;
 			g_now = {};
@@ -382,6 +411,7 @@ namespace skyshim::renderperf
 			g_shadowMapSize = static_cast<float>((std::max)(1, std::atoi(Env("SKYSHIM_RENDERPERF_SHADOWMAP", "4096"))));
 			g_seconds = std::atof(Env("SKYSHIM_RENDERPERF_SECONDS", "10"));
 			g_frames = static_cast<std::uint32_t>(std::atoi(Env("SKYSHIM_RENDERPERF_FRAMES", "1000")));
+			g_settle = std::atof(Env("SKYSHIM_RENDERPERF_SETTLE", "25"));
 			return !g_scenes.empty() && g_pattern.find_first_not_of("NABCDER") == std::string::npos;
 		}
 	}
