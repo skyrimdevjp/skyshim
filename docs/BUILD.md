@@ -1121,10 +1121,10 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 - `SKYSHIM_SELFTEST` に `SKYSHIM_SELFTEST_DELETE=1` を足すと、ロードの後にそのセーブを消し、`.ess` と `.skse` の有無を記録する(`SKYSHIM_USER_DIR` を使うときだけ)。
 - 試験用のゲームの `Data\Scripts` に、`build-se\Scripts` の `.pex` を入れておく。無いまま `SKYSHIM_SELFTEST_PAPYRUS` を使うと、`not dispatched` の後に落ちる。
 
-**内蔵の Display Tweaks(D1、既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
+**内蔵の Display Tweaks(D1、D2、既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
 
-- `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`、`passive` は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間をログに書く。
-- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。
+- `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`(1 回目の作成)、`device2`(2 回とも。ゲームは落ちる)、`passive`、`lost`(装置を失う)は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間、物理の時間をログに書く。
+- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen] [-Cursor]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。`-Cursor` は、カーソルの固定と解除を調べる。
 
 **メモリの比較**: `SKYSHIM_DUMP_MEMORY=<フォルダ>` で、メインメニューの時点のメモリを書き出す。**同じ `skyshim.dll`** で取った 2 回分を比べる(ビルドし直すと、内蔵機能の飛び先が全部ずれる)。
 
@@ -1136,6 +1136,6 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
     build-se\skyshim_loader.exe <ゲームのフォルダ>
     python tools\renderperf_stats.py renderperf.csv
 
-- CSV の `main_cpu_ms` は、そのフレームでメインスレッドが使った CPU の時間(待つ間の空回りも含む)。
+- CSV の `main_cpu_ms` は、そのフレームでメインスレッドが使った CPU の時間(待つ間の空回りも含む)。`display_ms` は、フレームの始まりから画面に出るまで(分からないフレームは -1)。`SKYSHIM_RENDERPERF_SETTLE` は、測り始めるまでの秒数(既定 25)。
 - 普通のウィンドウでは、`iVSyncPresentInterval=0` でも約 60 FPS に張り付いた(この PC の場合)。外部の SSE Display Tweaks で `EnableVSync=false`、`EnableTearing=true`、`SwapEffect=flip_discard`、`FramerateLimit=0` にすると外れる。
 - ほかの重い処理が動いていると、フレームの時間が大きくばらつく。区間を短くして、交互に多く測る。

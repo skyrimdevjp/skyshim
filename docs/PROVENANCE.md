@@ -113,11 +113,12 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 
 | 項目 | 内容 |
 |---|---|
-| 出所 | `https://github.com/SlavicPotato/SSEDisplayTweaks` のコミット `41668a7`(0.5.12)。D1 で参照したファイルの原本を、変えずに `third_party\SSEDisplayTweaks-MIT` に置いた(ビルドには使わない) |
+| 出所 | `https://github.com/SlavicPotato/SSEDisplayTweaks` のコミット `41668a7`(0.5.12)。D1 と D2 で参照したファイルの原本を、変えずに `third_party\SSEDisplayTweaks-MIT` に置いた(ビルドには使わない) |
 | ライセンス | MIT、`Copyright (c) 2022 SlavicPotato`。`src\displaytweaks\LICENSE` |
-| 移植したもの | 設定の項目、範囲、既定値(`settings.*` ← config.h、render.cpp、window.cpp)、メニューごとの制限(`menu_limits.h` ← events.cpp、render.cpp)、書き換える場所と、画面、表示、ウィンドウの処理(`displaytweaks.cpp` ← render.cpp、window.cpp、events.cpp、data.h) |
-| 自作したもの | ini の読み取り、フレーム制限の待ち方(`frame_limiter.*`)、割り込みの入れ方(`src\hooks`)、休止と、装置の作成のやり直し |
-| 使っていないもの | `sse-build-resources`(ライセンスを確かめられない)。0.5.25 の DLL は、動作を比べる相手としてだけ使い、命令は写していない |
+| 移植したもの | 設定の項目、範囲、既定値(`settings.*` ← config.h、render.cpp、window.cpp)、メニューごとの制限(`menu_limits.h` ← events.cpp、render.cpp)、書き換える場所と、画面、表示、ウィンドウの処理(`displaytweaks.cpp` ← render.cpp、window.cpp、events.cpp、data.h)。Havok、操作、そのほか、Papyrus(`tweaks.cpp`、`havok.h`、`stubs.*` ← havok.cpp、controls.cpp、misc.cpp、papyrus.cpp、game.cpp)。変えた点は、各ファイルの先頭に書いた |
+| 自作したもの | ini の読み取り、フレーム制限の待ち方(`frame_limiter.*`)、割り込みの入れ方(`src\hooks`)、休止、装置の作成のやり直し(`swap_chain.h`)、ウィンドウごとの割り込み(`window_hook.*`) |
+| 追加の依存 | Xbyak(BSD-3-Clause。Engine Fixes の内蔵で使っているものと同じ)。中継コードを作るのに使う |
+| 使っていないもの | `sse-build-resources`(ライセンスを確かめられない)。0.5.25 の DLL は、動作を比べる相手としてだけ使い、命令は写していない(中継コードは 0.5.12 のソースから書き、できたものを比べた) |
 
 ## Scrambled Bugs 17 の取り込み(`src\scrambledbugs\`、2026-10-09)
 
