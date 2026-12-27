@@ -11,6 +11,7 @@
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #include "diag/memory_dump.h"
+#include "diag/playtest.h"
 #include "renderperf/renderperf.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "user_dir.h"
@@ -316,6 +317,7 @@ namespace skyshim::engine
 					skyshim::plugins::NotifyDataLoaded();
 					skyshim::diag::DumpMemoryIfRequested(a_log);  // 調査用(SKYSHIM_DUMP_MEMORY)
 					skyshim::renderperf::OnDataLoaded();          // 計測用(SKYSHIM_RENDERPERF_BENCH)
+					skyshim::diag::StartPlayTestIfRequested(a_log);       // 試験用(SKYSHIM_PLAYTEST)
 					if (std::getenv("SKYSHIM_SELFTEST")) std::thread([a_log] { SelfTest(a_log); }).detach();
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。

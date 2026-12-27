@@ -1124,7 +1124,8 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 **内蔵の Display Tweaks(既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
 
 - `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`(1 回目の作成)、`device2`(2 回とも。ゲームは落ちる)、`passive`、`lost`(装置を失う)は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間、物理の時間をログに書く。
-- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen] [-Cursor]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。`-Cursor` は、カーソルの固定と解除を調べる。
+- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen] [-Cursor] [-AltTab]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。`-Cursor` は、カーソルの固定と解除を調べる。`-AltTab` は、前面と背面を 3 回切り替える(ほかの作業のウィンドウが一時的に背面になる)。
+- `SKYSHIM_PLAYTEST=1`(`SKYSHIM_USER_DIR` を使うときだけ): ゲームの中の入力だけで、歩行、自由カメラ、地図、会話、錠前、戦闘、OSD の切り替え、セーブ、ロードを順に行い、速さをログの `PLAYTEST` の行に書いて終了する。`map,lockpick` のように段階だけも選べる(`walk`、`camera`、`map`、`dialogue`、`lockpick`、`combat`、`osd`、`save`)。`SKYSHIM_PLAYTEST_WAIT` は、`PLAYTEST outside` の後に待つ秒数(その間に `window_test.ps1` を使う)。外部の版でも動くので、比べるのに使える。
 
 **メモリの比較**: `SKYSHIM_DUMP_MEMORY=<フォルダ>` で、メインメニューの時点のメモリを書き出す。**同じ `skyshim.dll`** で取った 2 回分を比べる(ビルドし直すと、内蔵機能の飛び先が全部ずれる)。
 
