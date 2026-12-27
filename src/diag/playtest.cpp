@@ -424,8 +424,9 @@ namespace skyshim::diag
 		{
 			try { Steps(); } catch (...) { g_stopped = true; }
 			// 終わり方によらず、入力を離して、受け取りを外す。ゲームが続くなら、普通に操作できる。
+			// 離した知らせを配り終えるまでは外さない(メインループが長く止まった後に再開しても、押したままにしない)。
 			g_input.Stop();
-			for (int i = 0; i < 40 && !g_input.Idle(); ++i) std::this_thread::sleep_for(50ms);
+			while (!g_input.Idle()) std::this_thread::sleep_for(50ms);
 			mainthread::Post([] { if (auto* const m = RE::BSInputDeviceManager::GetSingleton()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(m)->RemoveEventSink(&g_input); });
 			if (g_stopped) g_log("PLAYTEST done INCOMPLETE (stopped)");
 		}
