@@ -19,13 +19,15 @@ namespace skyshim::displaytweaks
 	{
 		using Microsoft::WRL::ComPtr;
 
-		// SpriteBatch と、こちらが替える状態。ゲームは自分の設定した状態を覚えていて、同じ値は設定し直さないので、必ず戻す。
+		// SpriteBatch(DirectXTK oct2025 の PrepareForRendering と RenderBatch)と、こちらが替える状態だけを保存する。ゲームは自分の設定した状態を
+		// 覚えていて、同じ値は設定し直さないので、必ず戻す。UAV は、OMSetRenderTargets を呼ぶと外れるので、付いていれば戻す。
+		// 保存しないもの: シザー矩形(替えない。SpriteBatch のラスタライザーはシザーを使わない)、2 番目以降の頂点バッファ・定数・テクスチャ・サンプラー、計算シェーダー。
 		class SavedState
 		{
 		public:
 			explicit SavedState(ID3D11DeviceContext* a_context) : c(a_context)
 			{
-				c->OMGetRenderTargets(kTargets, targets, &depth);
+				c->OMGetRenderTargetsAndUnorderedAccessViews(kTargets, targets, &depth, 0, kViews, views);
 				c->OMGetBlendState(&blend, factor, &mask);
 				c->OMGetDepthStencilState(&depthState, &stencil);
 				c->RSGetState(&raster);
@@ -47,7 +49,16 @@ namespace skyshim::displaytweaks
 			}
 			~SavedState()
 			{
-				c->OMSetRenderTargets(kTargets, targets, depth);
+				UINT first = 0, colors = kTargets;
+				while (first < kViews && !views[first]) ++first;
+				while (colors && !targets[colors - 1]) --colors;
+				if (first == kViews) {
+					c->OMSetRenderTargets(kTargets, targets, depth);
+				} else {
+					UINT keep[kViews];
+					std::fill(std::begin(keep), std::end(keep), ~0u);  // 数えている値は、そのまま
+					c->OMSetRenderTargetsAndUnorderedAccessViews(colors, targets, depth, first, kViews - first, views + first, keep);
+				}
 				c->OMSetBlendState(blend, factor, mask);
 				c->OMSetDepthStencilState(depthState, stencil);
 				c->RSSetState(raster);
@@ -65,6 +76,7 @@ namespace skyshim::displaytweaks
 				c->PSSetShaderResources(0, 1, &texture);
 				c->PSSetSamplers(0, 1, &sampler);
 				for (auto* const t : targets) Release(t);
+				for (auto* const v : views) Release(v);
 				Release(depth); Release(blend); Release(depthState); Release(raster); Release(layout); Release(vertices); Release(indices);
 				Release(vs); Release(ps); Release(gs); Release(hs); Release(ds); Release(constants); Release(texture); Release(sampler);
 				for (auto* const list : { vsClass, psClass, gsClass, hsClass, dsClass }) for (UINT i = 0; i < kInstances; ++i) Release(list[i]);
@@ -73,11 +85,12 @@ namespace skyshim::displaytweaks
 			SavedState& operator=(const SavedState&) = delete;
 
 		private:
-			static constexpr UINT kTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, kViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, kInstances = 4;
+			static constexpr UINT kTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, kViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, kInstances = 4, kViews = D3D11_PS_CS_UAV_REGISTER_COUNT;
 			static void Release(IUnknown* a_object) { if (a_object) a_object->Release(); }
 
 			ID3D11DeviceContext*      c;
 			ID3D11RenderTargetView*   targets[kTargets]{};
+			ID3D11UnorderedAccessView* views[kViews]{};
 			ID3D11DepthStencilView*   depth{ nullptr };
 			ID3D11BlendState*         blend{ nullptr };
 			float                     factor[4]{};
@@ -119,10 +132,6 @@ namespace skyshim::displaytweaks
 		float                 scaleX{ 1.0f }, scaleY{ 1.0f };
 		wchar_t               text[512]{};
 		float                 textWidth{ 0.0f }, textHeight{ 0.0f }, widest{ 0.0f };
-
-		ID3D11RenderTargetView* target{ nullptr };  // 比べるだけ。参照は持たない
-		float                   width{ 0.0f }, height{ 0.0f };
-		bool                    measure{ true };    // 描く先の大きさを調べ直す
 
 		bool          broken{ false };
 		int           warmup{ 2 };  // 出し始めの 2 回は、時刻を数え直すだけで描かない
@@ -168,15 +177,11 @@ namespace skyshim::displaytweaks
 			textWidth = DirectX::XMVectorGetX(size) * scaleX;
 			textHeight = DirectX::XMVectorGetY(size) * scaleY;
 			widest = (std::max)(widest, textWidth);  // 右揃えのとき、桁が変わるたびに左右へ動かないように、広がるだけにする
-			measure = true;
 		}
 
-		bool Measure(ID3D11RenderTargetView* a_target)
+		// 描く先の大きさ。画面を作り直すと、同じアドレスで大きさの違うものになり得るので、覚えずに毎回聞く(GPU は待たない)。
+		static bool Measure(ID3D11RenderTargetView* a_target, float& width, float& height)
 		{
-			if (!measure && a_target == target) return width > 0.0f;
-			measure = false;
-			target = a_target;
-			width = height = 0.0f;
 			ComPtr<ID3D11Resource>  resource;
 			ComPtr<ID3D11Texture2D> texture;
 			a_target->GetResource(&resource);
@@ -190,7 +195,8 @@ namespace skyshim::displaytweaks
 
 		void Draw(ID3D11RenderTargetView* a_target)
 		{
-			if (!Measure(a_target)) return;
+			float width, height;
+			if (!Measure(a_target, width, height)) return;
 			const auto&      s = settings;
 			const bool       right = s.align == 2 || s.align == 4, bottom = s.align >= 3;
 			const float      x = right ? width - widest - s.offsetX : s.offsetX, y = bottom ? height - textHeight - s.offsetY : s.offsetY, o = s.outline;

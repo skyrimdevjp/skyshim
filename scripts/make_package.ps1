@@ -94,6 +94,11 @@ if ($builtInScrambledBugs) { $plugins += CopyTo (Join-Path $repo 'src\scrambledb
 $builtInActorLimitFix = ($Edition -eq 'SE')
 if ($builtInActorLimitFix) { $plugins += CopyTo (Join-Path $repo 'src\actorlimitfix\ActorLimitFix.json') $plugDir }
 if ($WithCrashLogger) { foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir } }
+# 内蔵の SSE Display Tweaks は SE 用だけ(AE 用の DLL では、頼まれても off)。既定で有効かは、runtime.cpp の値に合わせる。
+$builtInDisplayTweaks = ($Edition -eq 'SE')
+$displayTweaksSwitch = [regex]::Match([IO.File]::ReadAllText((Join-Path $repo 'src\runtime.cpp')), 'constexpr bool kDisplayTweaksByDefault = (true|false);')
+if (-not $displayTweaksSwitch.Success) { throw 'src\runtime.cpp に kDisplayTweaksByDefault が見つからない' }
+$displayTweaksByDefault = $displayTweaksSwitch.Groups[1].Value -eq 'true'
 foreach ($f in 'SSEDisplayTweaks.dll', 'SSEDisplayTweaks.ini') { $plugins += CopyTo (Join-Path $DisplayTweaksDir $f) $plugDir }
 
 # ---- ライセンス文 ----
@@ -249,6 +254,17 @@ if ($builtInEngineFixes) {
 if ($builtInPo3Tweaks) {
     $lines += '  - 内蔵の powerofthree''s Tweaks: skyshim.log に PO3_TWEAKS=PASS が出る。入れた修正は Skyshim のログのフォルダの po3_Tweaks.log。'
     $lines += '      止めたいときは、Skyshim のログのフォルダに nopo3tweaks.txt(中身は空)を置く(そのときは、po3_Tweaks.dll があれば、それが読み込まれる)。'
+}
+if ($builtInDisplayTweaks) {
+    $lines += '  - SSE Display Tweaks: 外部の SSEDisplayTweaks.dll と、skyshim.dll の中の内蔵版があり、どちらか片方だけが動く。設定はどちらも SSEDisplayTweaks.ini(と SSEDisplayTweaks_custom.ini)。'
+    if ($displayTweaksByDefault) {
+        $lines += '      普段は内蔵版が動き、外部の DLL は読み込まない。'
+    } else {
+        $lines += '      普段は外部の DLL が動く。内蔵版は確認中なので、試すときだけ、Skyshim のログのフォルダに displaytweaks.txt(中身は空)を置く。そのとき、外部の DLL は読み込まない。'
+    }
+    $lines += '      内蔵版を止めるには、同じフォルダに nodisplaytweaks.txt(中身は空)を置く(displaytweaks.txt より優先)。次の起動から、外部の DLL に戻る。'
+    $lines += '      内蔵版が起動時の準備に失敗したときも、ゲームのコードを元に戻して、外部の DLL を読み込む。skyshim.log の DISPLAY_TWEAKS=PASS(内蔵版が有効)か DISPLAY_TWEAKS=off(理由つき)で分かる。'
+    $lines += '      起動した後に問題が起きると DISPLAY_TWEAKS=passive になり、その回はゲームの元の表示で続ける(外部の DLL は読み込まない)。'
 }
 if ($builtInScrambledBugs) {
     $lines += '  - 内蔵の Scrambled Bugs: skyshim.log に PLUGIN file=ScrambledBugs (built-in) ... status=loaded が出る。設定とセーブ・ロードの記録は Skyshim のログのフォルダの ScrambledBugs.log。'

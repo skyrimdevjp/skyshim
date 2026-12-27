@@ -273,7 +273,7 @@ D1 で要る分は対応ずみ。静的な初期化と自動の登録は使わ�
 | カーソルの固定、フォーカスを失ったときの最小化 | **止まる**。こちらが固定していたカーソルは、その場で放す | |
 | 固定した物理の時間と回数(`DynamicMaxTimeScaling=false`) | **両方とも元に戻る** | フレーム制限が無くなるので、固定した値は使えない。回数は時間と組なので、時間だけを戻すと、進む物理の時間が合わなくなる |
 | 動的な物理の時間、操作の修正 | 続ける。物理の下限は 240 FPS まで広げる。回数は戻さない | 毎フレームの実際の時間から計算するので、制限が無くなっても 240 FPS までは正しい。回数は、この計算と組になっている |
-| OSD | 止まらない(読んで描くだけ) | |
+| OSD | **止まる**(描かない。切り替えキーも効かない) | 装置を失った後や、表示を手放した後に描かない |
 | 作った画面(形式、バッファの数、flags)と、それに合わせた ResizeBuffers の flags | 次の起動まで残る | flags は作成のときと同じ値でないと、ResizeBuffers が失敗する |
 | 引き伸ばしたウィンドウと、GetClientRect、ResizeBuffers の大きさ | 次の起動まで残る | 片方だけ戻すと、画面の大きさとマウスの位置がずれる |
 | ウィンドウのメッセージの割り込み | 残る。元の処理へ渡すだけ | 後から重ねた MOD の割り込みを壊さないため |
@@ -305,7 +305,8 @@ D1 で要る分は対応ずみ。静的な初期化と自動の登録は使わ�
 
 - 移植元は 0.5.12(MIT)の `osd.cpp`、`input.cpp`、`stats.h`(原本は `third_party/SSEDisplayTweaks-MIT/SSETweaks`)。描画は DirectXTK(MIT)、組み込みのフォントは Droid Sans(Apache License 2.0、`DroidSans-LICENSE.txt`)。変えた点は `osd.h` の先頭に書いた。
 - `[OSD] Enable=false` なら、何も作らない。Present での追加は、ポインターを 1 つ調べるだけ。有効なときも、毎フレームのメモリの確保、GPU の完了待ち、ログは無い。
-- `tests/osd_test.cpp`(WARP で実際に描く): 文字の位置、4 つの隅、大きさの変更、描画の状態と参照の数の復元、壊れたフォント。合格。
+- `tests/osd_test.cpp`(WARP で実際に描く): 文字の位置、4 つの隅、大きさの変更、装置の作り直し、描画の状態と参照の数の復元、壊れたフォント。合格。
+- 保存して戻すのは、DirectXTK の SpriteBatch が替える状態と、こちらが替える描画先、ビューポート、GS / HS / DS だけ(`osd.cpp` の `SavedState`)。描画先を替えると外れる UAV も、付いていれば戻す。シザー矩形は替えないので保存しない。
 - 実機: FPS、フレームの時間、フレームの数、VRAM、`fMaxTime`、`fUpdateBudgetMS` が左上に出る。左の Shift + Insert で消え、もう一度押すと出る。
 
 **待ちの比較(Riverwood、12 秒ずつ、60 Hz の画面、2026-12-27)**
@@ -367,6 +368,8 @@ D1 で要る分は対応ずみ。静的な初期化と自動の登録は使わ�
 - マウスを動かしてから画面に出るまでの、機器を含む遅れは測っていない。
 
 **既定で有効にする条件**: MO2 からの起動で、内蔵版が入り、`SSEDisplayTweaks.ini` が読まれ、セーブとロードが通ること。いつもの MO2 で、ログのフォルダに `displaytweaks.txt` を置いて 1 回遊び、`skyshim.log` に `DISPLAY_TWEAKS=PASS` と `settings: ini=1` があるかを見ればよい。ENB などを使う人への配布の前には、それも試す。
+
+切り替えは `src/runtime.cpp` の `kDisplayTweaksByDefault` の 1 か所(今は `false`)。`true` にしても、`Data\SKSE\Plugins` に `SSEDisplayTweaks.ini` か `.dll` がある人だけで有効になる。配布物の README の説明も、この値に合わせて変わる。
 
 止める方法: `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`。外部の DLL があれば、それに戻る。D4 の後も、少なくとも 1 回の配布は外部の DLL を同梱する。
 

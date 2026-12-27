@@ -118,7 +118,7 @@ target_sources(skyshim PRIVATE src/skyshim.rc)
 add_executable(osd_test tests/osd_test.cpp src/displaytweaks/osd.cpp)
 target_include_directories(osd_test PRIVATE src)
 target_compile_options(osd_test PRIVATE /utf-8 /permissive-)
-target_link_libraries(osd_test PRIVATE Microsoft::DirectXTK d3d11 dxgi)
+target_link_libraries(osd_test PRIVATE Microsoft::DirectXTK d3d11 dxgi d3dcompiler)
 
 add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
 	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp)

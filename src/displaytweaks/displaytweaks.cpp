@@ -128,14 +128,14 @@ namespace skyshim::displaytweaks
 
 		// ---- OSD ----
 
-		Osd* g_osd = nullptr;  // 有効なときだけ作る。装置より後に壊すと危険なので、解放しない
+		Osd* g_osd = nullptr;  // 有効なときだけ作る。装置より後に壊すと危険なので、終了のときに解放しない
 
 		// 組み込みのフォント(src/skyshim.rc)。
 		constexpr int kFontResource = 1201;
 
 		void CreateOsd(const DXGI_SWAP_CHAIN_DESC& a_desc, ID3D11Device* a_device, ID3D11DeviceContext* a_context)
 		{
-			if (!g_settings.osd.enabled || g_osd || g_passive.load()) return;
+			if (!g_settings.osd.enabled || g_passive.load()) return;
 			HMODULE self = nullptr;
 			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&CreateOsd), &self);
 			const auto found = FindResourceW(self, MAKEINTRESOURCEW(kFontResource), MAKEINTRESOURCEW(10));  // RT_RCDATA
@@ -143,11 +143,14 @@ namespace skyshim::displaytweaks
 			if (!font) { g_log("DISPLAY_TWEAKS OSD=off (no built-in font)"); return; }
 			RECT       client{};
 			const bool known = GetClientRect(a_desc.OutputWindow, &client) && client.right > 0 && client.bottom > 0;
-			auto       osd = std::make_unique<Osd>();
+			// 装置が作り直されたら、前の装置の部品を捨てて、同じ Osd に作り直す(失敗したら、何も描かない)。ゲームは普段、1 回しか作らない。
+			const bool again = g_osd != nullptr;
+			auto       fresh = again ? nullptr : std::make_unique<Osd>();
+			Osd* const osd = again ? g_osd : fresh.get();
 			if (!osd->Create(a_device, a_context, g_settings.osd, LockResource(font), SizeofResource(self, found), known ? static_cast<float>(a_desc.BufferDesc.Width) / static_cast<float>(client.right) : 1.0f,
 					known ? static_cast<float>(a_desc.BufferDesc.Height) / static_cast<float>(client.bottom) : 1.0f, g_log)) return;
 			for (int i = 0; i < 3; ++i) if (const auto line = tweaks::OsdLine(i)) osd->AddLine(line);
-			g_osd = osd.release();
+			if (!again) g_osd = fresh.release();
 			g_log("DISPLAY_TWEAKS OSD=PASS (toggle key 0x%X with 0x%X)", g_settings.osd.toggleKey, g_settings.osd.comboKey);
 		}
 
@@ -171,7 +174,7 @@ namespace skyshim::displaytweaks
 					if (b->idCode == g_settings.osd.comboKey && b->IsPressed()) combo = true;
 					if (b->idCode == g_settings.osd.toggleKey && b->IsDown()) toggle = true;
 				}
-				if (combo && toggle) g_log("DISPLAY_TWEAKS OSD %s", g_osd->Toggle() ? "shown" : "hidden");
+				if (combo && toggle && !g_passive.load(std::memory_order_relaxed)) g_log("DISPLAY_TWEAKS OSD %s", g_osd->Toggle() ? "shown" : "hidden");
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};

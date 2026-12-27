@@ -408,14 +408,18 @@ namespace
 
 	// SSE Display Tweaks の内蔵版(src/displaytweaks。MIT)。実機での確認が残っているので、既定は off(docs\DISPLAY_TWEAKS_SPS_PLAN.md の 5.4)。
 	// 入れる: ログのフォルダに displaytweaks.txt を置くか、環境変数 SKYSHIM_DISPLAY_TWEAKS を設定する。
+	// kDisplayTweaksByDefault を true にすると、SSE Display Tweaks を入れている人(設定か DLL がある)では、何もしなくても入る。
+	// 入れていない人のゲームは変えない。MO2 からの起動が確かめられるまで false。scripts\make_package.ps1 も、この行を読んで説明を変える。
 	// 止める(こちらが優先): nodisplaytweaks.txt / SKYSHIM_NO_DISPLAY_TWEAKS。off のときは、外部の SSEDisplayTweaks.dll が今までどおり読み込まれる。
+	constexpr bool kDisplayTweaksByDefault = false;
 	void InstallDisplayTweaks()
 	{
 		std::error_code ec;
 		const auto requested = [&](const wchar_t* a_file, const wchar_t* a_env) {
 			return (!g_logDir.empty() && std::filesystem::exists(g_logDir / a_file, ec)) || GetEnvironmentVariableW(a_env, nullptr, 0) != 0;
 		};
-		if (!requested(L"displaytweaks.txt", L"SKYSHIM_DISPLAY_TWEAKS")) return;
+		const auto installed = [&] { return std::filesystem::exists(L"Data\\SKSE\\Plugins\\SSEDisplayTweaks.ini", ec) || std::filesystem::exists(L"Data\\SKSE\\Plugins\\SSEDisplayTweaks.dll", ec); };
+		if (!requested(L"displaytweaks.txt", L"SKYSHIM_DISPLAY_TWEAKS") && !(kDisplayTweaksByDefault && installed())) return;
 		if (requested(L"nodisplaytweaks.txt", L"SKYSHIM_NO_DISPLAY_TWEAKS")) { Log("DISPLAY_TWEAKS=off (nodisplaytweaks.txt or SKYSHIM_NO_DISPLAY_TWEAKS)"); return; }
 		constexpr const wchar_t* dll = L"SSEDisplayTweaks.dll";
 		// メモリを確保する登録は、ゲームのコードを書き換える前に済ませる。
