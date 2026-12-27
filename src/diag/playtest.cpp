@@ -1,5 +1,7 @@
 #include "playtest.h"
 
+#include "playtest_sync.h"
+
 #include "../engine.h"
 #include "../mainthread.h"
 #include "../user_dir.h"
@@ -39,28 +41,31 @@ namespace skyshim::diag
 			return "";
 		}
 
-		// ゲームが入力を配る直前に、列の先頭へこちらの入力を足す。
+		void Detach();
+
+		// ゲームが入力を配る直前に、列の先頭へこちらの入力を足す。押す、離す、終わらせる順は InputGate が決める。
 		class Injector final : public RE::BSTEventSink<RE::InputEvent*>
 		{
 		public:
-			void Hold(RE::INPUT_DEVICE a_device, std::uint32_t a_id) { _device = a_device; _id = a_id; _until = Seconds() + kLongest; _wanted = true; }
-			void Release() { _wanted = false; }
+			InputGate gate;
+
+			void Hold(RE::INPUT_DEVICE a_device, std::uint32_t a_id) { _device = a_device; _id = a_id; gate.Hold(Seconds()); }
+			void Release() { gate.Release(); }
 			void Combo(std::uint32_t a_id) { _combo = a_id; }  // 次の Hold の間、このキーも押しておく
-			void Mouse(double a_perSecond) { _until = Seconds() + kLongest; _mouseSpeed = a_perSecond; }
-			void Stop() { _wanted = false; _mouseSpeed = 0.0; }
-			[[nodiscard]] bool Idle() const { return !_wanted && !_down && _mouseSpeed == 0.0; }
+			void Mouse(double a_perSecond) { gate.Mouse(a_perSecond, Seconds()); }
 
 			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
 			{
 				if (!a_event) return RE::BSEventNotifyControl::kContinue;
 				auto**       head = const_cast<RE::InputEvent**>(a_event);
 				const double now = Seconds();
-				if (now > _until) Stop();  // 試験のスレッドが止まっても、押したままにしない
-				const bool   wanted = _wanted;
-				if (wanted || _down) {
-					if (wanted && !_down) { _since = now; _control = ControlName(_device, _id); }
+				const auto   step = gate.Next(now);
+				bool         added = step != InputGate::Step::kNone;
+				if (added) {
+					const bool pressed = step != InputGate::Step::kRelease, first = step == InputGate::Step::kPress;
+					if (first) { _since = now; _downDevice = _device; _downId = _id; _control = ControlName(_downDevice, _downId); }  // 離すときも、押したキーを使う
 					auto& e = Make<RE::ButtonEvent>(_button, RE::VTABLE_ButtonEvent[0].address(), RE::INPUT_EVENT_TYPE::kButton);
-					e.Init(_device, static_cast<std::int32_t>(_id), wanted ? 1.0f : 0.0f, wanted && !_down ? 0.0f : static_cast<float>(now - _since) + 0.001f, _control);
+					e.Init(_downDevice, static_cast<std::int32_t>(_downId), pressed ? 1.0f : 0.0f, first ? 0.0f : static_cast<float>(now - _since) + 0.001f, _control);
 					e.next = *head;
 					*head = &e;
 					if (const std::uint32_t id = _combo) {
@@ -68,11 +73,10 @@ namespace skyshim::diag
 						c.Init(RE::INPUT_DEVICE::kKeyboard, static_cast<std::int32_t>(id), e.value, e.heldDownSecs, ControlName(RE::INPUT_DEVICE::kKeyboard, id));
 						c.next = *head;
 						*head = &c;
-						if (!wanted) _combo = 0;
+						if (!pressed) _combo = 0;
 					}
-					_down = wanted;
 				}
-				if (const double speed = _mouseSpeed; speed != 0.0) {
+				if (const double speed = gate.mouse(); speed != 0.0) {
 					// 本物のマウスと同じく、たった時間に比例した移動量を渡す。
 					_owed += speed * (std::min)(now - _lastMouse, 0.1);
 					const int dx = static_cast<int>(_owed);
@@ -84,9 +88,11 @@ namespace skyshim::diag
 						e.Init(dx, 0, ControlName(RE::INPUT_DEVICE::kMouse, 10));
 						e.next = *head;
 						*head = &e;
+						added = true;
 					}
 				}
 				_lastMouse = now;
+				if (gate.Finish(added)) mainthread::Post(&Detach);
 				++calls;
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -109,49 +115,40 @@ namespace skyshim::diag
 			std::atomic<RE::INPUT_DEVICE> _device{};
 			std::atomic<std::uint32_t>    _id{ 0 };
 			RE::BSFixedString             _control;
+			RE::INPUT_DEVICE              _downDevice{};
+			std::uint32_t                 _downId{ 0 };
 			std::atomic<std::uint32_t>    _combo{ 0 };
-			std::atomic<bool>             _wanted{ false };
-			std::atomic<double>           _mouseSpeed{ 0.0 };
-			static constexpr double       kLongest = 10.0;
-			std::atomic<double>           _until{ 0.0 };
-			std::atomic<bool>             _down{ false };
 			double                        _since{ 0.0 }, _lastMouse{ 0.0 }, _owed{ 0.0 };
 		};
 		Injector g_input;
-		std::atomic<bool> g_stopped{ false };  // 途中でやめた
 
-		// メインスレッドで実行し、終わるまで待つ。
-		bool Main(std::function<void()> a_task)
+		// 受け取りを外す。離す知らせを配り終えた後に、受け取りの側から 1 回だけ頼まれ、メインスレッドで、入力を配っていないときに動く。
+		void Detach()
 		{
-			if (g_stopped) return false;
-			enum : int { kWaiting, kRunning, kDone, kCancelled };
-			auto state = std::make_shared<std::atomic<int>>(kWaiting);
-			mainthread::Post([state, task = std::move(a_task)] {
-				int waiting = kWaiting;
-				if (!state->compare_exchange_strong(waiting, kRunning)) return;
-				try { task(); } catch (...) { g_stopped = true; }
-				*state = kDone;
-			});
-			for (int i = 0; i < 600 && *state != kDone; ++i) std::this_thread::sleep_for(50ms);
-			// 間に合わなければ取り消す。a_task は呼ぶ側の変数を指しているので、後から実行させない。実行中なら、終わるまで待つ。
-			int waiting = kWaiting;
-			if (state->compare_exchange_strong(waiting, kCancelled)) {
-				g_stopped = true;  // 残りの段階も行わない
-				g_log("PLAYTEST the main loop does not run");
-				return false;
+			if (auto* const m = RE::BSInputDeviceManager::GetSingleton()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(m)->RemoveEventSink(&g_input);
+			if (g_input.gate.Detached()) g_log("PLAYTEST the main loop resumed; the input was released and detached");
+		}
+
+		struct Stopped {};  // 続けられないので、残りの段階を行わない(Run が受け取る)
+
+		// メインスレッドで実行し、その値を返す。30 秒で終わらなければ、待つのをやめて Stopped を投げる。
+		// その後で実行が終わることもあるので、a_task は、呼ぶ側の変数を参照で持ってはならない。
+		template <class F>
+		auto Main(F a_task)
+		{
+			auto answer = RunOnMain(&mainthread::Post, 30s, std::move(a_task));
+			if (!answer.value) {
+				g_log(answer.late ? "PLAYTEST the main loop does not run" : "PLAYTEST a step threw an exception");
+				throw Stopped{};
 			}
-			while (*state != kDone) std::this_thread::sleep_for(50ms);
-			return !g_stopped;
+			return std::move(*answer.value);
 		}
 
 		template <class F>
-		bool WaitFor(double a_seconds, F&& a_condition)
+		bool WaitFor(double a_seconds, F a_condition)
 		{
-			for (const double end = Seconds() + a_seconds; Seconds() < end; std::this_thread::sleep_for(100ms)) {
-				bool ok = false;
-				if (!Main([&] { ok = a_condition(); })) return false;
-				if (ok) return true;
-			}
+			for (const double end = Seconds() + a_seconds; Seconds() < end; std::this_thread::sleep_for(100ms))
+				if (Main(a_condition)) return true;
 			return false;
 		}
 
@@ -164,14 +161,18 @@ namespace skyshim::diag
 		// a_read の値が、a_seconds の間に 1 秒あたりいくつ動いたか。
 		Speed Measure(double a_seconds, const std::function<bool(Vector&)>& a_read)
 		{
-			Vector from, to;
-			double start = 0.0, end = 0.0;
-			bool   ok = false;
-			Main([&] { ok = a_read(from); start = Seconds(); });
-			if (!ok) return {};
+			struct Sample { Vector at; double time{ 0.0 }; bool ok{ false }; };
+			const auto read = [a_read] {
+				Sample s;
+				s.ok = a_read(s.at);
+				s.time = Seconds();
+				return s;
+			};
+			const Sample from = Main(read);
+			if (!from.ok) return {};
 			std::this_thread::sleep_for(std::chrono::duration<double>(a_seconds));
-			Main([&] { ok = a_read(to); end = Seconds(); });
-			return { ok ? from.GetDistance(to) / (end - start) : 0.0, ok };
+			const Sample to = Main(read);
+			return { to.ok ? from.at.GetDistance(to.at) / (to.time - from.time) : 0.0, to.ok };
 		}
 
 		void Report(const char* a_name, const Speed& a_speed)
@@ -243,7 +244,7 @@ namespace skyshim::diag
 		void Menu(std::string_view a_name, RE::UI_MESSAGE_TYPE a_type)
 		{
 			const RE::BSFixedString name(a_name.data());
-			Main([&] { RE::UIMessageQueue::GetSingleton()->AddMessage(name, a_type, nullptr); });
+			Main([name, a_type] { RE::UIMessageQueue::GetSingleton()->AddMessage(name, a_type, nullptr); });
 		}
 
 		void Map()
@@ -273,23 +274,22 @@ namespace skyshim::diag
 
 		void Lockpick()
 		{
-			RE::ObjectRefHandle chest;
-			Main([&] {
+			const RE::ObjectRefHandle chest = Main([] {
 				engine::RunConsole("player.additem a 20");
 				auto* const player = RE::PlayerCharacter::GetSingleton();
 				for (auto* const base : RE::TESDataHandler::GetSingleton()->GetFormArray<RE::TESObjectCONT>()) {
 					if (!base || !base->GetName() || std::strcmp(base->GetName(), "Chest") != 0) continue;
 					const auto ref = player->PlaceObjectAtMe(base, false);
 					auto* const lock = ref ? ref->AddLock() : nullptr;
-					if (!lock) return;
+					if (!lock) break;
 					lock->baseLevel = 1;
 					lock->SetLocked(true);
-					chest = ref->GetHandle();
-					return;
+					return RE::ObjectRefHandle(ref->GetHandle());
 				}
+				return RE::ObjectRefHandle();
 			});
 			std::this_thread::sleep_for(2s);
-			Main([&] { if (const auto ref = chest.get()) RE::LockpickingMenu::OpenMenu(ref.get()); });
+			Main([chest] { if (const auto ref = chest.get()) RE::LockpickingMenu::OpenMenu(ref.get()); });
 			if (!WaitFor(10.0, [] { return Open(RE::LockpickingMenu::MENU_NAME); })) { g_log("PLAYTEST lockpick=FAIL (did not open)"); return; }
 			std::this_thread::sleep_for(3s);
 			State("lockpick");
@@ -309,16 +309,15 @@ namespace skyshim::diag
 			g_input.Mouse(0.0);
 			Menu(RE::LockpickingMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide);
 			g_log(WaitFor(10.0, [] { return !Open(RE::LockpickingMenu::MENU_NAME); }) ? "PLAYTEST lockpick closed" : "PLAYTEST lockpick=FAIL (did not close)");
-			Main([&] { if (const auto ref = chest.get()) ref->Disable(); });  // 後の歩行の邪魔になる
+			Main([chest] { if (const auto ref = chest.get()) ref->Disable(); });  // 後の歩行の邪魔になる
 			std::this_thread::sleep_for(1s);
 		}
 
 		void Dialogue()
 		{
-			std::string name;
 			for (int skip = 0; skip < 6; ++skip) {
-				Main([&] {
-					name.clear();
+				const std::string name = Main([skip] {
+					std::string name;
 					auto* const player = RE::PlayerCharacter::GetSingleton();
 					int         left = skip;
 					for (const auto& handle : RE::ProcessLists::GetSingleton()->highActorHandles) {
@@ -330,6 +329,7 @@ namespace skyshim::diag
 						actor->ActivateRef(player, 0, nullptr, 0, false);
 						break;
 					}
+					return name;
 				});
 				if (name.empty()) break;
 				if (!WaitFor(5.0, [] { return Open(RE::DialogueMenu::MENU_NAME); })) continue;
@@ -370,15 +370,17 @@ namespace skyshim::diag
 			WaitFor(15.0, [] { return !RE::PlayerCharacter::GetSingleton()->IsInCombat(); });
 		}
 
-		void Steps()
+		struct Ending { const char* line; bool quit; };  // 最後にログへ書く行と、ゲームを終了させるか
+
+		Ending Steps()
 		{
 			std::this_thread::sleep_for(8s);
 			Console("coc Riverwood");
 			std::this_thread::sleep_for(3s);
-			if (!WaitFor(90.0, [] { const auto* p = RE::PlayerCharacter::GetSingleton(); return p && p->Is3DLoaded() && !Open(RE::LoadingMenu::MENU_NAME) && !Open(RE::MainMenu::MENU_NAME); })) { g_log("PLAYTEST done INCOMPLETE (not loaded)"); return; }
+			if (!WaitFor(90.0, [] { const auto* p = RE::PlayerCharacter::GetSingleton(); return p && p->Is3DLoaded() && !Open(RE::LoadingMenu::MENU_NAME) && !Open(RE::MainMenu::MENU_NAME); })) return { "PLAYTEST done INCOMPLETE (not loaded)", false };
 			std::this_thread::sleep_for(6s);
 			Main([] { if (auto* const s = RE::GetINISetting("bShowTutorials:Interface")) s->data.b = false; });  // 説明の画面が開くと、ゲームが止まる
-			Main([] { auto* const m = RE::BSInputDeviceManager::GetSingleton(); static_cast<RE::BSTEventSource<RE::InputEvent*>*>(m)->PrependEventSink(&g_input); });
+			Main([] { if (auto* const m = RE::BSInputDeviceManager::GetSingleton(); m && g_input.gate.Attach()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(m)->PrependEventSink(&g_input); });
 			std::this_thread::sleep_for(500ms);
 			g_log("PLAYTEST start foreground=%d input calls=%d", engine::GameInForeground() ? 1 : 0, g_input.calls.load());
 			// SKYSHIM_PLAYTEST=map,lockpick のように書くと、その段階だけを行う(1 なら全部)。
@@ -401,10 +403,9 @@ namespace skyshim::diag
 					std::this_thread::sleep_for(1500ms);
 				}
 			}
-			if (g_stopped) return;
 			g_log("PLAYTEST outside");  // ここで、外からウィンドウを操作してよい
 			if (const char* const wait = std::getenv("SKYSHIM_PLAYTEST_WAIT")) std::this_thread::sleep_for(std::chrono::seconds(std::atoi(wait)));
-			if (only != "1" && only.find("save") == std::string::npos) { g_log("PLAYTEST done"); Console("qqq"); return; }
+			if (only != "1" && only.find("save") == std::string::npos) return { "PLAYTEST done", true };
 			Console("coc Riverwood");  // 会話の相手から離れる
 			std::this_thread::sleep_for(6s);
 			Main([] { RE::BGSSaveLoadManager::GetSingleton()->Save("SkyshimPlayTest"); });
@@ -414,21 +415,24 @@ namespace skyshim::diag
 			const bool loaded = WaitFor(60.0, [] { const auto* p = RE::PlayerCharacter::GetSingleton(); return p && p->Is3DLoaded() && !Open(RE::LoadingMenu::MENU_NAME) && !Open(RE::FaderMenu::MENU_NAME); });
 			std::this_thread::sleep_for(3s);
 			Walk();
-			if (g_stopped) return;
-			g_log(loaded ? "PLAYTEST done" : "PLAYTEST done INCOMPLETE (the save was not loaded)");
-			std::this_thread::sleep_for(500ms);
-			Console("qqq");
+			return { loaded ? "PLAYTEST done" : "PLAYTEST done INCOMPLETE (the save was not loaded)", true };
 		}
 
 		void Run()
 		{
-			try { Steps(); } catch (...) { g_stopped = true; }
+			Ending ending{ "PLAYTEST done INCOMPLETE (stopped)", false };
+			try { ending = Steps(); } catch (...) {}
 			// 終わり方によらず、入力を離して、受け取りを外す。ゲームが続くなら、普通に操作できる。
-			// 離した知らせを配り終えるまでは外さない(メインループが長く止まった後に再開しても、押したままにしない)。
-			g_input.Stop();
-			while (!g_input.Idle()) std::this_thread::sleep_for(50ms);
-			mainthread::Post([] { if (auto* const m = RE::BSInputDeviceManager::GetSingleton()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(m)->RemoveEventSink(&g_input); });
-			if (g_stopped) g_log("PLAYTEST done INCOMPLETE (stopped)");
+			// メインループが止まっていたら、10 秒で待つのをやめる。受け取りは付いたまま残し、再開したときに、離す知らせを配ってから外す。
+			g_input.gate.Close();
+			if (!g_input.gate.WaitDetached(10s)) {
+				g_log("PLAYTEST the input is still attached (the main loop does not run); it is released and detached when the loop resumes");
+				ending = { "PLAYTEST done INCOMPLETE (stopped)", false };
+			}
+			g_log("%s", ending.line);
+			if (!ending.quit) return;
+			std::this_thread::sleep_for(500ms);
+			try { Console("qqq"); } catch (...) {}
 		}
 	}
 
