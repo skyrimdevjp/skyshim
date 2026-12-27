@@ -180,6 +180,10 @@ target_link_libraries(displaytweaks_test PRIVATE xbyak::xbyak)
 target_include_directories(displaytweaks_test PRIVATE src)
 target_compile_options(displaytweaks_test PRIVATE /utf-8 /permissive-)
 
+add_executable(playtest_sync_test tests/playtest_sync_test.cpp)
+target_include_directories(playtest_sync_test PRIVATE src)
+target_compile_options(playtest_sync_test PRIVATE /utf-8 /permissive- /W4)
+
 add_executable(hooks_patchset_test tests/hooks_patchset_test.cpp)
 target_include_directories(hooks_patchset_test PRIVATE src)
 target_compile_options(hooks_patchset_test PRIVATE /utf-8)
