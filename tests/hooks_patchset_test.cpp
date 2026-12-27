@@ -136,6 +136,43 @@ namespace
 		CHECK(!tooLong.Prepare(Log));
 	}
 
+	// 命令を、中継コードへの jmp に替える。
+	void Stub(int a_failAt)
+	{
+		printf("stub, failing write %d\n", a_failAt);
+		Image im(3);
+		DWORD old;
+		VirtualProtect(im.page, 4096, PAGE_READWRITE, &old);
+		const std::uint8_t g[] = { 0xB8, 7, 0, 0, 0, 0x0F, 0x1F, 0x00, 0xFF, 0xC0, 0xC3 };  // mov eax,7 / nop / inc eax / ret
+		memcpy(im.page + 256 + 5, g, sizeof(g));
+		VirtualProtect(im.page, 4096, PAGE_EXECUTE_READ, &old);
+		const auto site = reinterpret_cast<std::uintptr_t>(im.page + 256 + 5);
+		const auto G = reinterpret_cast<int(__fastcall*)()>(site);
+		std::uint8_t code[19] = { 0xB8, 40, 0, 0, 0, 0xFF, 0x25, 0, 0, 0, 0 };  // mov eax,40 / jmp [rip] / 戻り先
+		const std::uintptr_t back = site + 8;
+		memcpy(code + 11, &back, 8);
+		PatchSet set("test");
+		set.AddCall("call", im.site, im.target, &Hook0, &g_original[0]);
+		set.AddStub("stub", site, g, 8, code, sizeof(code));
+		CHECK(set.Prepare(Log) && G() == 8);
+		test::InjectWriteFailure(a_failAt, false);
+		const auto state = set.Commit(Log);
+		test::InjectWriteFailure(-1, false);
+		if (a_failAt >= 0) { CHECK(state == State::kNotApplied && G() == 8 && memcmp(im.page + 261, g, sizeof(g)) == 0); return; }
+		CHECK(state == State::kApplied && G() == 41 && set.StillOurs(Log));
+		// 範囲を分けて調べる。替わったのは 2 番目だけ。
+		VirtualProtect(im.page, 4096, PAGE_READWRITE, &old);
+		im.page[261] = 0x90;
+		VirtualProtect(im.page, 4096, PAGE_EXECUTE_READ, &old);
+		CHECK(set.StillOurs(Log, 0, 1) && !set.StillOurs(Log, 1) && !set.StillOurs(Log));
+		PatchSet tooShort("test");
+		tooShort.AddStub("stub", site, g, 4, code, sizeof(code));
+		CHECK(!tooShort.Prepare(Log));
+		PatchSet empty("test");
+		empty.AddStub("stub", site, g, 8, code, 0);
+		CHECK(!empty.Prepare(Log));
+	}
+
 	void UnknownTarget()
 	{
 		printf("unknown target\n");
@@ -216,7 +253,8 @@ int main()
 {
 	for (std::size_t a = 0; a < 8; ++a) Normal(a);
 	for (int fail : { -1, 0, 1 }) Bytes(fail);
-		UnknownTarget();
+	for (int fail : { -1, 0, 1 }) Stub(fail);
+	UnknownTarget();
 	Failure(0, false, State::kNotApplied);
 	Failure(1, false, State::kNotApplied);
 	Failure(1, true, State::kCorrupted);

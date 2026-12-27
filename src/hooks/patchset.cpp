@@ -207,6 +207,20 @@ namespace skyshim::hooks
 		Add(s);
 	}
 
+	void PatchSet::AddStub(const char* a_label, std::uintptr_t a_site, const void* a_expected, std::size_t a_size, const void* a_code, std::size_t a_codeSize)
+	{
+		Site s{ .kind = Kind::kStub, .label = a_label, .address = a_site, .size = a_size };
+		const std::size_t aligned = (a_codeSize + 15) & ~std::size_t{ 15 };
+		if (a_size < 5 || a_size > kMaxBytes || !a_codeSize || a_codeSize > kMaxCode || aligned > kMaxCode - _codeSize) { _overflow = true; return; }
+		std::memcpy(s.want.data(), a_expected, a_size);
+		std::memset(_code.data() + _codeSize, 0xCC, aligned);
+		std::memcpy(_code.data() + _codeSize, a_code, a_codeSize);
+		s.code = _codeSize;
+		s.codeSize = aligned;
+		_codeSize += aligned;
+		Add(s);
+	}
+
 	bool PatchSet::Prepare(LogFn a_log)
 	{
 		if (_prepared || _overflow || !_count) { a_log("HOOKS %s=FAIL (bad patch list)", _name); return false; }
@@ -216,7 +230,7 @@ namespace skyshim::hooks
 			auto& s = _sites[i];
 			if (!Readable(s.address, s.size)) { a_log("HOOKS %s %s=FAIL (address %p is not readable)", _name, s.label, reinterpret_cast<void*>(s.address)); ok = false; continue; }
 			std::memcpy(s.before.data(), reinterpret_cast<const void*>(s.address), s.size);
-			if (s.kind == Kind::kBytes || s.kind == Kind::kInlineCall) {
+			if (s.kind == Kind::kBytes || s.kind == Kind::kInlineCall || s.kind == Kind::kStub) {
 				if (s.kind == Kind::kInlineCall) ++calls;
 				if (std::memcmp(s.before.data(), s.want.data(), s.size) != 0) {
 					a_log("HOOKS %s %s=FAIL (unexpected code at %p, first bytes %02X %02X %02X; not overwritten)", _name, s.label, reinterpret_cast<void*>(s.address), s.before[0], s.before[1], s.before[2]);
@@ -244,12 +258,13 @@ namespace skyshim::hooks
 		}
 		if (!ok) return false;
 
-		std::uint8_t* stub = nullptr;
-		if (calls) {
+		std::uint8_t*     stub = nullptr;
+		const std::size_t memory = calls * kStubSize + _codeSize;
+		if (memory) {
 			// 同じ実行ファイルの中の場所だけを扱うので、最初の場所の近くに 1 つ確保すれば届く(届くかは、下で 1 つずつ確かめる)。
 			std::uintptr_t first = 0;
-			for (std::size_t i = 0; i < _count && !first; ++i) if (_sites[i].kind == Kind::kCall || _sites[i].kind == Kind::kInlineCall) first = _sites[i].address;
-			stub = AllocateNear(first, calls * kStubSize);
+			for (std::size_t i = 0; i < _count && !first; ++i) if (_sites[i].kind != Kind::kPointer && _sites[i].kind != Kind::kBytes) first = _sites[i].address;
+			stub = AllocateNear(first, memory);
 			if (!stub) { a_log("HOOKS %s=FAIL (no memory near the game image)", _name); return false; }
 		}
 		std::uint8_t* const stubs = stub;
@@ -266,14 +281,23 @@ namespace skyshim::hooks
 				std::memcpy(s.after.data() + 1, &rel32, 4);
 				std::memset(s.after.data() + 5, 0x90, s.size - 5);
 				stub += kStubSize;
+			} else if (s.kind == Kind::kStub) {
+				std::memcpy(stub, _code.data() + s.code, s.codeSize);
+				const auto rel = static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(stub)) - static_cast<std::int64_t>(s.address + 5);
+				if (rel != static_cast<std::int32_t>(rel)) { a_log("HOOKS %s %s=FAIL (stub out of range)", _name, s.label); return false; }
+				const auto rel32 = static_cast<std::int32_t>(rel);
+				s.after[0] = 0xE9;
+				std::memcpy(s.after.data() + 1, &rel32, 4);
+				std::memset(s.after.data() + 5, 0x90, s.size - 5);
+				stub += s.codeSize;
 			} else if (s.kind == Kind::kPointer) {
 				std::memcpy(s.after.data(), &s.hook, 8);
 			}
 		}
 		if (stubs) {
 			DWORD old = 0;
-			if (!VirtualProtect(stubs, calls * kStubSize, PAGE_EXECUTE_READ, &old)) { a_log("HOOKS %s=FAIL (cannot make the stubs executable)", _name); return false; }
-			FlushInstructionCache(GetCurrentProcess(), stubs, calls * kStubSize);
+			if (!VirtualProtect(stubs, memory, PAGE_EXECUTE_READ, &old)) { a_log("HOOKS %s=FAIL (cannot make the stubs executable)", _name); return false; }
+			FlushInstructionCache(GetCurrentProcess(), stubs, memory);
 		}
 		_prepared = true;
 		return true;
@@ -315,11 +339,11 @@ namespace skyshim::hooks
 		return _state;
 	}
 
-	bool PatchSet::StillOurs(LogFn a_log) const
+	bool PatchSet::StillOurs(LogFn a_log, std::size_t a_begin, std::size_t a_count) const
 	{
 		if (_state != State::kApplied) return false;
 		bool ok = true;
-		for (std::size_t i = 0; i < _count; ++i) {
+		for (std::size_t i = a_begin; i < _count && i - a_begin < a_count; ++i) {
 			const auto&  s = _sites[i];
 			std::uint8_t now[kMaxBytes];
 			std::memcpy(now, reinterpret_cast<const void*>(s.address), s.size);

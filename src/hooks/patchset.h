@@ -23,6 +23,7 @@ namespace skyshim::hooks
 	public:
 		static constexpr std::size_t kMaxSites = 48;
 		static constexpr std::size_t kMaxBytes = 32;
+		static constexpr std::size_t kMaxCode = 4096;
 
 		explicit PatchSet(const char* a_name) : _name(a_name) {}
 		PatchSet(const PatchSet&) = delete;
@@ -38,18 +39,23 @@ namespace skyshim::hooks
 		// 呼び出し規約(rsp の揃え、引数のレジスター、壊れるレジスター)が合う場所だけに使う。
 		void AddInlineCall(const char* a_label, std::uintptr_t a_site, const void* a_expected, std::size_t a_size, const void* a_hook);
 
+		// a_size バイト(5 以上)の命令を、a_code(中継コード)への jmp rel32 と NOP に替える。a_code は、どこに置いても動く命令
+		// (定数と飛び先は、コードの中に 8 バイトの値で持つ)で、最後は自分でゲームへ戻る。Prepare が、ゲームの近くへ写す。
+		void AddStub(const char* a_label, std::uintptr_t a_site, const void* a_expected, std::size_t a_size, const void* a_code, std::size_t a_codeSize);
+
 		// 全部の場所を検査し、中継コードを作る。1 つでも想定と違えば false(何も書かない。知らない飛び先は上書きしない)。
 		bool Prepare(LogFn a_log);
 		// 書く。途中で失敗したら、逆の順に戻す。メモリの確保はしない。失敗したあとに呼び直しても、何もしない。
 		State Commit(LogFn a_log);
 		// 自分が書いた場所が、今も自分の書いたとおりか。違う場所をログに書く。戻しも書き直しもしない。
-		bool StillOurs(LogFn a_log) const;
+		// a_begin 番目(加えた順)から a_count か所だけを調べることもできる。
+		bool StillOurs(LogFn a_log, std::size_t a_begin = 0, std::size_t a_count = kMaxSites) const;
 
 		[[nodiscard]] State state() const { return _state; }
 		[[nodiscard]] std::size_t size() const { return _count; }
 
 	private:
-		enum class Kind { kCall, kPointer, kBytes, kInlineCall };
+		enum class Kind { kCall, kPointer, kBytes, kInlineCall, kStub };
 
 		struct Site
 		{
@@ -60,9 +66,10 @@ namespace skyshim::hooks
 			std::uintptr_t              hook{ 0 };
 			std::uintptr_t*             original{ nullptr };
 			std::size_t                 size{ 0 };
+			std::size_t                 code{ 0 }, codeSize{ 0 };  // _code の中の位置と長さ(kStub)
 			std::array<std::uint8_t, kMaxBytes> before{};
 			std::array<std::uint8_t, kMaxBytes> after{};
-			std::array<std::uint8_t, kMaxBytes> want{};  // 元の命令(kBytes と kInlineCall)
+			std::array<std::uint8_t, kMaxBytes> want{};  // 元の命令(kBytes、kInlineCall、kStub)
 		};
 
 		void Add(const Site& a_site);
@@ -71,6 +78,8 @@ namespace skyshim::hooks
 		const char*                 _name;
 		std::array<Site, kMaxSites> _sites{};
 		std::size_t                 _count{ 0 };
+		std::array<std::uint8_t, kMaxCode> _code{};
+		std::size_t                 _codeSize{ 0 };
 		bool                        _overflow{ false };
 		bool                        _prepared{ false };
 		State                       _state{ State::kNotApplied };
