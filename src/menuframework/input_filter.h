@@ -54,21 +54,36 @@ namespace skyshim::menuframework
 
 	// next でつながった入力の列から、メニューのものを抜いて、残りを配る。数に上限は無い。
 	// 列は渡した側の持ち物なので、配り終わったら、こちらが替えたつながりだけを元に戻す。配った先が替えたつながりは、そのままにする。
+	// 途中で例外が出ても戻し、例外はそのまま伝える。__finally を使うのは、C++ の例外でも Windows の例外(アクセス違反など)でも動くから(/EHsc では、デストラクターは C++ の例外でしか動かない)。
 	template <class Event>
 	class InputSplitter
 	{
 	public:
 		InputSplitter() { _links.reserve(32); }  // ゲームの 1 回分は 20 まで。替えるつながりがこれより多いときだけ、確保し直す
 
-		// a_route(入力) は、列の順に 1 回ずつ呼ぶ。a_deliver(先頭のアドレス) は、必ず 1 回呼ぶ。1 つも抜かなければ、渡された列をそのまま渡す。
+		// a_route(入力) は、列の順に 1 回ずつ呼ぶ。a_deliver(先頭のアドレス) は、1 回だけ呼ぶ(a_route が例外を出したら、呼ばない)。1 つも抜かなければ、渡された列をそのまま渡す。
 		template <class R, class D>
 		void Run(Event** a_events, R&& a_route, D&& a_deliver)
 		{
 			const std::size_t begin = _links.size();  // 配った先から、また呼ばれてもよい
-			Event*            head = *a_events;
-			Event*            kept = nullptr;  // 最後に残したもの
-			bool              gap = false, taken = false;
-			const auto        join = [&](Event* a_to) {
+			__try {
+				Split(a_events, a_route, a_deliver);
+			} __finally {
+				for (; _links.size() > begin; _links.pop_back())
+					if (const Link& l = _links.back(); l.at->next == l.written) l.at->next = l.original;
+			}
+		}
+
+	private:
+		struct Link { Event* at; Event* original; Event* written; };
+
+		template <class R, class D>
+		void Split(Event** a_events, R& a_route, D& a_deliver)
+		{
+			Event*     head = *a_events;
+			Event*     kept = nullptr;  // 最後に残したもの
+			bool       gap = false, taken = false;
+			const auto join = [&](Event* a_to) {
 				if (kept) {
 					_links.push_back({ kept, kept->next, a_to });
 					kept->next = a_to;
@@ -85,12 +100,8 @@ namespace skyshim::menuframework
 			}
 			if (gap) join(nullptr);
 			a_deliver(taken ? &head : a_events);
-			for (; _links.size() > begin; _links.pop_back())
-				if (const Link& l = _links.back(); l.at->next == l.written) l.at->next = l.original;
 		}
 
-	private:
-		struct Link { Event* at; Event* original; Event* written; };
 		std::vector<Link> _links;
 	};
 }

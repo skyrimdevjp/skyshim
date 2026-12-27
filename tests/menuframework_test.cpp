@@ -321,6 +321,49 @@ namespace
 		CHECK(send(Press::kHeld) == std::vector<int>{ 0 } && send(Press::kUp) == std::vector<int>{ 0 } && ups == 39 && send(Press::kUp).size() == 40);
 	}
 
+	// a_run の中で起きた例外を受け止める。C++ のものと、Windows のもの(ほかの MOD が __try で受け止めることがある)。
+	constexpr DWORD kWindowsError = 0xE0000001;
+	template <class F>
+	bool FailsCpp(F& a_run) { try { a_run(); } catch (int) { return true; } return false; }
+	template <class F>
+	bool FailsWindows(F& a_run) { __try { a_run(); } __except (GetExceptionCode() == kWindowsError ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return true; } return false; }
+
+	// 調べている途中や配っている途中で失敗しても、ゲームの列は元のつながりに戻り、次の回も普通に使える。
+	void TestSplitterFailure()
+	{
+		struct Event { int id; Event* next; };
+		struct List
+		{
+			Event e[6];
+			List() { for (int i = 0; i < 6; ++i) e[i] = { i, After(i) }; }
+			Event* After(int a_i) { return a_i < 5 ? &e[a_i + 1] : nullptr; }
+			bool   Whole() { for (int i = 0; i < 6; ++i) if (e[i].next != After(i)) return false; return true; }
+		};
+		InputSplitter<Event> splitter;
+		List                 list, inner;
+		const auto           odd = [](const Event& a) { return a.id % 2 ? Route::kMenu : Route::kGame; };
+		const auto           ids = [](Event* a_first) { int n = 0; for (const Event* p = a_first; p; p = p->next) n = n * 10 + p->id + 1; return n; };
+		const int            allocations = g_allocations;
+		for (const bool windows : { false, true }) {
+			const auto fail = [windows] { if (windows) RaiseException(kWindowsError, 0, 0, nullptr); throw 1; };
+			const auto fails = [windows](auto&& a_run) { return windows ? FailsWindows(a_run) : FailsCpp(a_run); };
+			for (int i = 0; i < 50; ++i) {
+				// 最後の 1 つを調べるとき(それまでに、つながりを替えている)。
+				CHECK(fails([&] { Event* head = list.e; splitter.Run(&head, [&](const Event& a) { if (a.id == 5) fail(); return odd(a); }, [](Event**) {}); }) && list.Whole());
+				// 配っているとき。
+				CHECK(fails([&] { Event* head = list.e; splitter.Run(&head, odd, [&](Event** a_list) { CHECK(ids(*a_list) == 135); fail(); }); }) && list.Whole());
+				// 配った先からまた配られ、内側だけが失敗した。外側の列は、配り終わるまで替えたまま。
+				Event* head = list.e;
+				splitter.Run(&head, odd, [&](Event** a_list) {
+					CHECK(fails([&] { Event* first = inner.e; splitter.Run(&first, odd, [&](Event**) { fail(); }); }) && inner.Whole());
+					CHECK(ids(*a_list) == 135);
+				});
+				CHECK(list.Whole());
+			}
+		}
+		CHECK(g_allocations == allocations);  // 失敗した回の記録が、たまっていかない
+	}
+
 	// COM のオブジェクトの関数表を写して、a_indices 番目の関数だけを失敗させる。
 	class Fault
 	{
@@ -359,6 +402,7 @@ int main(int argc, char** argv)
 	TestSettings(work);
 	TestFilter();
 	TestSplitter();
+	TestSplitterFailure();
 
 	// 使うプラグインの検出。
 	namespace win = skyshim::plugins::win;
@@ -538,6 +582,7 @@ int main(int argc, char** argv)
 			a_screen.Frame();
 			return closed && clean && open() && works(a_screen);
 		};
+		const auto                  references = [](const ComPtr<ID3D11Device>& a_device) { a_device->AddRef(); return a_device->Release(); };
 		ComPtr<ID3D11Device>        d3;
 		ComPtr<ID3D11DeviceContext> c3;
 		CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d3, nullptr, &c3)));
@@ -566,8 +611,9 @@ int main(int argc, char** argv)
 
 		// 直ってから 1 分描けたら、数え直す(長く遊ぶ間の、まれな失敗を足していって止めない)。
 		g_time += 60.0;
+		const auto held = references(d3);
 		t.Frame();
-		CHECK(g_host->IsActive());
+		CHECK(g_host->IsActive() && references(d3) == held - 1);  // 失敗した装置として覚えるのもやめる
 		for (int i = 0; i < 90; ++i) g_host->Render(d3.Get(), c3.Get(), nullptr, g_time += 1.0 / 60.0);
 		CHECK(Count("there is no render target; 1 of 5") == 2 && lost(t));
 
@@ -618,8 +664,10 @@ int main(int argc, char** argv)
 		// 直らない装置。プラグインがウィンドウを開き直し続けても、決まった回数で終わり、記録も増え続けない。
 		{
 			const int   before = Count(kClosed);
+			const auto  unheld = references(d5);
 			const Fault device(d5.Get(), { kCreateVertexShader });
 			for (int i = 0; i < 3000; ++i) { g_window->IsOpen = true; v.Frame(); }
+			CHECK(references(d5) == unheld + 1);  // 覚えている間は、解放させない(同じアドレスに、別の装置を作らせない)
 			CHECK(Count(kClosed) == before + 5 && Count("it stays off") == 1);
 			CHECK(!g_host->IsActive() && !g_host->Key(kF1, true) && !g_host->Key(kA, true));
 		}
@@ -630,6 +678,30 @@ int main(int argc, char** argv)
 		t.Frame();
 		CHECK(open() && works(t));
 		reset(t);
+		// 直らない装置が解放され、その後で作り直された。前と同じアドレスになっても、別の装置として扱い、また開ける。
+		for (int i = 0; i < 5; ++i) {
+			const auto make = [] {
+				ComPtr<ID3D11Device>        device;
+				ComPtr<ID3D11DeviceContext> context;
+				CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &context)));
+				return Screen(device.Get(), context.Get(), 800, 600);
+			};
+			const void* old = nullptr;
+			{
+				Screen      broken = make();
+				const Fault device(broken.d.Get(), { kCreateVertexShader });
+				for (int n = 0; n < 600; ++n) { g_window->IsOpen = true; broken.Frame(); }
+				CHECK(!g_host->IsActive());
+				old = broken.d.Get();
+			}
+			g_window->IsOpen = false;
+			Screen fresh = make();
+			CHECK(fresh.d.Get() != old);
+			fresh.Frame();
+			CHECK(open() && works(fresh));
+			reset(fresh);
+		}
+		t.Frame();
 
 		// 描画が止まっている間の入力は、際限なくためない。捨てたときに、押したままにしない。
 		CHECK(open());

@@ -674,10 +674,17 @@ namespace skyshim::menuframework
 			constexpr double     kRecovered = 60.0;
 			static int           failures = 0;
 			static double        retryAt = 0.0, stuckSince = -1.0;
-			static ID3D11Device* failedDevice = nullptr;  // 比べるだけ
+			// 失敗した装置。参照を持つので、覚えている間は解放されず、作り直された装置が同じアドレスになることは無い。放すのは、別の装置が来たときか、直ったとき。
+			// ComPtr にすると、ゲームの終了時に、D3D11 が片付いた後で解放してしまう。
+			static ID3D11Device* failedDevice = nullptr;
+			const auto           remember = [](ID3D11Device* a_failed) {
+				if (a_failed) a_failed->AddRef();
+				if (auto* const before = std::exchange(failedDevice, a_failed)) before->Release();
+			};
 			if (g_device && a_device && a_device != g_device) ReleaseDevice();  // 装置が作り直された。閉じていても、前の装置を持ち続けない
 			if (failures && a_device && a_device != failedDevice) {
 				failures = 0;
+				remember(nullptr);
 				g_blocked.store(false);
 			} else if (g_blocked.load() && failures < kMaxFailures && a_seconds >= retryAt) {
 				g_blocked.store(false);
@@ -690,13 +697,16 @@ namespace skyshim::menuframework
 			const char* const problem = Draw(a_device, a_context, a_target, a_seconds, wait);
 			if (!problem) {
 				stuckSince = -1.0;
-				if (failures && a_seconds >= retryAt + kRecovered) failures = 0;
+				if (failures && a_seconds >= retryAt + kRecovered) {
+					failures = 0;
+					remember(nullptr);
+				}
 				return;
 			}
 			if (stuckSince < 0.0) stuckSince = a_seconds;
 			if (wait && a_seconds - stuckSince < kPatience) return;
 			stuckSince = -1.0;
-			failedDevice = a_device;
+			remember(a_device);
 			retryAt = a_seconds + ++failures;
 			g_blocked.store(true);  // 先に止める(閉じる間に、プラグインが開き直しても、入力を取らない)
 			CloseAll();
