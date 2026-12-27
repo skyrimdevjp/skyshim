@@ -101,6 +101,25 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 | 無効化 | `Skyshim\nopapyrusvm.txt` または `SKYSHIM_NO_PAPYRUS_VM`（互換で `nopyrustweaks.txt` / `SKYSHIM_NO_PAPYRUS_TWEAKS` も可）。有効時は外部 `PapyrusTweaks.dll` を読み飛ばす |
 | 現状のパッチ | フレームあたり VM op 上限、スタックダンプ待ち時間、ToggleScripts のセーブ整合、深い再帰の緩和(各ファイル先頭のコメント参照) |
 
+## 割り込みの土台、メモリの書き出し、描画の計測(`src\hooks\`、`src\diag\`、`src\renderperf\`、2026-12-26)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | **Skyshim 独自**。他者のコードは含まない |
+| 割り込みの土台 | `DISPLAY_TWEAKS_SPS_PLAN.md` の 3 章から書いた。使うのは Windows の API だけ |
+| 描画の計測 | `RENDER_PERF_SPEC.md` の 2.2、2.3、3 章と 5.1 の、[G](自分の逆アセンブル)と [H](MIT 版 CommonLib)の事実だけを使う。[S](SPS の調査)は使っていない。場所は 101494 +0xB2、288074 の 0x18、305885 の 0x0A、35556 +0x2DC |
+
+## SSE Display Tweaks の内蔵(`src\displaytweaks\`、2026-12-27)
+
+| 項目 | 内容 |
+|---|---|
+| 出所 | `https://github.com/SlavicPotato/SSEDisplayTweaks` のコミット `41668a7`(0.5.12)。D1 と D2 で参照したファイルの原本を、変えずに `third_party\SSEDisplayTweaks-MIT` に置いた(ビルドには使わない) |
+| ライセンス | MIT、`Copyright (c) 2022 SlavicPotato`。`src\displaytweaks\LICENSE` |
+| 移植したもの | 設定の項目、範囲、既定値(`settings.*` ← config.h、render.cpp、window.cpp)、メニューごとの制限(`menu_limits.h` ← events.cpp、render.cpp)、書き換える場所と、画面、表示、ウィンドウの処理(`displaytweaks.cpp` ← render.cpp、window.cpp、events.cpp、data.h)。Havok、操作、そのほか、Papyrus(`tweaks.cpp`、`havok.h`、`stubs.*` ← havok.cpp、controls.cpp、misc.cpp、papyrus.cpp、game.cpp)。変えた点は、各ファイルの先頭に書いた |
+| 自作したもの | ini の読み取り、フレーム制限の待ち方(`frame_limiter.*`)、割り込みの入れ方(`src\hooks`)、休止、装置の作成のやり直し(`swap_chain.h`)、ウィンドウごとの割り込み(`window_hook.*`) |
+| 追加の依存 | Xbyak(BSD-3-Clause。Engine Fixes の内蔵で使っているものと同じ)。中継コードを作るのに使う |
+| 使っていないもの | `sse-build-resources`(ライセンスを確かめられない)。0.5.25 の DLL は、動作を比べる相手としてだけ使い、命令は写していない(中継コードは 0.5.12 のソースから書き、できたものを比べた) |
+
 ## Scrambled Bugs 17 の取り込み(`src\scrambledbugs\`、2026-10-09)
 
 | 項目 | 内容 |

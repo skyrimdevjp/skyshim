@@ -10,7 +10,11 @@
 #include "selftest_papyrus.h"
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
+#include "diag/memory_dump.h"
+#include "diag/playtest.h"
+#include "renderperf/renderperf.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
+#include "user_dir.h"
 #include "enginefixes/enginefixes.h"
 #endif
 #if defined(SKYSHIM_PO3_TWEAKS)
@@ -62,19 +66,19 @@ namespace skyshim::engine
 		return true;
 	}
 
+	// コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)。
+	void RunConsole(const char* a_command)
+	{
+		auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
+		auto* script = factory ? factory->Create() : nullptr;
+		if (!script) return;
+		script->SetCommand(a_command);
+		script->CompileAndRun(nullptr);
+		delete script;
+	}
+
 	namespace
 	{
-		// コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)。
-		void RunConsole(const char* a_command)
-		{
-			auto* factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::Script>();
-			auto* script = factory ? factory->Create() : nullptr;
-			if (!script) return;
-			script->SetCommand(a_command);
-			script->CompileAndRun(nullptr);
-			delete script;
-		}
-
 		// 自動の確認(環境変数 SKYSHIM_SELFTEST を設定して起動したときだけ動く)。人が操作しなくても、セーブとロードの処理を通す。
 		// メインメニューから、コンソールの命令でゲームを始め(coc)、「SkyshimSelfTest」という名前でセーブし、そのセーブをロードする。
 		// プラグインへのメッセージと co-save(.skse)の確認に使う(docs\BUILD.md の 10.8)。できたセーブは、確認のあとで消す。
@@ -172,6 +176,18 @@ namespace skyshim::engine
 			}
 			if (ok) std::this_thread::sleep_for(40s);
 			if (events) a_log("SELFTEST registrations after load: %s", skyshim::events::DescribeRegistrations().c_str());
+			// SKYSHIM_SELFTEST_DELETE: ロードのあとで、そのセーブを消し、.ess と .skse の両方が消えたかを記録する。
+			// 試験用のフォルダ(SKYSHIM_USER_DIR)を使っているときだけ(利用者のセーブのフォルダでは行わない)。
+			if (const auto docs = skyshim::TestUserDir(L"Documents"); ok && !docs.empty() && std::getenv("SKYSHIM_SELFTEST_DELETE")) {
+				const auto base = docs / "My Games" / "Skyrim Special Edition" / "Saves";
+				const auto state = [base, a_log](const char* a_when) {
+					std::error_code ec;
+					a_log("SELFTEST %s: ess=%d skse=%d", a_when, std::filesystem::exists(base / "SkyshimSelfTest.ess", ec) ? 1 : 0, std::filesystem::exists(base / "SkyshimSelfTest.skse", ec) ? 1 : 0);
+				};
+				state("before delete");
+				ok = RunOnMain(a_log, "delete", 60, [] { skyshim::plugins::DeleteSaveForTest("SkyshimSelfTest"); });
+				state("after delete");
+			}
 			// 途中で止まったときは INCOMPLETE を付ける(「done」だけを見て、通ったと読み違えないように)。
 			a_log(ok ? "SELFTEST done" : "SELFTEST done INCOMPLETE (a step was not executed; rerun with the game window in the foreground)");
 		}
@@ -299,6 +315,9 @@ namespace skyshim::engine
 					// SKSE プラグインへの kDataLoaded。SKSE はデータの読み込みの直後に送るが、その場所への割り込みは無いので、
 					// メインメニューが開いた時点(データの読み込みは済んでいる)で、メインスレッドから送る。
 					skyshim::plugins::NotifyDataLoaded();
+					skyshim::diag::DumpMemoryIfRequested(a_log);  // 調査用(SKYSHIM_DUMP_MEMORY)
+					skyshim::renderperf::OnDataLoaded();          // 計測用(SKYSHIM_RENDERPERF_BENCH)
+					skyshim::diag::StartPlayTestIfRequested(a_log);       // 試験用(SKYSHIM_PLAYTEST)
 					if (std::getenv("SKYSHIM_SELFTEST")) std::thread([a_log] { SelfTest(a_log); }).detach();
 
 					// 診断(1.7.104): 操作名からキー番号を引く処理(skse.GetMappedKey / Input.GetMappedKey)が、正しい値を返すか。

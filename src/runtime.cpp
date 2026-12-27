@@ -17,6 +17,9 @@
 #include "crash/crash_log.h"
 #include "bugfixes/bugfixes.h"
 #include "animqueuefix/animqueuefix.h"
+#include "displaytweaks/displaytweaks.h"
+#include "renderperf/renderperf.h"
+#include "user_dir.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
 #include "enginefixes/enginefixes.h"
 #endif
@@ -71,8 +74,12 @@ namespace
 	void OpenLog()
 	{
 		wchar_t docs[MAX_PATH]{};
-		if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) return;
-		auto dir = std::filesystem::path(docs) / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
+		auto    base = skyshim::TestUserDir(L"Documents");
+		if (base.empty()) {
+			if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) return;
+			base = docs;
+		}
+		auto dir = base / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
 		std::error_code ec;
 		std::filesystem::create_directories(dir, ec);
 		g_logDir = dir;
@@ -399,6 +406,38 @@ namespace
 #endif
 	}
 
+	// SSE Display Tweaks の内蔵版(src/displaytweaks。MIT)。実機での確認が残っているので、既定は off(docs\DISPLAY_TWEAKS_SPS_PLAN.md の 5.4)。
+	// 入れる: ログのフォルダに displaytweaks.txt を置くか、環境変数 SKYSHIM_DISPLAY_TWEAKS を設定する。
+	// kDisplayTweaksByDefault を true にすると、SSE Display Tweaks を入れている人(設定か DLL がある)では、何もしなくても入る。
+	// 入れていない人のゲームは変えない。MO2 からの起動が確かめられるまで false。scripts\make_package.ps1 も、この行を読んで説明を変える。
+	// 止める(こちらが優先): nodisplaytweaks.txt / SKYSHIM_NO_DISPLAY_TWEAKS。off のときは、外部の SSEDisplayTweaks.dll が今までどおり読み込まれる。
+	constexpr bool kDisplayTweaksByDefault = false;
+	void InstallDisplayTweaks()
+	{
+		std::error_code ec;
+		const auto requested = [&](const wchar_t* a_file, const wchar_t* a_env) {
+			return (!g_logDir.empty() && std::filesystem::exists(g_logDir / a_file, ec)) || GetEnvironmentVariableW(a_env, nullptr, 0) != 0;
+		};
+		const auto installed = [&] { return std::filesystem::exists(L"Data\\SKSE\\Plugins\\SSEDisplayTweaks.ini", ec) || std::filesystem::exists(L"Data\\SKSE\\Plugins\\SSEDisplayTweaks.dll", ec); };
+		if (!requested(L"displaytweaks.txt", L"SKYSHIM_DISPLAY_TWEAKS") && !(kDisplayTweaksByDefault && installed())) return;
+		if (requested(L"nodisplaytweaks.txt", L"SKYSHIM_NO_DISPLAY_TWEAKS")) { Log("DISPLAY_TWEAKS=off (nodisplaytweaks.txt or SKYSHIM_NO_DISPLAY_TWEAKS)"); return; }
+		constexpr const wchar_t* dll = L"SSEDisplayTweaks.dll";
+		// メモリを確保する登録は、ゲームのコードを書き換える前に済ませる。
+		auto result = skyshim::displaytweaks::Result::kOff;
+		try {
+			skyshim::plugins::AddInternalListener([](skyshim::plugins::Message a_type) { skyshim::displaytweaks::OnMessage(a_type); });
+			skyshim::plugins::SetSkipped(dll, "built-in Display Tweaks is active");
+			result = skyshim::displaytweaks::Install(&Log);
+		} catch (...) {
+			Log("DISPLAY_TWEAKS=off (exception while preparing)");
+		}
+		if (result == skyshim::displaytweaks::Result::kOff) skyshim::plugins::ClearSkipped(dll);
+		if (result == skyshim::displaytweaks::Result::kCorrupted) {
+			Log("STOP: DISPLAY_TWEAKS cannot restore the game code - terminating the process");
+			TerminateProcess(GetCurrentProcess(), 1);
+		}
+	}
+
 	// 取り込んだ Scrambled Bugs 17(src/scrambledbugs。1.5.97 用。作者の許可を得て取り込んだもの)を、内蔵のプラグインとして登録する。
 	// プラグインの読み込みの中で、DLL のプラグインより先に、元と同じ手順(SKSEPlugin_Query → SKSEPlugin_Load)で入る。co-save も DLL のときと同じ。
 	// 有効なら、外部の ScrambledBugs.dll は読み込まない。
@@ -494,6 +533,8 @@ namespace
 		InstallAnimQueueFix();
 		InstallPo3Tweaks();
 		if (!InstallPapyrusVm()) return;
+		if (!skyshim::renderperf::Install(&Log)) return;  // 計測を頼まれたときだけ、割り込みを入れる
+		InstallDisplayTweaks();
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
 		LoadPlugins(v, gameDir);
@@ -547,9 +588,10 @@ namespace
 	}
 
 	// 実行ファイルの取り込み表の中の、指定した関数を差し替える。差し替え前の関数を返す(無ければ nullptr)。
-	void* PatchIAT(const char* a_dll, const char* a_func, void* a_new)
+	// a_module が nullptr なら、ゲームの実行ファイル。
+	void* PatchIAT(const char* a_dll, const char* a_func, void* a_new, void* a_module = nullptr)
 	{
-		auto base = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+		auto base = static_cast<BYTE*>(a_module ? a_module : GetModuleHandleW(nullptr));
 		auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
 		auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
 		auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -573,8 +615,52 @@ namespace
 		return nullptr;
 	}
 
+	using SHGetFolderPathA_t = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPSTR);
+	SHGetFolderPathA_t g_origSHGetFolderPathA = nullptr;
+
+	HRESULT WINAPI Hook_SHGetFolderPathA(HWND a_window, int a_folder, HANDLE a_token, DWORD a_flags, LPSTR a_path)
+	{
+		const int id = a_folder & 0xFF;
+		if (id == CSIDL_PERSONAL || id == CSIDL_LOCAL_APPDATA) {
+			const auto dir = skyshim::TestUserDir(id == CSIDL_PERSONAL ? L"Documents" : L"AppData");
+			if (!dir.empty() && WideCharToMultiByte(CP_ACP, 0, dir.c_str(), -1, a_path, MAX_PATH, nullptr, nullptr)) return S_OK;
+		}
+		return g_origSHGetFolderPathA(a_window, a_folder, a_token, a_flags, a_path);
+	}
+
+	HRESULT WINAPI Hook_SHGetFolderPathW(HWND a_window, int a_folder, HANDLE a_token, DWORD a_flags, LPWSTR a_path)
+	{
+		const int id = a_folder & 0xFF;
+		if (id == CSIDL_PERSONAL || id == CSIDL_LOCAL_APPDATA) {
+			const auto dir = skyshim::TestUserDir(id == CSIDL_PERSONAL ? L"Documents" : L"AppData");
+			if (!dir.empty() && wcscpy_s(a_path, MAX_PATH, dir.c_str()) == 0) return S_OK;
+		}
+		return SHGetFolderPathW(a_window, a_folder, a_token, a_flags, a_path);
+	}
+
+	HRESULT WINAPI Hook_SHGetKnownFolderPath(REFKNOWNFOLDERID a_id, DWORD a_flags, HANDLE a_token, PWSTR* a_path)
+	{
+		const bool documents = a_id == FOLDERID_Documents;
+		if (documents || a_id == FOLDERID_LocalAppData) {
+			const auto dir = skyshim::TestUserDir(documents ? L"Documents" : L"AppData").wstring();
+			const auto size = (dir.size() + 1) * sizeof(wchar_t);
+			// 呼び出し側が CoTaskMemFree で解放する。
+			if (auto* const out = dir.empty() ? nullptr : static_cast<wchar_t*>(CoTaskMemAlloc(size))) {
+				memcpy(out, dir.c_str(), size);
+				*a_path = out;
+				return S_OK;
+			}
+		}
+		return SHGetKnownFolderPath(a_id, a_flags, a_token, a_path);
+	}
+
 	bool HookIAT()
 	{
+		if (!skyshim::TestUserDir(L"Documents").empty()) {
+			g_origSHGetFolderPathA = static_cast<SHGetFolderPathA_t>(PatchIAT("SHELL32.dll", "SHGetFolderPathA", reinterpret_cast<void*>(&Hook_SHGetFolderPathA)));
+			Log("USER_DIR=%s", g_origSHGetFolderPathA ? "PASS (test folder)" : "FAIL (SHGetFolderPathA not imported)");
+			if (!g_origSHGetFolderPathA) TerminateProcess(GetCurrentProcess(), 2);  // 利用者のセーブと ini に触れないよう、ここで止める
+		}
 		g_origGetSystemMetrics = static_cast<GetSystemMetrics_t>(PatchIAT("USER32.dll", "GetSystemMetrics", reinterpret_cast<void*>(&Hook_GetSystemMetrics)));
 		Log("REMOTE_SESSION_HIDE=%s", g_origGetSystemMetrics ? "PASS (GetSystemMetrics hooked)" : "SKIPPED (not imported)");
 		g_origInitTermE = static_cast<InitTermE_t>(PatchIAT("api-ms-win-crt-runtime-l1-1-0.dll", "_initterm_e", reinterpret_cast<void*>(&Hook_initterm_e)));
@@ -611,6 +697,18 @@ bool skyshim::engine::GameInForeground()
 	if (!window) return false;
 	GetWindowThreadProcessId(window, &pid);
 	return pid == GetCurrentProcessId();
+}
+
+namespace skyshim
+{
+	void RedirectUserDir(void* a_module)
+	{
+		if (TestUserDir(L"Documents").empty()) return;
+		if (!g_origSHGetFolderPathA) return;
+		PatchIAT("SHELL32.dll", "SHGetFolderPathA", reinterpret_cast<void*>(&Hook_SHGetFolderPathA), a_module);
+		PatchIAT("SHELL32.dll", "SHGetFolderPathW", reinterpret_cast<void*>(&Hook_SHGetFolderPathW), a_module);
+		PatchIAT("SHELL32.dll", "SHGetKnownFolderPath", reinterpret_cast<void*>(&Hook_SHGetKnownFolderPath), a_module);
+	}
 }
 
 BOOL APIENTRY DllMain(HMODULE h, DWORD reason, LPVOID)

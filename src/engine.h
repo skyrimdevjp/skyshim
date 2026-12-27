@@ -18,6 +18,7 @@ namespace skyshim::engine
 	void DumpTranslations(LogFn a_log);        // diagnostic: log selected translation table entries
 	bool Phase3Init(LogFn a_log);        // REL + Address Library + known ID
 	void WaitForSingletons(LogFn a_log);  // blocks (run on a worker thread)
+	void RunConsole(const char* a_command);  // コンソールの命令を 1 つ実行する(メインスレッドで呼ぶ)
 	// クラッシュの記録(src/crash)に、ゲームの中身の説明(フォームの ID や名前、esp の一覧)を渡す。crash::Install のあとに呼ぶ。
 	void InstallCrashDescribers();
 }

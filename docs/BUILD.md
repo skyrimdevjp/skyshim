@@ -1110,3 +1110,33 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 
 確認(2026-10-05、内蔵の Engine Fixes に変えたあとの `dist\Skyshim-SE-1.5.97-20261005`。ローダー、DLL、`Data\SKSE\Plugins` をそのまま使った自動の確認):
 `ENGINE_FIXES=PASS`、`PLUGINS_LOADED=1 of 1`(SSE Display Tweaks)、ゲームの開始、セーブ、ロードまで通り、終了コード 0。
+
+### 10.28 隔離した試験、メモリの比較、描画の計測(SE 1.5.97、2026-12-26)
+
+**隔離した試験**: 環境変数 `SKYSHIM_USER_DIR=<フォルダ>` を付けて起動すると、ゲームの「ドキュメント」が `<フォルダ>\Documents`、`AppData\Local` が `<フォルダ>\AppData` になる。Skyshim のログもそちらに書く。利用者のセーブ、ini、`plugins.txt` には触れない。先に `<フォルダ>\Documents\My Games\Skyrim Special Edition` に ini を置く。
+
+- 替わるのは、ゲーム本体、Skyshim、内蔵の機能(ログ、co-save、co-save の掃除)と、`SHGetFolderPathA/W`、`SHGetKnownFolderPath` を取り込み表から呼ぶ外部のプラグイン。`GetProcAddress` などで調べるプラグインの分は替わらない。
+- 背面のウィンドウでも進むように、ini の `[General]` に `bAlwaysActive=1` を書く。
+
+- `SKYSHIM_SELFTEST` に `SKYSHIM_SELFTEST_DELETE=1` を足すと、ロードの後にそのセーブを消し、`.ess` と `.skse` の有無を記録する(`SKYSHIM_USER_DIR` を使うときだけ)。
+- 試験用のゲームの `Data\Scripts` に、`build-se\Scripts` の `.pex` を入れておく。無いまま `SKYSHIM_SELFTEST_PAPYRUS` を使うと、`not dispatched` の後に落ちる。
+
+**内蔵の Display Tweaks(既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
+
+- `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`(1 回目の作成)、`device2`(2 回とも。ゲームは落ちる)、`passive`、`lost`(装置を失う)は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間、物理の時間をログに書く。
+- `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen] [-Cursor] [-AltTab]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。`-Cursor` は、カーソルの固定と解除を調べる。`-AltTab` は、前面と背面を 3 回切り替える(ほかの作業のウィンドウが一時的に背面になる)。
+- `SKYSHIM_PLAYTEST=1`(`SKYSHIM_USER_DIR` を使うときだけ): ゲームの中の入力だけで、歩行、自由カメラ、地図、会話、錠前、戦闘、OSD の切り替え、セーブ、ロードを順に行い、速さをログの `PLAYTEST` の行に書いて終了する。`map,lockpick` のように段階だけも選べる(`walk`、`camera`、`map`、`dialogue`、`lockpick`、`combat`、`osd`、`save`)。`SKYSHIM_PLAYTEST_WAIT` は、`PLAYTEST outside` の後に待つ秒数(その間に `window_test.ps1` を使う)。外部の版でも動くので、比べるのに使える。
+
+**メモリの比較**: `SKYSHIM_DUMP_MEMORY=<フォルダ>` で、メインメニューの時点のメモリを書き出す。**同じ `skyshim.dll`** で取った 2 回分を比べる(ビルドし直すと、内蔵機能の飛び先が全部ずれる)。
+
+    python tools\patch_diff.py <version-1-5-97-0.bin> <元のフォルダ> <比べるフォルダ>
+
+**描画の計測**: `SKYSHIM_RENDERPERF_BENCH` に場面を並べて起動すると、自動で場面に入り、測り、CSV を書いて終了する。変数の意味は `src\renderperf\renderperf.h`。変数が無ければ、割り込みは 1 つも入らない。
+
+    set SKYSHIM_RENDERPERF_BENCH=Riverwood,14,180
+    build-se\skyshim_loader.exe <ゲームのフォルダ>
+    python tools\renderperf_stats.py renderperf.csv
+
+- CSV の `main_cpu_ms` は、そのフレームでメインスレッドが使った CPU の時間(待つ間の空回りも含む)。`display_ms` は、フレームの始まりから画面に出るまで(分からないフレームは -1)。`SKYSHIM_RENDERPERF_SETTLE` は、測り始めるまでの秒数(既定 25)。
+- 普通のウィンドウでは、`iVSyncPresentInterval=0` でも約 60 FPS に張り付いた(この PC の場合)。外部の SSE Display Tweaks で `EnableVSync=false`、`EnableTearing=true`、`SwapEffect=flip_discard`、`FramerateLimit=0` にすると外れる。
+- ほかの重い処理が動いていると、フレームの時間が大きくばらつく。区間を短くして、交互に多く測る。

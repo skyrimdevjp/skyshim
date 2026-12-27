@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(skyshim LANGUAGES CXX)
+if(NOT SKYSHIM_LE)
+	enable_language(RC)  # src/skyshim.rc(OSD のフォント)
+endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -30,7 +33,7 @@ target_compile_options(registry_test PRIVATE /utf-8)
 add_executable(skyshim_loader src/bootstrap/loader_main.cpp)
 
 # Runtime DLL: bootstrap hook + engine access (CommonLib).
-add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/papyrus/skse_api.cpp src/papyrus/form_api.cpp src/scaleform/custom_menu.cpp src/selftest_papyrus.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp src/animqueuefix/animqueuefix.cpp)
+add_library(skyshim SHARED src/runtime.cpp src/engine.cpp src/papyrus/register.cpp src/translation.cpp src/events/events.cpp src/mainthread.cpp src/scaleform/inject.cpp src/scaleform/extend_data.cpp src/papyrus/ui_api.cpp src/papyrus/equip_api.cpp src/papyrus/skse_api.cpp src/papyrus/form_api.cpp src/scaleform/custom_menu.cpp src/selftest_papyrus.cpp src/item_id.cpp src/plugins/plugin_host.cpp src/plugins/plugin_win.cpp src/plugins/serialization.cpp src/crash/crash_log.cpp src/bugfixes/bugfixes.cpp src/animqueuefix/animqueuefix.cpp src/diag/memory_dump.cpp src/diag/playtest.cpp)
 target_link_libraries(skyshim PRIVATE CommonLibSSE::CommonLibSSE)
 target_compile_options(skyshim PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 # skyshim.pdb を作る(最適化はそのまま)。DLL の隣に置くと、クラッシュの記録の skyshim.dll の行に、関数名と行番号が付く。
@@ -90,6 +93,51 @@ target_compile_options(papyrusvm_patch_memory_fault_test PRIVATE /utf-8)
 add_executable(papyrusvm_halt_path_test tests/papyrusvm_halt_path_test.cpp src/papyrusvm/patch_halt.cpp src/papyrusvm/unrecoverable_state.cpp)
 target_include_directories(papyrusvm_halt_path_test PRIVATE src)
 target_compile_options(papyrusvm_halt_path_test PRIVATE /utf-8)
+
+# 割り込みの共通の土台(src/hooks。ゲームにも CommonLib にも依存しない)と、描画の計測(src/renderperf。docs/RENDER_PERF_SPEC.md)。
+add_library(skyshim_hooks STATIC src/hooks/patchset.cpp)
+target_compile_options(skyshim_hooks PRIVATE /utf-8 /permissive- /W4)
+add_library(skyshim_renderperf STATIC src/renderperf/renderperf.cpp src/renderperf/gpu_timer.cpp)
+target_include_directories(skyshim_renderperf PRIVATE src)
+target_compile_options(skyshim_renderperf PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
+target_compile_definitions(skyshim_renderperf PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
+target_link_libraries(skyshim_renderperf PRIVATE CommonLibSSE::CommonLibSSE skyshim_hooks)
+target_link_libraries(skyshim PRIVATE skyshim_renderperf)
+
+# SSE Display Tweaks の内蔵版(SlavicPotato、MIT。src/displaytweaks。原本は third_party/SSEDisplayTweaks-MIT)。
+find_package(directxtk CONFIG REQUIRED)
+add_library(skyshim_displaytweaks STATIC src/displaytweaks/displaytweaks.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
+	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp src/displaytweaks/tweaks.cpp src/displaytweaks/osd.cpp)
+target_include_directories(skyshim_displaytweaks PRIVATE src)
+target_compile_options(skyshim_displaytweaks PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
+target_compile_definitions(skyshim_displaytweaks PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
+target_link_libraries(skyshim_displaytweaks PRIVATE CommonLibSSE::CommonLibSSE skyshim_hooks xbyak::xbyak Microsoft::DirectXTK)
+target_link_libraries(skyshim PRIVATE skyshim_displaytweaks)
+target_sources(skyshim PRIVATE src/skyshim.rc)
+
+add_executable(osd_test tests/osd_test.cpp src/displaytweaks/osd.cpp)
+target_include_directories(osd_test PRIVATE src)
+target_compile_options(osd_test PRIVATE /utf-8 /permissive-)
+target_link_libraries(osd_test PRIVATE Microsoft::DirectXTK d3d11 dxgi d3dcompiler)
+
+add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
+	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp)
+target_link_libraries(displaytweaks_test PRIVATE xbyak::xbyak)
+target_include_directories(displaytweaks_test PRIVATE src)
+target_compile_options(displaytweaks_test PRIVATE /utf-8 /permissive-)
+
+add_executable(playtest_sync_test tests/playtest_sync_test.cpp)
+target_include_directories(playtest_sync_test PRIVATE src)
+target_compile_options(playtest_sync_test PRIVATE /utf-8 /permissive- /W4)
+
+add_executable(hooks_patchset_test tests/hooks_patchset_test.cpp)
+target_include_directories(hooks_patchset_test PRIVATE src)
+target_compile_options(hooks_patchset_test PRIVATE /utf-8)
+target_link_libraries(hooks_patchset_test PRIVATE skyshim_hooks)
+
+add_executable(renderperf_pass_scope_test tests/renderperf_pass_scope_test.cpp)
+target_include_directories(renderperf_pass_scope_test PRIVATE src)
+target_compile_options(renderperf_pass_scope_test PRIVATE /utf-8)
 
 # 中身の無い EngineFixes.dll(src/enginefixes/stub)。Community Shaders などの「EngineFixes.dll があるか」の確認を通すためのもの。Data\SKSE\Plugins に置く。
 add_library(enginefixes_stub SHARED src/enginefixes/stub/stub.cpp)

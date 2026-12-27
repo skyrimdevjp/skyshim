@@ -11,6 +11,8 @@
 
 #include <filesystem>
 
+#include "../user_dir.h"
+
 #pragma comment(lib, "shell32.lib")
 
 namespace
@@ -18,6 +20,7 @@ namespace
 	// Skyshim のログのフォルダ(<ドキュメント>\My Games\Skyrim Special Edition\Skyshim。runtime.cpp の OpenLog と同じ)。
 	std::filesystem::path LogDir()
 	{
+		if (const auto test = skyshim::TestUserDir(L"Documents"); !test.empty()) return test / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";
 		wchar_t docs[MAX_PATH]{};
 		if (FAILED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) return {};
 		return std::filesystem::path(docs) / L"My Games" / L"Skyrim Special Edition" / L"Skyshim";

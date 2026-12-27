@@ -1,5 +1,7 @@
 #include "plugin_win.h"
 
+#include "../user_dir.h"
+
 #include <windows.h>
 #include <algorithm>
 #include <cstdint>
@@ -74,6 +76,7 @@ namespace skyshim::plugins::win
 	{
 		HMODULE h = LoadLibraryW(a_path.c_str());
 		a_error = h ? 0 : GetLastError();
+		if (h) skyshim::RedirectUserDir(h);
 		return h;
 	}
 

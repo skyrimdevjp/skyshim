@@ -11,6 +11,7 @@
 #include "RE/Skyrim.h"
 #include "SKSE/Impl/Stubs.h"
 #include "SKSE/Logger.h"
+#include "../user_dir.h"
 
 #include <cstdio>
 #include <cstring>
@@ -97,7 +98,8 @@ namespace skyshim::plugins::serialization
 		std::filesystem::path SaveDir()
 		{
 			std::filesystem::path dir;
-			if (auto docs = SKSE::log::log_directory()) dir = docs->parent_path();  // ...\My Games\Skyrim Special Edition
+			if (const auto test = skyshim::TestUserDir(L"Documents"); !test.empty()) dir = test / L"My Games" / L"Skyrim Special Edition";
+			else if (auto docs = SKSE::log::log_directory()) dir = docs->parent_path();  // ...\My Games\Skyrim Special Edition
 			std::string local = "Saves\\";
 			if (auto* ini = RE::INISettingCollection::GetSingleton()) {
 				if (auto* s = ini->GetSetting("sLocalSavePath:General"); s && s->GetType() == RE::Setting::Type::kString && s->GetString()) local = s->GetString();

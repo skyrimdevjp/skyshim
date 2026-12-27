@@ -4,6 +4,7 @@
 #include "engine.h"
 
 #include "RE/Skyrim.h"
+#include "user_dir.h"
 
 #include <ShlObj.h>
 
@@ -102,7 +103,8 @@ namespace skyshim::engine
 
 		PWSTR local = nullptr;
 		if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return false;
-		const auto plugins = std::filesystem::path(local) / L"Skyrim Special Edition" / L"plugins.txt";
+		const auto test = TestUserDir(L"AppData");
+		const auto plugins = (test.empty() ? std::filesystem::path(local) : test) / L"Skyrim Special Edition" / L"plugins.txt";
 		CoTaskMemFree(local);
 
 		std::ifstream f(plugins);
