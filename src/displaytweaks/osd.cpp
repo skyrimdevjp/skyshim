@@ -1,5 +1,7 @@
 #include "osd.h"
 
+#include "d3d11_saved_state.h"
+
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
@@ -18,103 +20,6 @@ namespace skyshim::displaytweaks
 	namespace
 	{
 		using Microsoft::WRL::ComPtr;
-
-		// SpriteBatch(DirectXTK oct2025 の PrepareForRendering と RenderBatch)と、こちらが替える状態だけを保存する。ゲームは自分の設定した状態を
-		// 覚えていて、同じ値は設定し直さないので、必ず戻す。UAV は、OMSetRenderTargets を呼ぶと外れるので、付いていれば戻す。
-		// 保存しないもの: シザー矩形(替えない。SpriteBatch のラスタライザーはシザーを使わない)、2 番目以降の頂点バッファ・定数・テクスチャ・サンプラー、計算シェーダー。
-		class SavedState
-		{
-		public:
-			explicit SavedState(ID3D11DeviceContext* a_context) : c(a_context)
-			{
-				c->OMGetRenderTargetsAndUnorderedAccessViews(kTargets, targets, &depth, 0, kViews, views);
-				c->OMGetBlendState(&blend, factor, &mask);
-				c->OMGetDepthStencilState(&depthState, &stencil);
-				c->RSGetState(&raster);
-				viewportCount = kViewports;
-				c->RSGetViewports(&viewportCount, viewports);
-				c->IAGetPrimitiveTopology(&topology);
-				c->IAGetInputLayout(&layout);
-				c->IAGetVertexBuffers(0, 1, &vertices, &stride, &offset);
-				c->IAGetIndexBuffer(&indices, &indexFormat, &indexOffset);
-				vsCount = psCount = gsCount = hsCount = dsCount = kInstances;
-				c->VSGetShader(&vs, vsClass, &vsCount);
-				c->PSGetShader(&ps, psClass, &psCount);
-				c->GSGetShader(&gs, gsClass, &gsCount);
-				c->HSGetShader(&hs, hsClass, &hsCount);
-				c->DSGetShader(&ds, dsClass, &dsCount);
-				c->VSGetConstantBuffers(0, 1, &constants);
-				c->PSGetShaderResources(0, 1, &texture);
-				c->PSGetSamplers(0, 1, &sampler);
-			}
-			~SavedState()
-			{
-				UINT first = 0, colors = kTargets;
-				while (first < kViews && !views[first]) ++first;
-				while (colors && !targets[colors - 1]) --colors;
-				if (first == kViews) {
-					c->OMSetRenderTargets(kTargets, targets, depth);
-				} else {
-					UINT keep[kViews];
-					std::fill(std::begin(keep), std::end(keep), ~0u);  // 数えている値は、そのまま
-					c->OMSetRenderTargetsAndUnorderedAccessViews(colors, targets, depth, first, kViews - first, views + first, keep);
-				}
-				c->OMSetBlendState(blend, factor, mask);
-				c->OMSetDepthStencilState(depthState, stencil);
-				c->RSSetState(raster);
-				c->RSSetViewports(viewportCount, viewports);
-				c->IASetPrimitiveTopology(topology);
-				c->IASetInputLayout(layout);
-				c->IASetVertexBuffers(0, 1, &vertices, &stride, &offset);
-				c->IASetIndexBuffer(indices, indexFormat, indexOffset);
-				c->VSSetShader(vs, vsClass, vsCount);
-				c->PSSetShader(ps, psClass, psCount);
-				c->GSSetShader(gs, gsClass, gsCount);
-				c->HSSetShader(hs, hsClass, hsCount);
-				c->DSSetShader(ds, dsClass, dsCount);
-				c->VSSetConstantBuffers(0, 1, &constants);
-				c->PSSetShaderResources(0, 1, &texture);
-				c->PSSetSamplers(0, 1, &sampler);
-				for (auto* const t : targets) Release(t);
-				for (auto* const v : views) Release(v);
-				Release(depth); Release(blend); Release(depthState); Release(raster); Release(layout); Release(vertices); Release(indices);
-				Release(vs); Release(ps); Release(gs); Release(hs); Release(ds); Release(constants); Release(texture); Release(sampler);
-				for (auto* const list : { vsClass, psClass, gsClass, hsClass, dsClass }) for (UINT i = 0; i < kInstances; ++i) Release(list[i]);
-			}
-			SavedState(const SavedState&) = delete;
-			SavedState& operator=(const SavedState&) = delete;
-
-		private:
-			static constexpr UINT kTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, kViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE, kInstances = 4, kViews = D3D11_PS_CS_UAV_REGISTER_COUNT;
-			static void Release(IUnknown* a_object) { if (a_object) a_object->Release(); }
-
-			ID3D11DeviceContext*      c;
-			ID3D11RenderTargetView*   targets[kTargets]{};
-			ID3D11UnorderedAccessView* views[kViews]{};
-			ID3D11DepthStencilView*   depth{ nullptr };
-			ID3D11BlendState*         blend{ nullptr };
-			float                     factor[4]{};
-			UINT                      mask{ 0 };
-			ID3D11DepthStencilState*  depthState{ nullptr };
-			UINT                      stencil{ 0 };
-			ID3D11RasterizerState*    raster{ nullptr };
-			UINT                      viewportCount{ 0 };
-			D3D11_VIEWPORT            viewports[kViewports]{};
-			D3D11_PRIMITIVE_TOPOLOGY  topology{};
-			ID3D11InputLayout*        layout{ nullptr };
-			ID3D11Buffer *            vertices{ nullptr }, *indices{ nullptr }, *constants{ nullptr };
-			UINT                      stride{ 0 }, offset{ 0 }, indexOffset{ 0 };
-			DXGI_FORMAT               indexFormat{};
-			ID3D11VertexShader*       vs{ nullptr };
-			ID3D11PixelShader*        ps{ nullptr };
-			ID3D11GeometryShader*     gs{ nullptr };
-			ID3D11HullShader*         hs{ nullptr };
-			ID3D11DomainShader*       ds{ nullptr };
-			ID3D11ClassInstance *     vsClass[kInstances]{}, *psClass[kInstances]{}, *gsClass[kInstances]{}, *hsClass[kInstances]{}, *dsClass[kInstances]{};
-			UINT                      vsCount{ 0 }, psCount{ 0 }, gsCount{ 0 }, hsCount{ 0 }, dsCount{ 0 };
-			ID3D11ShaderResourceView* texture{ nullptr };
-			ID3D11SamplerState*       sampler{ nullptr };
-		};
 	}
 
 	struct Osd::Impl
