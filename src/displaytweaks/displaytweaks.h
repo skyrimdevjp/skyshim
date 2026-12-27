@@ -1,6 +1,6 @@
 #pragma once
-// SSE Display Tweaks(SlavicPotato、MIT)の内蔵版。D1: 設定、イベント、描画、ウィンドウ(docs/DISPLAY_TWEAKS_SPS_PLAN.md の 5 章)。SE 1.5.97 だけ。
-// Havok、操作、そのほかの修正(D2)と OSD(D3)は、まだ無い。だから既定は off。
+// SSE Display Tweaks(SlavicPotato、MIT)の内蔵版。D1: 設定、イベント、描画、ウィンドウ、D2: Havok、操作、そのほか、Papyrus(docs/DISPLAY_TWEAKS_SPS_PLAN.md の 5 章)。SE 1.5.97 だけ。
+// OSD(D3)がまだ無く、実機での確認も残っているので、既定は off。
 #include <cstdint>
 
 namespace skyshim::displaytweaks

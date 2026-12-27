@@ -7,6 +7,7 @@
 //   - 作成に失敗したら元の設定でもう 1 回試す。装置が失われたとき、ほかの DLL が割り込みを替えたときは、元の動作に戻る(休止)。
 //   - tearing の付いた表示が断られたら(排他の全画面への切り替えなど)、その表示だけ tearing 無しでやり直す。
 //   - 元の WNDPROC は、ウィンドウごとに持つ(window_hook.cpp)。画面の作成の状態は、成功したときだけ替える(swap_chain.h)。
+// Havok、操作、そのほか、Papyrus は tweaks.cpp。
 #include "displaytweaks.h"
 
 #include "frame_limiter.h"
@@ -27,6 +28,7 @@
 
 // Windows.h を使うもの(CommonLib の後に置く)。
 #include "swap_chain.h"
+#include "tweaks.h"
 #include "window_hook.h"
 
 #include <atomic>
@@ -115,6 +117,7 @@ namespace skyshim::displaytweaks
 		{
 			if (g_passive.exchange(true)) return;
 			UnlockCursor();
+			tweaks::OnPassive();
 			if (g_lockFramerate) g_lockFramerate->data.b = g_oldLockFramerate;
 			if (g_fpsClamp) g_fpsClamp->data.i = g_oldFpsClamp;
 			g_log("DISPLAY_TWEAKS=passive (%s); the game's own presentation is used", a_reason);
@@ -135,6 +138,7 @@ namespace skyshim::displaytweaks
 				const double ms = 1000.0 / static_cast<double>(g_frequency), n = g_rate.frames;
 				g_log("DISPLAY_TWEAKS rate fps=%.1f limit_us=%lld interval=%u flags=0x%X wait_ms=%.3f present_ms=%.3f", n * 1000.0 / ((now - g_rate.start) * ms), static_cast<long long>(a_limitUs), a_interval, a_flags,
 					g_rate.waited * ms / n, g_rate.presented * ms / n);
+				tweaks::LogState();
 			}
 			g_rate = {};
 			g_rate.start = now;
@@ -148,11 +152,13 @@ namespace skyshim::displaytweaks
 			g_rate.waited += Ticks() - begin;
 		}
 
-		// 自分が書いた場所を読み返す。毎フレームは行わない。
+		// 自分が書いた場所を読み返す。毎フレームは行わない。前の g_displaySites か所が表示。残り(tweaks.cpp)は、表示と独立に動くので、
+		// ほかの DLL に替えられても、ログに書くだけでよい(替えた側が動く)。
 		std::size_t g_displaySites = 0;
 		void Check(const char* a_when)
 		{
 			if (g_patches.state() != hooks::State::kApplied || g_passive.load()) return;
+			g_patches.StillOurs(g_log, g_displaySites);
 			if (!g_patches.StillOurs(g_log, 0, g_displaySites)) GoPassive(a_when);
 		}
 
@@ -301,6 +307,7 @@ namespace skyshim::displaytweaks
 			const DXGI_SWAP_CHAIN_DESC* a_desc, IDXGISwapChain** a_swapChain, ID3D11Device** a_device, D3D_FEATURE_LEVEL* a_level, ID3D11DeviceContext** a_context)
 		{
 			const auto original = reinterpret_cast<PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN>(g_createDevice);
+			if (a_desc) tweaks::OnCreateScreen(*a_desc);
 			if (!a_desc) return original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, a_desc, a_swapChain, a_device, a_level, a_context);
 
 			// 元と同じく、呼び出し側の構造体を書き換える(ゲームは、作った後にもこの値を読む)。
@@ -444,6 +451,7 @@ namespace skyshim::displaytweaks
 		void LoadPluginIniHook()
 		{
 			reinterpret_cast<void (*)()>(g_loadPluginIni)();
+			tweaks::OnGameSettingsLoaded();
 			if (g_passive.load()) return;
 			if (auto* const lock = FindSetting("bLockFramerate:Display")) {
 				g_oldLockFramerate = lock->data.b;
@@ -603,6 +611,7 @@ namespace skyshim::displaytweaks
 
 		AddPatches();
 		g_displaySites = g_patches.size();
+		tweaks::AddPatches(g_patches, s, a_log);
 		if (!g_patches.Prepare(a_log)) { a_log("DISPLAY_TWEAKS=off (nothing was changed)"); return Result::kOff; }
 		if (TestMode("write") || TestMode("corrupt")) hooks::test::InjectWriteFailure(4, TestMode("corrupt"));
 		const auto state = g_patches.Commit(a_log);
@@ -613,7 +622,7 @@ namespace skyshim::displaytweaks
 		case hooks::State::kCorrupted: a_log("DISPLAY_TWEAKS=FAIL (cannot restore the game code)"); return Result::kCorrupted;
 		}
 		if (s.disableGhosting) DisableProcessWindowsGhosting();
-		a_log("DISPLAY_TWEAKS=PASS (events, render, window; no Havok, controls or OSD yet)");
+		a_log("DISPLAY_TWEAKS=PASS (%u display and %u gameplay patches; no OSD yet)", static_cast<unsigned>(g_displaySites), static_cast<unsigned>(g_patches.size() - g_displaySites));
 		return Result::kActive;
 	}
 
@@ -629,6 +638,7 @@ namespace skyshim::displaytweaks
 		case kDataLoaded:
 			Check("another module changed a hook during startup");
 			if (a_type == kDataLoaded) {
+				tweaks::OnDataLoaded();
 				if (TestMode("passive")) GoPassive("test");
 				if (TestMode("lost")) g_testLost.store(true);
 			}

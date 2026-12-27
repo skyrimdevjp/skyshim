@@ -1,10 +1,14 @@
-// src/displaytweaks の、ゲームに依存しない部分の確認(設定、メニューの制限、待ち、画面の作成、ウィンドウの割り込み)。戻り値 0 が合格。
+// src/displaytweaks の、ゲームに依存しない部分の確認(設定、メニューの制限、待ち、画面の作成、ウィンドウの割り込み、物理の時間、中継コード)。戻り値 0 が合格。
 // 引数に ini のパスを渡すと、読んだ主な値を表示する。
 #include "displaytweaks/frame_limiter.h"
+#include "displaytweaks/havok.h"
 #include "displaytweaks/menu_limits.h"
 #include "displaytweaks/settings.h"
+#include "displaytweaks/stubs.h"
 #include "displaytweaks/swap_chain.h"
 #include "displaytweaks/window_hook.h"
+
+#include <xbyak/xbyak.h>
 
 #include <Windows.h>
 
@@ -181,6 +185,140 @@ namespace
 		UnregisterClassA(c.lpszClassName, c.hInstance);
 	}
 
+	bool Near(float a, float b, float a_error = 1e-5f) { return std::abs(a - b) <= a_error * (std::max)(1.0f, std::abs(b)); }
+
+	void HavokTest()
+	{
+		havok::Range r;
+		r.shortest = 1.0f / 240.0f;
+		r.longest = 1.0f / 60.0f;
+		CHECK(Near(havok::Calculate(1.0f / 120.0f, r).maxTime, 1.0f / 120.0f) && Near(havok::Calculate(1.0f / 120.0f, r).maxTimeComplex, 1.0f / 90.0f));
+		CHECK(Near(havok::Calculate(1.0f / 60.0f, r).maxTimeComplex, 1.0f / 30.0f));   // ゲームの既定(1/60、1/30)と同じ
+		CHECK(havok::Calculate(1.0f, r).maxTime == r.longest && havok::Calculate(1e-6f, r).maxTime == r.shortest);
+		for (const float bad : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN() }) CHECK(havok::Calculate(bad, r).maxTime == r.shortest);
+		r.performance = true;
+		CHECK(Near(havok::Calculate(1.0f / 120.0f, r).maxTime, 1.0f / 90.0f));
+		CHECK(havok::KnownMaxFps(0, 0) == 0.0f && havok::KnownMaxFps(144, 60) == 60.0f && havok::KnownMaxFps(60, 144) == 60.0f && havok::KnownMaxFps(0, 90) == 90.0f && havok::KnownMaxFps(60, -1) == 60.0f);
+		havok::Budget b;
+		b.Configure(1.2f, 120.0f);
+		CHECK(Near(b.Next(1.0f / 60.0f), 1.2f) && Near(b.Next(1.0f / 120.0f), 0.6f));  // 短くなるときは、すぐ
+		const float slow = b.Next(1.0f / 60.0f);
+		CHECK(slow > 0.6f && slow < 0.62f);                                             // 長くなるときは、少しずつ
+		for (int i = 0; i < 2000; ++i) b.Next(1.0f / 60.0f);
+		CHECK(Near(b.Next(1.0f / 60.0f), 1.2f) && Near(b.Next(std::numeric_limits<float>::quiet_NaN()), 0.6f));
+	}
+
+	// 中継コードを、レジスターを決めて動かす。
+	struct Registers
+	{
+		float         xmm[16][4]{};
+		std::uint64_t rax{ 0 }, rcx{ 0 }, rbx{ 0 }, rbp{ 0 }, r14{ 0 }, zero{ 0 };  // zero = 1 なら ZF を立てて入る
+		std::uint32_t stack30{ 0 }, exit{ 0 };                                        // [rsp+30h]、戻った場所(1 か 2)
+	};
+	struct Bench : Xbyak::CodeGenerator
+	{
+		std::uintptr_t back[2]{};  // 戻り先(1 と 2)
+		Xbyak::Label   run;
+		Bench() : CodeGenerator(4096)
+		{
+			using namespace Xbyak::util;
+			// void run(Registers* rcx, void* rdx)
+			L(run);
+			for (const auto& r : { rbx, rbp, rsi, rdi, r12, r13, r14, r15 }) push(r);
+			sub(rsp, 0xA8);
+			for (int i = 6; i < 16; ++i) movups(ptr[rsp + (i - 6) * 16], Xbyak::Xmm(i));
+			mov(rsi, rcx);
+			mov(r11, rdx);
+			for (int i = 0; i < 16; ++i) movups(Xbyak::Xmm(i), ptr[rsi + i * 16]);
+			sub(rsp, 0x48);  // 揃えは、関数の途中と同じ(16 の倍数)
+			mov(rbx, ptr[rsi + offsetof(Registers, rbx)]);
+			mov(rbp, ptr[rsi + offsetof(Registers, rbp)]);
+			mov(r14, ptr[rsi + offsetof(Registers, r14)]);
+			mov(rcx, ptr[rsi + offsetof(Registers, rcx)]);
+			cmp(qword[rsi + offsetof(Registers, zero)], 1);
+			mov(rax, ptr[rsi + offsetof(Registers, rax)]);
+			jmp(r11);
+			Xbyak::Label one, two, save;
+			L(one); mov(r10d, 1); jmp(save);
+			L(two); mov(r10d, 2); jmp(save);
+			L(save);
+			mov(ptr[rsi + offsetof(Registers, exit)], r10d);
+			mov(ptr[rsi + offsetof(Registers, rax)], rax);
+			mov(ptr[rsi + offsetof(Registers, rcx)], rcx);
+			mov(r10d, ptr[rsp + 0x30]);
+			mov(ptr[rsi + offsetof(Registers, stack30)], r10d);
+			for (int i = 0; i < 16; ++i) movups(ptr[rsi + i * 16], Xbyak::Xmm(i));
+			add(rsp, 0x48);
+			for (int i = 6; i < 16; ++i) movups(Xbyak::Xmm(i), ptr[rsp + (i - 6) * 16]);
+			add(rsp, 0xA8);
+			for (const auto& r : { r15, r14, r13, r12, rdi, rsi, rbp, rbx }) pop(r);
+			ret();
+			ready();
+			back[0] = reinterpret_cast<std::uintptr_t>(one.getAddress());
+			back[1] = reinterpret_cast<std::uintptr_t>(two.getAddress());
+		}
+		void Run(const stubs::Code& a_code, Registers& a_regs)
+		{
+			auto* const page = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+			std::memcpy(page, a_code.bytes, a_code.size);
+			reinterpret_cast<void (*)(Registers*, void*)>(const_cast<std::uint8_t*>(run.getAddress()))(&a_regs, page);
+			VirtualFree(page, 0, MEM_RELEASE);
+		}
+	};
+
+	std::uint64_t g_args[2];
+	void  Take2(std::uint64_t a, std::uint64_t b) { g_args[0] = a; g_args[1] = b; }
+	bool  TakeTrue(std::uint64_t a) { g_args[0] = a; return true; }
+	bool  TakeFalse(std::uint64_t a) { g_args[0] = a; return false; }
+	void  TakeForm(std::uint64_t a) { g_args[1] = a; }
+	float Give() { return 0.75f; }
+
+	void StubTest()
+	{
+		Bench       b;
+		const float time = 0.01f;
+		float       setting = 0.5f;
+		const float* const pointer = &setting;
+		const auto  one = b.back[0], two = b.back[1];
+		{
+			// 最後が ret なので、戻り先を積んだ小さな関数から呼ぶ形で確かめる。
+			const auto code = stubs::PhysicsDamage(&time, 0.5f);
+			CHECK(code.bytes[0] == 0xF3 && code.size <= sizeof(code.bytes));
+			auto* const page = VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+			std::memcpy(page, code.bytes, code.size);
+			CHECK(Near(reinterpret_cast<float (*)(float, float, float)>(page)(3.0f, 99.0f, 2.0f), 3.0f * 2.0f * 60.0f * time * 0.5f));
+			VirtualFree(page, 0, MEM_RELEASE);
+		}
+		{ Registers r; r.xmm[0][0] = 5; b.Run(stubs::MovementThreshold(one, 0.25f), r); CHECK(r.exit == 1 && r.xmm[9][0] == 0.25f && r.stack30 == 0x7F7FFFFF && r.xmm[0][0] == 5); }
+		{ Registers r; r.rax = 11; r.rbx = 22; b.Run(stubs::SittingLook(one, reinterpret_cast<const void*>(&Take2)), r); CHECK(r.exit == 1 && g_args[0] == 11 && g_args[1] == 22); }
+		{
+			Registers r; b.Run(stubs::MapMove(one, &pointer, &time, 2.0f, true), r);
+			CHECK(r.exit == 1 && Near(r.xmm[2][0], 0.5f * 60 * 2 * time) && r.xmm[1][0] == 0);
+			setting = 0.25f;  // ゲームの中で設定が替わったら、従う
+			Registers q; b.Run(stubs::MapMove(one, &pointer, &time, 2.0f, false), q);
+			CHECK(q.exit == 1 && Near(q.xmm[1][0], 0.25f * 60 * 2 * time) && q.xmm[2][0] == 0);
+			setting = 0.5f;
+		}
+		{ Registers r; r.xmm[0][0] = 7; b.Run(stubs::VanityCamera(one, &pointer, &time), r); CHECK(r.exit == 1 && Near(r.xmm[0][0], 7 - 0.5f * 60 * time)); }
+		{ Registers r; r.xmm[0][0] = 7; b.Run(stubs::DialogueLook(one, &pointer, &time), r); CHECK(r.exit == 1 && Near(r.xmm[1][0], 0.5f * 60 * time) && r.xmm[0][0] == 7); }
+		{ float object[16]{}; Registers r; r.xmm[0][0] = 7; r.rbx = reinterpret_cast<std::uint64_t>(object); b.Run(stubs::DialogueEdge(one, reinterpret_cast<const void*>(&Take2)), r); CHECK(r.exit == 1 && object[11] == 7 && g_args[0] == r.rbx); }
+		{ float object[8]{}; object[7] = 3; Registers r; r.xmm[4][0] = 2; r.rcx = reinterpret_cast<std::uint64_t>(object); b.Run(stubs::GamepadCursor(one, &time), r); CHECK(r.exit == 1 && Near(r.xmm[4][0], 6 * 60 * time) && r.rcx == reinterpret_cast<std::uint64_t>(object)); }
+		{ Registers r; r.xmm[1][0] = 3; b.Run(stubs::Lockpick(one), r); CHECK(r.exit == 1 && Near(r.xmm[1][0], 3 * 0.016667f)); }
+		{ Registers r; r.xmm[0][0] = 2; r.xmm[1][0] = 3; r.xmm[2][0] = 35; b.Run(stubs::FreeCameraVertical(one), r); CHECK(r.exit == 1 && r.xmm[0][0] == 6 && Near(r.xmm[2][0], 2)); }
+		{ float object[16]{}; object[9] = 8; Registers r; r.rax = reinterpret_cast<std::uint64_t>(object); r.xmm[8][0] = 2; r.xmm[1][0] = 3; b.Run(stubs::FreeCameraForward(one), r); CHECK(r.exit == 1 && r.xmm[10][0] == 8 && r.xmm[8][0] == 120); }
+		for (const bool walking : { true, false }) { Registers r; r.zero = walking; r.xmm[0][0] = 3; b.Run(stubs::FreeCameraUp(one, &pointer, &time), r); CHECK(r.exit == 1 && Near(r.xmm[3][0], 3 * (walking ? 1.0f : 0.5f) * 20 * time)); }
+		{ Registers r; r.r14 = 33; b.Run(stubs::LoadIni(one, reinterpret_cast<const void*>(&TakeForm)), r); CHECK(r.exit == 1 && g_args[1] == 33); }
+		{
+			Registers r; r.r14 = 44; r.rbp = 55; g_args[1] = 0;
+			b.Run(stubs::LoadScreen(one, two, reinterpret_cast<const void*>(&TakeTrue), reinterpret_cast<std::uintptr_t>(&TakeForm)), r);
+			CHECK(r.exit == 1 && g_args[0] == 44 && g_args[1] == 55);
+			g_args[1] = 0;
+			b.Run(stubs::LoadScreen(one, two, reinterpret_cast<const void*>(&TakeFalse), reinterpret_cast<std::uintptr_t>(&TakeForm)), r);
+			CHECK(r.exit == 2 && g_args[1] == 0);
+		}
+		{ Registers r; b.Run(stubs::UpdateBudget(one, reinterpret_cast<const void*>(&Give)), r); CHECK(r.exit == 1 && r.xmm[6][0] == 0.75f); }
+	}
+
 	void MenuTest()
 	{
 		IniPair ini;
@@ -281,6 +419,8 @@ int main(int argc, char** argv)
 	BadSettingsTest();
 	ScreenTest();
 	WindowTest();
+	HavokTest();
+	StubTest();
 	MenuTest();
 	LimiterTest();
 	printf(g_failed ? "FAILED %d\n" : "PASS\n", g_failed);
