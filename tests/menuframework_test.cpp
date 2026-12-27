@@ -1,7 +1,8 @@
 // src/menuframework の確認。ソフトウェアの描画(WARP)で実際に描き、SDK のヘッダーを使うプラグインの立場で、登録、入力、表示を調べる。戻り値 0 が合格。
-// 引数: 1 = フォントのフォルダ、2 = 作業用のフォルダ(設定ファイルを書く)、3 = 例のプラグイン(menuframework_example.dll)、4 = 画像の出力先(省略可。BMP)、5 = 見た目(省略可。0 = Skyrim、1 = Modern、2 = Default)。
+// 引数: 1 = フォントのフォルダ、2 = 作業用のフォルダ(設定ファイルを書く)、3 = 例のプラグイン(menuframework_example.dll。隣のフォルダの menuframework_incompatible.dll も使う)、4 = 画像の出力先(省略可。BMP)、5 = 見た目(省略可。0 = Skyrim、1 = Modern、2 = Default)。
 #include "SKSEMenuFramework.h"
 
+#include "d3d11_state_snapshot.h"
 #include "menuframework/host_api.h"
 #include "menuframework/input_filter.h"
 #include "menuframework/menu_settings.h"
@@ -11,19 +12,33 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <new>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace skyshim::menuframework;
 using Microsoft::WRL::ComPtr;
 
 namespace skyshim { void RedirectUserDir(void*) {} }  // runtime.cpp にあるもの。ここでは要らない
+
+// この試験のコード(ヘッダーの中の入力の処理も含む)が、メモリを確保した回数。
+std::atomic<int> g_allocations{ 0 };
+void* operator new(std::size_t a_size)
+{
+	++g_allocations;
+	if (void* const p = std::malloc(a_size ? a_size : 1)) return p;
+	throw std::bad_alloc();
+}
+void operator delete(void* a_memory) noexcept { std::free(a_memory); }
+void operator delete(void* a_memory, std::size_t) noexcept { std::free(a_memory); }
 
 namespace
 {
@@ -54,7 +69,7 @@ namespace
 		UINT                           w, h;
 		Screen(ID3D11Device* a_d, ID3D11DeviceContext* a_c, UINT a_w, UINT a_h) : d(a_d), c(a_c), w(a_w), h(a_h)
 		{
-			CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, D3D11_BIND_RENDER_TARGET);
+			CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_R8G8B8A8_UNORM, w, h, 1, 1, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
 			d->CreateTexture2D(&desc, nullptr, &texture);
 			d->CreateRenderTargetView(texture.Get(), nullptr, &view);
 			desc.BindFlags = 0; desc.Usage = D3D11_USAGE_STAGING; desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -127,6 +142,17 @@ namespace
 	}
 
 	void __stdcall Page2() { ++g_page2; ImGui::TextUnformatted("second"); }
+	void __stdcall Nothing() {}
+
+	// 描いている途中で登録するプラグイン(画面の側が鍵を持ったまま呼んでいれば、ここで止まる)。
+	int g_reentrant = 0;
+	void __stdcall Reentrant()
+	{
+		if (g_reentrant++ == 0) {
+			SKSEMenuFramework::Internal::AddSectionItem("Test/Added while drawing", Nothing);
+			SKSEMenuFramework::AddWindow(Nothing);
+		}
+	}
 
 	// 後始末をしないプラグイン。
 	void __stdcall Broken()
@@ -218,16 +244,121 @@ namespace
 		// 離した後は、普通に戻る。
 		CHECK(!send(2, Press::kDown) && !send(2, Press::kHeld) && !send(2, Press::kUp));
 		CHECK(downs == 3 && ups == 1);
+		// メニューで押した後、離したことが届かなかった(ウィンドウの切り替えなど)。閉じた後に押し直したら、離すまで全部ゲームのもの(押したままにしない)。
+		menu = true;
+		CHECK(send(3, Press::kDown));
+		menu = false;
+		CHECK(!send(3, Press::kDown) && !send(3, Press::kHeld) && !send(3, Press::kUp));
+		// 同じことがメニューの中で起きても、1 回離せば終わる。
+		menu = true;
+		CHECK(send(3, Press::kDown) && send(3, Press::kDown) && send(3, Press::kUp));
+		menu = false;
+		CHECK(!send(3, Press::kHeld) && !send(3, Press::kUp));
+	}
+
+	// 入力の列。数の境目(ゲームの 1 回分は 20 まで。前の版は 32 を超えると、残りを調べずにゲームへ渡した)と、並びの組み合わせ。
+	void TestSplitter()
+	{
+		struct Event { int id; Event* next; };
+		InputSplitter<Event> splitter;
+		const auto           patterns = std::initializer_list<bool (*)(int)>{ [](int) { return false; }, [](int) { return true; }, [](int i) { return i % 2 == 0; }, [](int i) { return i % 2 == 1; },
+			[](int i) { return i % 5 < 3; }, [](int i) { return i == 0; }, [](int i) { return i >= 32; }, [](int i) { return i < 32; } };
+		for (const int count : { 0, 1, 2, 19, 20, 21, 31, 32, 33, 64, 65, 200 }) for (const auto menu : patterns) {
+			std::vector<Event> events(static_cast<std::size_t>(count));
+			for (int i = 0; i < count; ++i) events[i] = { i, i + 1 < count ? &events[i + 1] : nullptr };
+			Event* const     first = count ? &events[0] : nullptr;
+			Event*           head = first;
+			std::vector<int> routed, got, want;
+			routed.reserve(256); got.reserve(256); want.reserve(256);
+			for (int i = 0; i < count; ++i) if (!menu(i)) want.push_back(i);
+			const bool whole = static_cast<int>(want.size()) == count;
+			int        calls = 0;
+			const int  allocations = g_allocations;
+			splitter.Run(&head, [&](const Event& e) { routed.push_back(e.id); return menu(e.id) ? Route::kMenu : Route::kGame; }, [&](Event** a_list) {
+				++calls;
+				CHECK((a_list == &head) == whole);  // 抜くものが無ければ、渡された列をそのまま
+				for (const Event* e = *a_list; e; e = e->next) got.push_back(e->id);
+			});
+			CHECK(calls == 1 && got == want && static_cast<int>(routed.size()) == count && head == first);
+			for (int i = 0; i < count; ++i) CHECK(routed[i] == i && events[i].id == i && events[i].next == (i + 1 < count ? &events[i + 1] : nullptr));
+			if (count <= 32) CHECK(g_allocations == allocations);
+		}
+		// 配った先が列を替える。先頭に足しても、途中に足しても、こちらの後始末で壊さない。配った先から、また配られてもよい。
+		Event extra{ 100, nullptr }, front{ 101, nullptr }, e[5];
+		for (int i = 0; i < 5; ++i) e[i] = { i, i < 4 ? &e[i + 1] : nullptr };
+		Event*           head = &e[0];
+		std::vector<int> got;
+		splitter.Run(&head, [](const Event& a) { return a.id == 1 || a.id == 3 ? Route::kMenu : Route::kGame; }, [&](Event** a_list) {
+			front.next = *a_list;
+			*a_list = &front;
+			extra.next = e[2].next;
+			e[2].next = &extra;  // 0 → 2 → 100 → 4
+			Event  inner[2]{ { 200, &inner[1] }, { 201, nullptr } };
+			Event* innerHead = inner;
+			splitter.Run(&innerHead, [](const Event& a) { return a.id == 201 ? Route::kMenu : Route::kGame; }, [&](Event** a_inner) { for (const Event* p = *a_inner; p; p = p->next) got.push_back(p->id); });
+			CHECK(inner[0].next == &inner[1]);
+			for (const Event* p = *a_list; p; p = p->next) got.push_back(p->id);
+		});
+		CHECK((got == std::vector<int>{ 200, 101, 0, 2, 100, 4 }) && head == &e[0]);
+		CHECK(e[0].next == &e[1] && e[1].next == &e[2] && e[2].next == &extra && extra.next == &e[4] && e[3].next == &e[4]);
+
+		// 40 個を 1 回で押し、離す。間に、開く前から押していたもの(0 番)が混じる。
+		InputFilter        filter;
+		bool               active = false;
+		int                ups = 0;
+		std::vector<Event> keys(40);
+		const auto         send = [&](Press a_press) {
+			for (int i = 0; i < 40; ++i) keys[i] = { i, i < 39 ? &keys[i + 1] : nullptr };
+			Event*           first = &keys[0];
+			std::vector<int> game;
+			splitter.Run(&first, [&](const Event& a) { return filter.Button(static_cast<std::uint32_t>(a.id), a_press, active, [&](bool a_down) { ups += !a_down; return active && a.id != 0; }); },
+				[&](Event** a_list) { for (const Event* p = *a_list; p; p = p->next) game.push_back(p->id); });
+			return game;
+		};
+		active = true;
+		CHECK(send(Press::kDown) == std::vector<int>{ 0 } && send(Press::kHeld).empty());
+		active = false;
+		CHECK(send(Press::kHeld) == std::vector<int>{ 0 } && send(Press::kUp) == std::vector<int>{ 0 } && ups == 39 && send(Press::kUp).size() == 40);
+	}
+
+	// COM のオブジェクトの関数表を写して、a_indices 番目の関数だけを失敗させる。
+	class Fault
+	{
+	public:
+		Fault(IUnknown* a_object, std::initializer_list<int> a_indices) : _table(*reinterpret_cast<void***>(a_object), *reinterpret_cast<void***>(a_object) + 128), _object(reinterpret_cast<void***>(a_object)), _original(*_object)
+		{
+			for (const int i : a_indices) _table[static_cast<std::size_t>(i)] = reinterpret_cast<void*>(&Fail);
+			*_object = _table.data();
+		}
+		~Fault() { *_object = _original; }
+		Fault(const Fault&) = delete;
+		Fault& operator=(const Fault&) = delete;
+
+	private:
+		static HRESULT __stdcall Fail() { return DXGI_ERROR_DEVICE_REMOVED; }  // x64 では、引数の数が違っても戻れる
+		std::vector<void*> _table;
+		void***            _object;
+		void**             _original;
+	};
+	enum : int { kCreateBuffer = 3, kCreateTexture2D = 5, kCreateShaderResourceView = 7, kCreateVertexShader = 12, kCreatePixelShader = 15, kGetDeviceRemovedReason = 39, kMap = 14 };  // ID3D11Device と、ID3D11DeviceContext(Map)の並び
+
+	int Count(const char* a_text)
+	{
+		int n = 0;
+		for (auto at = g_logged.find(a_text); at != std::string::npos; at = g_logged.find(a_text, at + 1)) ++n;
+		return n;
 	}
 }
 
 int main(int argc, char** argv)
 {
 	if (argc < 4) { printf("usage: menuframework_test <fonts> <work folder> <example.dll> [images]\n"); return 2; }
+	setvbuf(stdout, nullptr, _IONBF, 0);  // 途中で落ちても、そこまでの記録が残る
 	const std::filesystem::path fonts = std::filesystem::absolute(argv[1]), work = std::filesystem::absolute(argv[2]), images = argc > 4 ? argv[4] : "";
 	const auto                  save = [&](Screen& s, const char* a_name) { if (!images.empty()) s.Save(images / a_name); };
 	TestSettings(work);
 	TestFilter();
+	TestSplitter();
 
 	// 使うプラグインの検出。
 	namespace win = skyshim::plugins::win;
@@ -356,43 +487,27 @@ int main(int argc, char** argv)
 
 	Tap(s, kF1);
 
-	// 描画の状態が元に戻る。
+	// 描画の状態が、全部元に戻る(付いている物も、使われていない所も)。描く先と同じ画像が、テクスチャの 0 番に付いていた場合も。
 	{
-		ComPtr<ID3D11BlendState>      blend, blend1;
-		ComPtr<ID3D11RasterizerState> raster, raster1;
-		CD3D11_BLEND_DESC             blendDesc{ CD3D11_DEFAULT{} };
-		blendDesc.IndependentBlendEnable = TRUE;
-		d->CreateBlendState(&blendDesc, &blend);
-		CD3D11_RASTERIZER_DESC rasterDesc{ CD3D11_DEFAULT{} };
-		rasterDesc.ScissorEnable = TRUE;
-		d->CreateRasterizerState(&rasterDesc, &raster);
-		Screen               other(d.Get(), c.Get(), 64, 64);
-		const D3D11_VIEWPORT port{ 1, 2, 30, 40, 0, 1 };
-		const D3D11_RECT     scissor{ 3, 4, 5, 6 };
-		const float          factor[4]{ 0.1f, 0.2f, 0.3f, 0.4f };
-		c->OMSetRenderTargets(1, other.view.GetAddressOf(), nullptr);
-		c->OMSetBlendState(blend.Get(), factor, 0x1234);
-		c->RSSetState(raster.Get());
-		c->RSSetViewports(1, &port);
-		c->RSSetScissorRects(1, &scissor);
-		c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP);
+		BoundState                       state(d.Get());
+		ComPtr<ID3D11ShaderResourceView> self;
+		CHECK(SUCCEEDED(d->CreateShaderResourceView(s.texture.Get(), nullptr, &self)) && state.ready);
+		if (g_failed) return 1;
+		for (auto* const first : { static_cast<ID3D11ShaderResourceView*>(nullptr), self.Get() }) for (const UINT rects : { 0u, 1u, 16u }) {
+			state.Bind(c.Get(), first, rects);
+			state.buffer->AddRef();
+			const auto          references = state.buffer->Release();
+			const StateSnapshot before(c.Get());
+			s.Frame();
+			const StateSnapshot after(c.Get());
+			CHECK(before.bound() > 40 && after.Same(before));
+			state.buffer->AddRef();
+			CHECK(state.buffer->Release() == references && s.Drawn() > 1000);
+		}
+		c->ClearState();
+		const StateSnapshot before(c.Get());
 		s.Frame();
-		ComPtr<ID3D11RenderTargetView> view1;
-		float                          factor1[4]{};
-		UINT                           mask = 0, ports = 1, rects = 1;
-		D3D11_VIEWPORT                 port1{};
-		D3D11_RECT                     scissor1{};
-		D3D11_PRIMITIVE_TOPOLOGY       topology{};
-		ComPtr<ID3D11VertexShader>     vs;
-		c->OMGetRenderTargets(1, &view1, nullptr);
-		c->OMGetBlendState(&blend1, factor1, &mask);
-		c->RSGetState(&raster1);
-		c->RSGetViewports(&ports, &port1);
-		c->RSGetScissorRects(&rects, &scissor1);
-		c->IAGetPrimitiveTopology(&topology);
-		c->VSGetShader(&vs, nullptr, nullptr);
-		CHECK(s.Drawn() > 1000 && view1 == other.view && blend1 == blend && mask == 0x1234 && memcmp(factor, factor1, sizeof(factor)) == 0 && raster1 == raster);
-		CHECK(ports == 1 && memcmp(&port, &port1, sizeof(port)) == 0 && rects == 1 && memcmp(&scissor, &scissor1, sizeof(scissor)) == 0 && topology == D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP && !vs);
+		CHECK(StateSnapshot(c.Get()).Same(before));
 	}
 
 	// 画面の大きさと、装置が変わる。
@@ -410,9 +525,182 @@ int main(int argc, char** argv)
 		CHECK(second.Drawn() == big.Drawn());
 	}
 
-	// 別の版の ImGui でビルドしたプラグイン(SDK のヘッダーが nullptr を渡す)は、出さずに、記録だけ残す。
-	SKSEMenuFramework::Internal::AddSectionItem("Old plugin/Page", nullptr);
-	CHECK(g_logged.find("Old plugin/Page is not shown") != std::string::npos);
+	// 描けないとき。入力と時間を取り続けず、閉じる。直れば、また開ける。
+	{
+		constexpr const char* kClosed = "the menu was closed";
+		const auto            open = [&] { const bool ok = g_host->Key(kF1, true); g_host->Key(kF1, false); return ok && g_host->IsActive(); };
+		const auto            works = [&](Screen& a_screen) { a_screen.Frame(3); return g_host->IsActive() && a_screen.Drawn() > 1000; };
+		const auto            lost = [&](Screen& a_screen) {  // 閉じて、入力がゲームに戻り、間を置いた後は開けて、描ける
+			const bool closed = !g_host->IsActive() && !g_host->Key(kF1, true) && !g_host->Key(kA, true) && !g_window->IsOpen;
+			a_screen.Frame();
+			const bool clean = a_screen.Drawn() == 0;
+			g_time += 10.0;
+			a_screen.Frame();
+			return closed && clean && open() && works(a_screen);
+		};
+		ComPtr<ID3D11Device>        d3;
+		ComPtr<ID3D11DeviceContext> c3;
+		CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d3, nullptr, &c3)));
+		Screen t(d3.Get(), c3.Get(), 800, 600);
+		if (!g_host->IsActive()) CHECK(open());
+		CHECK(works(t) && Count(kClosed) == 0);
+		g_window->IsOpen = true;
+
+		// 描く先が無いフレームが少し続くだけなら(画面の作り直しなど)、待つ。
+		for (int i = 0; i < 30; ++i) g_host->Render(d3.Get(), c3.Get(), nullptr, g_time += 1.0 / 60.0);
+		CHECK(works(t) && Count(kClosed) == 0);
+		// 1 秒を超えたら、閉じる。
+		for (int i = 0; i < 90; ++i) g_host->Render(d3.Get(), c3.Get(), nullptr, g_time += 1.0 / 60.0);
+		CHECK(Count(kClosed) == 1 && lost(t));
+
+		// 装置が失われた(書き込みが失敗する)。待たずに閉じる。状態も元に戻っている。
+		{
+			const StateSnapshot before(c3.Get());
+			const Fault         device(d3.Get(), { kGetDeviceRemovedReason }), context(c3.Get(), { kMap });
+			t.Frame();
+			CHECK(Count("the display device was lost") == 1 && !g_host->IsActive());
+			CHECK(!g_host->Key(kF1, true));  // 間を置くまでは、開かない
+			CHECK(StateSnapshot(c3.Get()).Same(before));
+		}
+		CHECK(lost(t));
+
+		// 直ってから 1 分描けたら、数え直す(長く遊ぶ間の、まれな失敗を足していって止めない)。
+		g_time += 60.0;
+		t.Frame();
+		CHECK(g_host->IsActive());
+		for (int i = 0; i < 90; ++i) g_host->Render(d3.Get(), c3.Get(), nullptr, g_time += 1.0 / 60.0);
+		CHECK(Count("there is no render target; 1 of 5") == 2 && lost(t));
+
+		// 作り直しの途中の失敗。頂点シェーダーはできて、ピクセルシェーダーができない(前の版は、できたものとして描き続けた)。
+		CHECK(open() == false);  // F1 で閉じる
+		t.Frame();
+		ComPtr<ID3D11Device>        d4;
+		ComPtr<ID3D11DeviceContext> c4;
+		CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d4, nullptr, &c4)));
+		Screen u(d4.Get(), c4.Get(), 800, 600);
+		{
+			const Fault device(d4.Get(), { kCreatePixelShader });
+			CHECK(open());
+			u.Frame();
+			CHECK(Count("the drawing cannot be prepared") == 1 && !g_host->IsActive());
+		}
+		CHECK(lost(u));
+
+		// 文字のテクスチャが作れない。すぐ直れば、開いたまま続ける。直らなければ、閉じる。どちらでも、後始末で落ちない。
+		const auto reset = [&](Screen& a_screen) { CHECK(!open()); a_screen.Frame(); };
+		reset(u);
+		ComPtr<ID3D11Device>        d5;
+		ComPtr<ID3D11DeviceContext> c5;
+		CHECK(SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &d5, nullptr, &c5)));
+		Screen v(d5.Get(), c5.Get(), 800, 600);
+		for (const int broken : { kCreateTexture2D, kCreateShaderResourceView }) {
+			const int before = Count(kClosed);
+			CHECK(open());
+			{
+				const Fault device(d5.Get(), { broken });
+				v.Frame(10);
+				CHECK(g_host->IsActive());
+			}
+			CHECK(works(v) && Count(kClosed) == before);
+			reset(v);
+			u.Frame();  // 別の装置に替えて、テクスチャを捨てさせる
+			CHECK(open());
+			{
+				const Fault device(d5.Get(), { broken });
+				v.Frame(90);
+				CHECK(!g_host->IsActive() && Count(kClosed) == before + 1);
+			}
+			CHECK(lost(v));
+			reset(v);
+			u.Frame();
+		}
+
+		// 直らない装置。プラグインがウィンドウを開き直し続けても、決まった回数で終わり、記録も増え続けない。
+		{
+			const int   before = Count(kClosed);
+			const Fault device(d5.Get(), { kCreateVertexShader });
+			for (int i = 0; i < 3000; ++i) { g_window->IsOpen = true; v.Frame(); }
+			CHECK(Count(kClosed) == before + 5 && Count("it stays off") == 1);
+			CHECK(!g_host->IsActive() && !g_host->Key(kF1, true) && !g_host->Key(kA, true));
+		}
+		v.Frame(600);
+		CHECK(!g_host->IsActive() && !g_host->Key(kF1, true));
+		// 装置が作り直されたら、また開ける。
+		g_window->IsOpen = false;
+		t.Frame();
+		CHECK(open() && works(t));
+		reset(t);
+
+		// 描画が止まっている間の入力は、際限なくためない。捨てたときに、押したままにしない。
+		CHECK(open());
+		t.Frame();
+		g_host->Key(kShift, true);
+		t.Frame();
+		CHECK(ImGui::GetIO().KeyShift);
+		for (int i = 0; i < 100000; ++i) g_host->MouseMove(1.0f, 0.0f);
+		t.Frame(2);
+		CHECK(!ImGui::GetIO().KeyShift);
+		g_host->Key(kShift, false);
+		reset(t);
+	}
+
+	// 登録と、DLL の寿命。
+	{
+		const auto load = [](const std::filesystem::path& a_file) {
+			const HMODULE module = LoadLibraryW(a_file.c_str());
+			const auto    start = module ? reinterpret_cast<bool (*)(const void*)>(GetProcAddress(module, "SKSEPlugin_Load")) : nullptr;
+			CHECK(start && start(nullptr));
+			return module;
+		};
+		// 登録した後に、読み込みが失敗したことにして解放する。関数は、まだ呼べる。
+		const HMODULE good = load(example);
+		CHECK(FreeLibrary(good) && GetModuleHandleW(example.filename().c_str()) == good && Count("menuframework_example.dll is not shown") == 0);
+		// 版の番号は同じで、設定が違う ImGui でビルドしたプラグイン。断り、DLL は持ち続けない。ウィンドウは、開こうとしても何も起きない。
+		const auto bad = example.parent_path().parent_path() / "menuframework_incompatible" / "menuframework_incompatible.dll";
+		const HMODULE other = load(bad);
+		CHECK(Count("menuframework_incompatible.dll is not shown (it was built with another version or configuration of ImGui)") == 1);  // 5 つ登録しても、記録は 1 回
+		CHECK(FreeLibrary(other) && !GetModuleHandleW(bad.filename().c_str()));
+		// SDK のヘッダーを使っていない DLL の関数と、DLL に無い関数。
+		const auto stranger = reinterpret_cast<SKSEMenuFramework::Model::RenderFunction>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetTickCount"));
+		auto* const refused = SKSEMenuFramework::AddWindow(stranger);
+		CHECK(refused && Count("was not built with the headers") == 1);
+		refused->IsOpen = true;
+		CHECK(!g_host->IsActive());
+		void* const loose = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+		SKSEMenuFramework::AddSectionItem("Loose", reinterpret_cast<SKSEMenuFramework::Model::RenderFunction>(loose));
+		CHECK(Count("its function is not in a DLL") == 1);
+		VirtualFree(loose, 0, MEM_RELEASE);
+		SKSEMenuFramework::AddSectionItem("Empty", nullptr);
+		CHECK(Count("Test/Empty has no function") == 1);
+	}
+
+	// 描いている間に、ほかのスレッドから登録と入力が続く。描いているプラグインも登録する。止まらず、壊れず、全部が登録される。
+	{
+		auto* const again = SKSEMenuFramework::AddWindow(Reentrant);
+		again->IsOpen = true;
+		std::atomic<bool> stop{ false };
+		std::thread       adding([&] {
+			for (int i = 0; i < 2000; ++i) {
+				SKSEMenuFramework::Internal::AddSectionItem(("Race/" + std::to_string(i % 500)).c_str(), i % 2 ? Nothing : Page2);
+				if (i % 20 == 0) SKSEMenuFramework::AddWindow(Nothing)->IsOpen = true;
+			}
+		});
+		std::thread typing([&] {
+			for (int i = 0; !stop; ++i) {
+				g_host->Key(kB, true); g_host->MouseMove(1.0f, i % 2 ? 1.0f : -1.0f); g_host->MouseWheel(-1.0f); g_host->Key(kB, false);
+				if (i % 64 == 0) std::this_thread::yield();
+			}
+		});
+		s.Frame();
+		CHECK(g_host->Key(kF1, true)); g_host->Key(kF1, false);
+		s.Frame(120);
+		adding.join();
+		stop = true;
+		typing.join();
+		s.Frame(3);
+		CHECK(g_reentrant > 100 && g_host->IsActive() && s.Drawn() > 1000);
+		CHECK(Count("not shown") == 3);
+	}
 	CHECK(g_logged.find("not found") == std::string::npos);
 
 	printf(g_failed ? "FAILED: %d\n" : "PASS\n", g_failed);

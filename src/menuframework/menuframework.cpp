@@ -12,7 +12,11 @@
 
 #include <Windows.h>
 
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <string>
+#include <utility>
 
 namespace skyshim::menuframework
 {
@@ -23,8 +27,9 @@ namespace skyshim::menuframework
 
 	namespace
 	{
-		LogFn          g_log = nullptr;
-		const HostApi* g_host = nullptr;
+		LogFn             g_log = nullptr;
+		const HostApi*    g_host = nullptr;
+		std::atomic<bool> g_on{ false };  // 割り込みとフレームごとの処理が、全部そろった
 
 		// 使うプラグインがあれば、画面を描く DLL を読み込む。プラグインより先に読み込むので、プラグインの取り込み表は、この DLL につながる。
 		bool LoadHost(const std::vector<std::filesystem::path>& a_pluginDirs, std::string& a_users)
@@ -50,7 +55,7 @@ namespace skyshim::menuframework
 		}
 	}
 
-	bool IsActive() { return g_host && g_host->IsActive(); }
+	bool IsActive() { return g_on && g_host->IsActive(); }
 
 #if defined(SKYRIM_SUPPORT_AE)
 	Result Install(LogFn a_log, const std::filesystem::path&, const std::vector<std::filesystem::path>& a_pluginDirs, bool)
@@ -66,14 +71,19 @@ namespace skyshim::menuframework
 		MenuSettings    g_settings;
 		hooks::PatchSet g_patches{ "menuframework" };
 		std::uintptr_t  g_present = 0, g_dispatch = 0;
-		InputFilter     g_filter;
+
+		// 入力の処理(67315)は、メインループ、ジョブ、読み込み画面のどのスレッドからも呼ばれるが、重なっては呼ばれない(ゲームも、1 つの入力の列(520856)を鍵なしで使う)。だから鍵は要らない。
+		InputFilter                   g_filter;
+		InputSplitter<RE::InputEvent> g_splitter;
 
 		// ---- 表示 ----
 
 		// 75461(表示の関数)の最初の呼び出し。この後、Display Tweaks の OSD と Present が続く。
+		// メインと読み込み画面のスレッドから呼ばれるが、どちらもゲームの描画の鍵(75458、75459)の中なので、重ならない。
 		void PresentHook(std::uint32_t a_arg)
 		{
 			reinterpret_cast<void (*)(std::uint32_t)>(g_present)(a_arg);
+			if (!g_on) return;
 			const auto* const r = RE::BSGraphics::Renderer::GetRendererData();
 			if (!r) return;
 			static const double period = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return 1.0 / static_cast<double>(f.QuadPart); }();
@@ -109,7 +119,7 @@ namespace skyshim::menuframework
 		{
 			if (const auto* const b = a_event.AsButtonEvent()) {
 				const auto id = static_cast<std::uint32_t>(b->GetDevice()) << 24 | (b->idCode & 0xFFFFFF);
-				const auto press = b->IsUp() ? Press::kUp : b->IsDown() ? Press::kDown : Press::kHeld;
+				const auto press = !b->IsPressed() ? Press::kUp : b->IsDown() ? Press::kDown : Press::kHeld;
 				return g_filter.Button(id, press, g_host->IsActive(), [&](bool a_down) { return Take(*b, a_down); });
 			}
 			if (!g_host->IsActive()) return Route::kGame;
@@ -127,50 +137,61 @@ namespace skyshim::menuframework
 		}
 
 		// 67315(入力の処理)の中の、集めた入力を配る呼び出し。メニューのものを列から抜いて、残りをゲームに渡す。
+		// 67355 は、先頭のアドレスを受け手に順に渡すだけで、つながりには触らない。受け手(ほかの MOD)が替えることはある。
+		// 配った後、ゲームは列の先頭と数を 0 に戻すだけ(67388)で、列はたどらない。
 		void DispatchHook(RE::BSTEventSource<RE::InputEvent*>* a_source, RE::InputEvent** a_events)
 		{
 			const auto original = reinterpret_cast<void (*)(RE::BSTEventSource<RE::InputEvent*>*, RE::InputEvent**)>(g_dispatch);
-			if (!a_events || !*a_events) return original(a_source, a_events);
-			// 列はゲームの持ち物なので、配り終わったら、つなぎ方を元に戻す。1 回に届く数は、ゲームの入れ物の大きさで決まっている(20)。
-			constexpr std::size_t kMax = 32;
-			RE::InputEvent*       all[kMax];
-			std::size_t           count = 0;
-			for (auto* e = *a_events; e && count < kMax; e = e->next) all[count++] = e;
-			RE::InputEvent* const rest = all[count - 1]->next;
-			RE::InputEvent*       head = nullptr;
-			RE::InputEvent*       tail = nullptr;
-			for (std::size_t i = 0; i < count; ++i) {
-				if (RouteOf(*all[i]) == Route::kMenu) continue;
-				(tail ? tail->next : head) = all[i];
-				tail = all[i];
-			}
-			(tail ? tail->next : head) = rest;
-			original(a_source, &head);
-			for (std::size_t i = 0; i + 1 < count; ++i) all[i]->next = all[i + 1];
-			all[count - 1]->next = rest;
+			if (!g_on || !a_events) return original(a_source, a_events);
+			g_splitter.Run(a_events, &RouteOf, [&](RE::InputEvent** a_list) { original(a_source, a_list); });
 		}
 
 		// ---- 時間の停止とぼかし ----
 
-		// 毎フレーム、メインスレッドで呼ばれる。開いたときに替えたものだけを、閉じたときに戻す。
+		// a_hold の間、ゲームの時間を止める。freezeTime は数ではなく真偽なので、誰が止めたのかを覚えておき、こちらが止めたものだけを戻す。
+		// ゲームの中でこれを書くのは、自由カメラの切り替え(49876。tfc 1 で止め、ほかは動かす)だけ。切り替わった後の値は、カメラのもの。
+		// UI::numPausesGame は数だが、使わない。0 と 1 の境目で UI が送る通知(MenuModeChangeEvent)と食い違い、ほかの画面を開閉したときに、スクリプトが止まったままになり得る。
+		void HoldTime(bool a_hold)
+		{
+			static bool ours = false, freeCamera = false;
+			auto* const main = RE::Main::GetSingleton();
+			if (!main) return;
+			const auto* const camera = RE::PlayerCamera::GetSingleton();
+			const bool        free = camera && camera->IsInFreeCameraMode();
+			if (std::exchange(freeCamera, free) != free) ours = false;
+			if (a_hold) {
+				if (!main->freezeTime) main->freezeTime = ours = true;
+			} else if (std::exchange(ours, false)) {
+				main->freezeTime = false;
+			}
+		}
+
+		// 毎フレーム、メインスレッドで呼ばれる。開いている間だけ、時間を止めてぼかす。
 		void OnFrame()
 		{
-			static bool active = false, froze = false, blurred = false;
+			static bool active = false, blurred = false;
 			const bool  now = g_host->IsActive();
+			if (!now && !active) return;
+			HoldTime(now && g_settings.freezeTime);
 			if (now == active) return;
 			active = now;
-			auto* const main = RE::Main::GetSingleton();
+			// ぼかしは数で管理されている。増やしたときだけ、減らす。
 			auto* const blur = RE::UIBlurManager::GetSingleton();
 			if (now) {
-				froze = g_settings.freezeTime && main && !main->freezeTime;
-				if (froze) main->freezeTime = true;
 				blurred = g_settings.blur && blur && blur->blurEffect;
 				if (blurred) blur->IncrementBlurCount();
-			} else {
-				if (froze) main->freezeTime = false;
-				if (blurred) blur->DecrementBlurCount();
+			} else if (std::exchange(blurred, false)) {
+				blur->DecrementBlurCount();
 			}
-			g_log("MENU_FRAMEWORK %s (time stopped=%d, blurred=%d)", now ? "opened" : "closed", froze, blurred);
+			const auto* const main = RE::Main::GetSingleton();
+			g_log("MENU_FRAMEWORK %s (time stopped=%d, blurred=%d)", now ? "opened" : "closed", main && main->freezeTime, blurred);
+		}
+
+		// 試験用の失敗(環境変数 SKYSHIM_MENU_FRAMEWORK_TEST)。write = 2 つ目の割り込みの書き込み、corrupt = それと、元に戻す書き込み。
+		bool TestMode(const char* a_what)
+		{
+			const char* const v = std::getenv("SKYSHIM_MENU_FRAMEWORK_TEST");
+			return v && std::strcmp(v, a_what) == 0;
 		}
 	}
 
@@ -199,12 +220,16 @@ namespace skyshim::menuframework
 		g_patches.AddCall("present", at(75461, 0x9), at(101780), &PresentHook, &g_present);
 		g_patches.AddCall("input", at(67315, 0x7B), at(67355), &DispatchHook, &g_dispatch);
 		if (!g_patches.Prepare(a_log)) { a_log("MENU_FRAMEWORK=off (nothing was changed)"); return Result::kOff; }
-		mainthread::AddFrameCallback(&OnFrame);
-		switch (g_patches.Commit(a_log)) {
+		if (TestMode("write") || TestMode("corrupt")) hooks::test::InjectWriteFailure(1, TestMode("corrupt"));
+		const auto state = g_patches.Commit(a_log);
+		hooks::test::InjectWriteFailure(-1, false);
+		switch (state) {
 		case hooks::State::kApplied: break;
 		case hooks::State::kNotApplied: a_log("MENU_FRAMEWORK=off (rolled back)"); return Result::kOff;
 		case hooks::State::kCorrupted: a_log("MENU_FRAMEWORK=FAIL (cannot restore the game code)"); return Result::kCorrupted;
 		}
+		mainthread::AddFrameCallback(&OnFrame);  // 外すことはできないので、割り込みがそろってから加える
+		g_on = true;
 		a_log("MENU_FRAMEWORK=PASS (toggle key 0x%02X; used by %s)", g_settings.toggleKey, users.c_str());
 		return Result::kActive;
 	}

@@ -5,6 +5,7 @@
 #include "d3d11_saved_state.h"
 
 #include <imgui.h>
+#include <SkyshimMenuAbi.h>
 #include <imgui_impl_dx11.h>
 #include <imgui_internal.h>
 
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +24,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // imgui_impl_win32.cpp にある(ヘッダーには宣言が無い)。Windows のキーの番号を ImGui のものに直す。
@@ -49,7 +52,7 @@ namespace skyshim::menuframework
 
 		struct Window
 		{
-			RenderFunction  render{ nullptr };
+			RenderFunction  render{ nullptr };  // 登録を断ったものは nullptr(IsOpen は見ない)
 			WindowInterface handle;
 		};
 
@@ -66,10 +69,12 @@ namespace skyshim::menuframework
 		Item               g_root;
 		std::deque<Window> g_windows;  // 要素のアドレスは変わらない。消すことは無い
 		std::vector<Input> g_inputs;
-		bool               g_keys[256]{};  // 押しているキー(Windows の番号)
+		bool               g_inputsLost = false;  // 描画が止まっていて、入力を捨てた
+		bool               g_keys[256]{};         // 押しているキー(Windows の番号)
 
 		std::atomic<bool> g_menuOpen{ false };
 		std::atomic<bool> g_editing{ false };  // 文字の入力欄を使っている
+		std::atomic<bool> g_blocked{ false };  // 描けないので、開かない(入力も取らない)
 
 		// 設定(Configure の後は変わらない)
 		Style                 g_style = Style::kSkyrim;
@@ -79,9 +84,8 @@ namespace skyshim::menuframework
 		std::string           g_layoutFile;
 		LogFn                 g_log = [](const char*, ...) {};
 
-		// 描画(表示のスレッドだけが使う)
-		ID3D11Device* g_device = nullptr;
-		bool          g_failed = false;
+		// 描画(Render の中だけで使う。呼ぶスレッドは替わるが、ゲームの描画の鍵の中なので重ならない)
+		ID3D11Device* g_device = nullptr;    // ImGui の裏方を準備した装置(裏方が参照を持つ)
 		bool          g_wasActive = false;
 		double        g_last = 0.0;
 		float         g_width = 0.0f, g_height = 0.0f;
@@ -105,9 +109,46 @@ namespace skyshim::menuframework
 
 		bool IsActive()
 		{
+			if (g_blocked.load()) return false;
 			if (g_menuOpen.load()) return true;
 			std::lock_guard l(g_lock);
-			return std::any_of(g_windows.begin(), g_windows.end(), [](const Window& w) { return w.handle.IsOpen.load(); });
+			return std::any_of(g_windows.begin(), g_windows.end(), [](const Window& w) { return w.render && w.handle.IsOpen.load(); });
+		}
+
+		void CloseAll()
+		{
+			g_menuOpen.store(false);
+			std::lock_guard l(g_lock);
+			for (auto& w : g_windows) w.handle.IsOpen.store(false);
+		}
+
+		// 描く関数を受け取ってよいか。よければ、その DLL を終わりまで解放させない(登録した後にプラグインの読み込みが失敗しても、関数を呼べる)。
+		// 鍵を持たずに呼ぶ(DLL の読み込みの鍵を待つことがある)。
+		bool Accept(RenderFunction a_render)
+		{
+			const auto  address = reinterpret_cast<LPCWSTR>(a_render);
+			HMODULE     module = nullptr;
+			const char* problem = nullptr;
+			if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, address, &module)) {
+				problem = "its function is not in a DLL";
+			} else if (const auto* const abi = reinterpret_cast<const SkyshimMenuAbi*>(GetProcAddress(module, kSkyshimMenuAbiExport)); !abi) {
+				problem = "it was not built with the headers of the Skyshim menu framework SDK";
+			} else {
+				static constexpr SkyshimMenuAbi own = MakeSkyshimMenuAbi();
+				if (abi->size != own.size || std::memcmp(abi, &own, sizeof(own)) != 0) problem = "it was built with another version or configuration of ImGui";
+				else if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, address, &module)) problem = "its DLL cannot be kept loaded";
+			}
+			if (!problem) return true;
+			{
+				static std::vector<HMODULE> told;  // DLL ごとに 1 回だけ記録する
+				std::lock_guard             l(g_lock);
+				if (std::find(told.begin(), told.end(), module) != told.end()) return false;
+				told.push_back(module);
+			}
+			wchar_t path[MAX_PATH]{};
+			if (module) GetModuleFileNameW(module, path, MAX_PATH);
+			g_log("MENU_FRAMEWORK warning: the menu of %s is not shown (%s)", module ? Utf8(std::filesystem::path(path).filename()).c_str() : "a plugin", problem);
+			return false;
 		}
 
 		// 「節/項目」。/ で何段でも分けられる。同じ名前がもうあれば、描く関数だけを替える。
@@ -133,7 +174,12 @@ namespace skyshim::menuframework
 
 		void Queue(const Input& a_input)
 		{
-			std::lock_guard l(g_lock);
+			constexpr std::size_t kMax = 4096;  // 描画が止まっている間に、際限なくためない
+			std::lock_guard       l(g_lock);
+			if (g_inputs.size() >= kMax) {
+				g_inputs.clear();
+				g_inputsLost = true;
+			}
 			g_inputs.push_back(a_input);
 		}
 
@@ -154,18 +200,16 @@ namespace skyshim::menuframework
 			return { MapVirtualKeyExW(extended ? 0xE000 | scan : scan, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0)), flags };
 		}
 
-		// 押したキーの文字。文字にならないキーなら空。
-		std::wstring TextOf(const Translated& a_key, std::uint32_t a_scan)
+		// 押したキーの文字。文字にならないキーなら空。a_state は、押しているキー。
+		std::wstring TextOf(const Translated& a_key, std::uint32_t a_scan, BYTE (&a_state)[256])
 		{
-			BYTE state[256]{};
-			for (int i = 0; i < 256; ++i) state[i] = g_keys[i] ? 0x80 : 0;
-			state[VK_SHIFT] = state[VK_LSHIFT] | state[VK_RSHIFT];
-			state[VK_CONTROL] = state[VK_LCONTROL] | state[VK_RCONTROL];
-			state[VK_MENU] = state[VK_LMENU] | state[VK_RMENU];
-			state[VK_CAPITAL] = static_cast<BYTE>(GetKeyState(VK_CAPITAL) & 1);
+			a_state[VK_SHIFT] = a_state[VK_LSHIFT] | a_state[VK_RSHIFT];
+			a_state[VK_CONTROL] = a_state[VK_LCONTROL] | a_state[VK_RCONTROL];
+			a_state[VK_MENU] = a_state[VK_LMENU] | a_state[VK_RMENU];
+			a_state[VK_CAPITAL] = static_cast<BYTE>(GetKeyState(VK_CAPITAL) & 1);
 			// a_key.vk は、左右を分けた番号のことがあるが、それらは文字にならない。0x4 = Windows のキーボードの状態を変えない。
 			wchar_t   text[8]{};
-			const int n = ToUnicodeEx(a_key.vk, a_scan & 0x7F, state, text, static_cast<int>(std::size(text)), 0x4, GetKeyboardLayout(0));
+			const int n = ToUnicodeEx(a_key.vk, a_scan & 0x7F, a_state, text, static_cast<int>(std::size(text)), 0x4, GetKeyboardLayout(0));
 			std::wstring out(text, n > 0 ? static_cast<std::size_t>(n) : 0);
 			std::erase_if(out, [](wchar_t c) { return c < 0x20 || c == 0x7F; });
 			return out;
@@ -178,14 +222,18 @@ namespace skyshim::menuframework
 			const bool known = key.vk > 0 && key.vk < 256;
 			std::wstring text;
 			if (known) {
-				std::lock_guard l(g_lock);
-				g_keys[key.vk] = a_down && active;
-				if (a_down && active) text = TextOf(key, a_key);
+				BYTE state[256];
+				{
+					std::lock_guard l(g_lock);
+					g_keys[key.vk] = a_down && active;
+					for (int i = 0; i < 256; ++i) state[i] = g_keys[i] ? 0x80 : 0;
+				}
+				if (a_down && active) text = TextOf(key, a_key, state);  // Windows を呼ぶ間は、鍵を持たない
 			}
 			// 切り替えのキー。文字の入力中は、文字になるキーなら文字として扱う。
 			if (a_key == g_toggleKey && a_down && !(g_editing.load() && !text.empty())) {
 				if (g_menuOpen.load()) { g_menuOpen.store(false); return true; }
-				if (!active && !HasItems()) return false;  // 使うプラグインが無い
+				if (g_blocked.load() || (!active && !HasItems())) return false;  // 描けない、または、使うプラグインが無い
 				g_menuOpen.store(true);
 				return true;
 			}
@@ -214,10 +262,17 @@ namespace skyshim::menuframework
 
 		void FeedInput(ImGuiIO& a_io)
 		{
-			std::vector<Input> inputs;
+			static std::vector<Input> inputs;  // g_inputs と入れ替えて、確保した場所を使い回す
+			bool                      lost = false;
+			inputs.clear();
 			{
 				std::lock_guard l(g_lock);
 				inputs.swap(g_inputs);
+				lost = std::exchange(g_inputsLost, false);
+			}
+			if (lost) {
+				a_io.ClearInputKeys();
+				a_io.ClearInputMouse();
 			}
 			for (const auto& i : inputs) {
 				switch (i.kind) {
@@ -380,9 +435,8 @@ namespace skyshim::menuframework
 			if (logged.insert(g_calling).second) g_log("MENU_FRAMEWORK warning: %s: %s (fixed up; logged once)", g_callingName, a_message);
 		}
 
-		bool Create(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
+		void CreateContext()
 		{
-			IMGUI_CHECKVERSION();
 			ImGui::CreateContext();
 			auto& io = ImGui::GetIO();
 			io.IniFilename = g_layoutFile.empty() ? nullptr : g_layoutFile.c_str();
@@ -401,13 +455,47 @@ namespace skyshim::menuframework
 			g_solid = AddIcons(io.Fonts, fonts, L"fa-solid-900.ttf");
 			g_regular = AddIcons(io.Fonts, fonts, L"fa-regular-400.ttf");
 			g_brands = AddIcons(io.Fonts, fonts, L"fa-brands-400.ttf");
-			if (!ImGui_ImplDX11_Init(a_device, a_context)) {
-				ImGui::DestroyContext();
-				return false;
-			}
-			g_device = a_device;
 			g_log("MENU_FRAMEWORK ImGui %s ready", IMGUI_VERSION);
-			return true;
+		}
+
+		// ImGui の裏方は、テクスチャを作れなくても成功したことにして、後始末(DestroyTexture)で落ちる。作れなかったものを、作る前に戻す。無ければ true。
+		// 裏方の記録は、本体とビューの 2 つのポインター(imgui_impl_dx11.cpp の ImGui_ImplDX11_Texture)。
+		bool DropBrokenTextures()
+		{
+			bool ok = true;
+			for (ImTextureData* const t : ImGui::GetPlatformIO().Textures) {
+				auto** const parts = static_cast<IUnknown**>(t->BackendUserData);
+				if (!parts || parts[1]) continue;
+				if (parts[0]) parts[0]->Release();
+				ImGui::MemFree(parts);
+				t->BackendUserData = nullptr;
+				t->SetTexID(ImTextureID_Invalid);
+				t->SetStatus(ImTextureStatus_Destroyed);  // 次のフレームで、作り直しの対象になる
+				ok = false;
+			}
+			return ok;
+		}
+
+		// 装置に作ったものを捨てる。文字、ウィンドウの位置などは残る。
+		void ReleaseDevice()
+		{
+			if (!g_device) return;
+			DropBrokenTextures();
+			ImGui_ImplDX11_Shutdown();
+			g_device = nullptr;
+		}
+
+		bool Prepare(ID3D11Device* a_device, ID3D11DeviceContext* a_context)
+		{
+			if (g_device == a_device) return true;
+			ReleaseDevice();
+			if (!ImGui::GetCurrentContext()) CreateContext();
+			// 裏方は、作れたかどうかを NewFrame では知らせないので、先に作って確かめる。
+			if (!ImGui_ImplDX11_Init(a_device, a_context)) return false;
+			g_device = a_device;
+			if (ImGui_ImplDX11_CreateDeviceObjects() && SUCCEEDED(a_device->GetDeviceRemovedReason())) return true;
+			ReleaseDevice();
+			return false;
 		}
 
 		// プラグインの関数を呼ぶ。中で Begin / Push したまま戻っても、呼ぶ前の状態に戻す。
@@ -499,45 +587,16 @@ namespace skyshim::menuframework
 			return desc.Width > 0 && desc.Height > 0;
 		}
 
-		void Render(ID3D11Device* a_device, ID3D11DeviceContext* a_context, ID3D11RenderTargetView* a_target, double a_seconds)
+		// 1 フレーム描く。描けたら nullptr、描けなければ理由。a_wait: 少し待てば描けるかもしれない(画面の作り直しの途中など)。
+		const char* Draw(ID3D11Device* a_device, ID3D11DeviceContext* a_context, ID3D11RenderTargetView* a_target, double a_seconds, bool& a_wait)
 		{
-			const bool active = IsActive();
-			if (!active || g_failed || !a_device || !a_context || !a_target) {
-				if (g_wasActive) {
-					// 閉じた。押したままのキーや、残った入力を、次に開いたときに持ち越さない。
-					g_wasActive = false;
-					g_editing.store(false);
-					{
-						std::lock_guard l(g_lock);
-						g_inputs.clear();
-						std::fill(std::begin(g_keys), std::end(g_keys), false);
-					}
-					auto& io = ImGui::GetIO();
-					io.ClearEventsQueue();
-					io.ClearInputKeys();
-					io.ClearInputMouse();
-					if (io.IniFilename) ImGui::SaveIniSettingsToDisk(io.IniFilename);
-				}
-				if (active && g_failed) {
-					// 描けないのに入力だけを取ると、操作できなくなる。
-					g_menuOpen.store(false);
-					std::lock_guard l(g_lock);
-					for (auto& w : g_windows) w.handle.IsOpen.store(false);
-				}
-				return;
-			}
-			if (g_device && g_device != a_device) {
-				ImGui_ImplDX11_Shutdown();  // 装置が作り直された
-				g_device = nullptr;
-				g_failed = !ImGui_ImplDX11_Init(a_device, a_context);
-				if (!g_failed) g_device = a_device;
-			} else if (!g_device) {
-				g_failed = !Create(a_device, a_context);
-			}
-			if (g_failed) { g_log("MENU_FRAMEWORK=FAIL (cannot prepare the drawing)"); return; }
-
 			float width, height;
-			if (!Measure(a_target, width, height)) return;
+			a_wait = true;
+			if (!a_device || !a_context || !a_target || !Measure(a_target, width, height)) return "there is no render target";
+			if (!Prepare(a_device, a_context)) {
+				a_wait = false;
+				return "the drawing cannot be prepared";
+			}
 			auto& io = ImGui::GetIO();
 			if (height != g_height) {
 				ApplyStyle(height);
@@ -561,24 +620,89 @@ namespace skyshim::menuframework
 			const bool busy = io.WantTextInput || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 			ImGui::NewFrame();
 			if (!busy && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-				if (!g_menuOpen.exchange(false)) {
-					std::lock_guard l(g_lock);
-					for (auto& w : g_windows) w.handle.IsOpen.store(false);
-				}
+				if (!g_menuOpen.exchange(false)) CloseAll();
 			}
 			if (g_menuOpen.load()) DrawMenu();
-			std::vector<RenderFunction> windows;
+			static std::vector<RenderFunction> windows;
+			windows.clear();
 			{
 				std::lock_guard l(g_lock);
-				for (const auto& w : g_windows) if (w.handle.IsOpen.load()) windows.push_back(w.render);
+				for (const auto& w : g_windows) if (w.render && w.handle.IsOpen.load()) windows.push_back(w.render);
 			}
 			for (const auto render : windows) Call(render, "a plugin window");
+			// 裏方は、描けなくても知らせずに戻る。最後の命令(手前の描画の後の呼び出し)まで進んだかを見る。
+			static bool drawn;
+			drawn = false;
+			ImGui::GetForegroundDrawList()->AddCallback([](const ImDrawList*, const ImDrawCmd*) { drawn = true; }, nullptr);
 			ImGui::Render();
 			g_editing.store(io.WantTextInput);
+			{
+				const SavedStateForImGui saved(a_context);
+				a_context->OMSetRenderTargets(1, &a_target, nullptr);
+				ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+			}
+			if (!DropBrokenTextures()) return "a texture cannot be created";
+			if (drawn) return nullptr;
+			a_wait = SUCCEEDED(a_device->GetDeviceRemovedReason());
+			return a_wait ? "the drawing buffers cannot be written" : "the display device was lost";
+		}
 
-			const SavedState saved(a_context);
-			a_context->OMSetRenderTargets(1, &a_target, nullptr);
-			ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+		// 閉じた。押したままのキーや、残った入力を、次に開いたときに持ち越さない。
+		void EndSession()
+		{
+			if (!std::exchange(g_wasActive, false)) return;
+			g_editing.store(false);
+			{
+				std::lock_guard l(g_lock);
+				g_inputs.clear();
+				g_inputsLost = false;
+				std::fill(std::begin(g_keys), std::end(g_keys), false);
+			}
+			auto& io = ImGui::GetIO();
+			io.ClearEventsQueue();
+			io.ClearInputKeys();
+			io.ClearInputMouse();
+			if (io.IniFilename) ImGui::SaveIniSettingsToDisk(io.IniFilename);
+		}
+
+		// 描けないのに入力と時間を取り続けると、操作できなくなる。描けないときは、メニューを閉じて装置のものを捨て、間を置く。次に開いたときに作り直す。
+		// 同じ装置で kMaxFailures 回閉じたら、装置が作り直されるまで開かない(記録も、その回数で終わる)。閉じてから kRecovered 秒を過ぎても描けていれば、直ったとみなして数え直す。
+		void Render(ID3D11Device* a_device, ID3D11DeviceContext* a_context, ID3D11RenderTargetView* a_target, double a_seconds)
+		{
+			constexpr int        kMaxFailures = 5;
+			constexpr double     kPatience = 1.0;  // 描けないフレームが続いても、待つ秒数
+			constexpr double     kRecovered = 60.0;
+			static int           failures = 0;
+			static double        retryAt = 0.0, stuckSince = -1.0;
+			static ID3D11Device* failedDevice = nullptr;  // 比べるだけ
+			if (g_device && a_device && a_device != g_device) ReleaseDevice();  // 装置が作り直された。閉じていても、前の装置を持ち続けない
+			if (failures && a_device && a_device != failedDevice) {
+				failures = 0;
+				g_blocked.store(false);
+			} else if (g_blocked.load() && failures < kMaxFailures && a_seconds >= retryAt) {
+				g_blocked.store(false);
+			}
+			if (!IsActive()) {
+				stuckSince = -1.0;
+				return EndSession();
+			}
+			bool              wait = false;
+			const char* const problem = Draw(a_device, a_context, a_target, a_seconds, wait);
+			if (!problem) {
+				stuckSince = -1.0;
+				if (failures && a_seconds >= retryAt + kRecovered) failures = 0;
+				return;
+			}
+			if (stuckSince < 0.0) stuckSince = a_seconds;
+			if (wait && a_seconds - stuckSince < kPatience) return;
+			stuckSince = -1.0;
+			failedDevice = a_device;
+			retryAt = a_seconds + ++failures;
+			g_blocked.store(true);  // 先に止める(閉じる間に、プラグインが開き直しても、入力を取らない)
+			CloseAll();
+			ReleaseDevice();
+			EndSession();
+			g_log("MENU_FRAMEWORK warning: the menu was closed (%s; %d of %d%s)", problem, failures, kMaxFailures, failures < kMaxFailures ? "" : ", it stays off until the display device is created again");
 		}
 
 		void Configure(const HostSettings& a_settings)
@@ -606,17 +730,17 @@ extern "C"
 	// SDK の SKSEMenuFramework.h が使うもの(名前と引数は SDK と同じ)。
 	__declspec(dllexport) void AddSectionItem(const char* a_path, host::RenderFunction a_render)
 	{
-		if (!a_path) return;
-		if (a_render) host::AddItem(a_path, a_render);
-		else host::g_log("MENU_FRAMEWORK warning: %s is not shown (the plugin was built with another version of ImGui)", a_path);  // SDK のヘッダーが見つけた
+		if (!a_path || !a_render) return host::g_log("MENU_FRAMEWORK warning: %s has no function to draw it", a_path ? a_path : "an item");
+		if (host::Accept(a_render)) host::AddItem(a_path, a_render);
 	}
 
+	// 断ったときも、使えるもの(開かないウィンドウ)を返す。プラグインは、戻り値を確かめずに IsOpen を書く。
 	__declspec(dllexport) host::WindowInterface* AddWindow(host::RenderFunction a_render)
 	{
-		if (!a_render) return nullptr;
+		const bool      ok = a_render && host::Accept(a_render);
 		std::lock_guard l(host::g_lock);
 		auto&           window = host::g_windows.emplace_back();
-		window.render = a_render;
+		window.render = ok ? a_render : nullptr;
 		return &window.handle;
 	}
 

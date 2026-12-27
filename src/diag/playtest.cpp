@@ -418,7 +418,54 @@ namespace skyshim::diag
 			std::this_thread::sleep_for(8s);
 			tap(0x01);  // Esc
 			check("closed", false);
+
+			// 時間を止めるものが、ほかにもあるとき。止めた側が解除するまで止まったままで、解除した後に止まったままにならないか。
+			const auto time = [&](const char* a_when, bool a_open, bool a_frozen, bool a_paused) {
+				std::this_thread::sleep_for(500ms);
+				bool open = false, frozen = false, paused = false;
+				Main([&] { open = menuframework::IsActive(); frozen = RE::Main::GetSingleton()->freezeTime; paused = RE::UI::GetSingleton()->GameIsPaused(); });
+				g_log("PLAYTEST menu %s=%s (open=%d frozen=%d paused=%d)", a_when, open == a_open && frozen == a_frozen && paused == a_paused ? "PASS" : "FAIL", open, frozen, paused);
+			};
+			constexpr std::uint32_t kF1 = 0x3B;
+			tap(kF1);
+			Console("tfc 1");
+			time("free camera while open", true, true, false);
+			tap(kF1);
+			time("closed in free camera", false, true, false);
+			tap(kF1);
+			tap(kF1);
+			time("opened and closed in free camera", false, true, false);
+			tap(kF1);
+			Console("tfc");
+			time("free camera off while open", true, true, false);
+			tap(kF1);
+			time("closed after free camera", false, false, false);
+			const auto journal = [](bool a_show) {
+				Menu(RE::JournalMenu::MENU_NAME, a_show ? RE::UI_MESSAGE_TYPE::kShow : RE::UI_MESSAGE_TYPE::kHide);
+				if (!WaitFor(5.0, [a_show] { return Open(RE::JournalMenu::MENU_NAME) == a_show; })) g_log("PLAYTEST menu journal=FAIL (did not %s)", a_show ? "open" : "close");
+			};
+			tap(kF1);
+			journal(true);
+			time("journal while open", true, true, true);
+			tap(kF1);
+			time("closed in the journal", false, false, true);
+			tap(kF1);
+			journal(false);
+			time("journal closed while open", true, true, false);
+
+			// 開いたままのロード。
+			Main([] { RE::BGSSaveLoadManager::GetSingleton()->Save("SkyshimPlayTest"); });
+			std::this_thread::sleep_for(6s);
+			Main([] { RE::BGSSaveLoadManager::GetSingleton()->Load("SkyshimPlayTest", false); });
+			std::this_thread::sleep_for(3s);
+			const bool loaded = WaitFor(60.0, [] { const auto* p = RE::PlayerCharacter::GetSingleton(); return p && p->Is3DLoaded() && !Open(RE::LoadingMenu::MENU_NAME) && !Open(RE::FaderMenu::MENU_NAME); });
+			if (!loaded) g_log("PLAYTEST menu load=FAIL (the save was not loaded)");
+			check("open after loading", true);
+			tap(kF1);
+			check("closed after loading", false);
 			Main([] { static_cast<RE::BSTEventSource<RE::InputEvent*>*>(RE::BSInputDeviceManager::GetSingleton())->RemoveEventSink(&g_keys); });
+			tap(kF1);  // 開いたまま、ゲームを終わる
+			time("left open", true, true, false);
 		}
 
 		void Steps()

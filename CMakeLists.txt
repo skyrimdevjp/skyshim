@@ -127,7 +127,7 @@ set(IMGUI_DIR ${CMAKE_SOURCE_DIR}/third_party/imgui-amateras)
 add_library(skyshim_menuframework SHARED src/menuframework/host.cpp
 	${IMGUI_DIR}/imgui.cpp ${IMGUI_DIR}/imgui_draw.cpp ${IMGUI_DIR}/imgui_widgets.cpp ${IMGUI_DIR}/imgui_tables.cpp ${IMGUI_DIR}/imgui_demo.cpp
 	${IMGUI_DIR}/imgui_impl_dx11.cpp ${IMGUI_DIR}/imgui_impl_win32.cpp)
-target_include_directories(skyshim_menuframework PRIVATE src ${IMGUI_DIR})
+target_include_directories(skyshim_menuframework PRIVATE src sdk/menuframework/include ${IMGUI_DIR})
 target_compile_options(skyshim_menuframework PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 target_compile_definitions(skyshim_menuframework PRIVATE IMGUI_API=__declspec\(dllexport\) IMGUI_IMPL_API=)
 target_link_options(skyshim_menuframework PRIVATE /DEBUG /OPT:REF /OPT:ICF)
@@ -159,11 +159,20 @@ target_compile_options(menuframework_example PRIVATE /utf-8 /permissive- /W4)
 target_link_libraries(menuframework_example PRIVATE skyshim_menuframework)
 set_target_properties(menuframework_example PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/menuframework_example)
 
+# 試験用: 版は同じで、設定の違う ImGui でビルドしたプラグイン(登録を断ることを確かめる)。
+add_library(menuframework_incompatible SHARED ${MENU_SDK_SRC}/example/plugin.cpp)
+add_dependencies(menuframework_incompatible menuframework_sdk)
+target_include_directories(menuframework_incompatible PRIVATE ${MENU_SDK_OUT}/include)
+target_compile_options(menuframework_incompatible PRIVATE /utf-8 /permissive-)
+target_compile_definitions(menuframework_incompatible PRIVATE IMGUI_USE_WCHAR32)
+target_link_libraries(menuframework_incompatible PRIVATE skyshim_menuframework)
+set_target_properties(menuframework_incompatible PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/menuframework_incompatible)
+
 add_executable(menuframework_test tests/menuframework_test.cpp src/menuframework/menu_settings.cpp src/displaytweaks/settings.cpp src/plugins/plugin_win.cpp)
-add_dependencies(menuframework_test menuframework_sdk menuframework_example)
+add_dependencies(menuframework_test menuframework_sdk menuframework_example menuframework_incompatible)
 target_include_directories(menuframework_test PRIVATE src ${MENU_SDK_OUT}/include)
 target_compile_options(menuframework_test PRIVATE /utf-8 /permissive- /Zc:preprocessor)
-target_link_libraries(menuframework_test PRIVATE skyshim_menuframework d3d11 dxgi)
+target_link_libraries(menuframework_test PRIVATE skyshim_menuframework d3d11 dxgi d3dcompiler)
 
 add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
 	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp)

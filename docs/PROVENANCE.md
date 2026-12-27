@@ -147,7 +147,7 @@ Phase 0(基準の固定)の記録。何を基準にしたか、コードの出�
 
 | 参照元 | 場所 | 使い方 |
 |---|---|---|
-| SKSE Menu Framework SDK(Thiago Kaique、MIT) | `https://github.com/Thiago099/SKSE-Menu-Framework-SDK` のコミット `b09894e79e226809b76317bc967a5582a52d245a`。手元の `D:\work\skyrim_dev\git\SKSE-Menu-Framework-SDK` | `SKSEMenuFramework.h` を直して `sdk\menuframework\include` に入れた(変更点はファイルの先頭)。元のファイル、設定ファイル、ライセンス文は `third_party\SKSE-Menu-Framework-SDK-MIT`。SDK に本体のソースは無いので、本体(`src\menuframework`)は自作 |
+| SKSE Menu Framework SDK(Thiago Kaique、MIT) | `https://github.com/Thiago099/SKSE-Menu-Framework-SDK` のコミット `b09894e79e226809b76317bc967a5582a52d245a`。手元の `D:\work\skyrim_dev\git\SKSE-Menu-Framework-SDK` | `SKSEMenuFramework.h` を直して `sdk\menuframework\include` に入れた(変更点はファイルの先頭)。元のファイル、設定ファイル、ライセンス文は `third_party\SKSE-Menu-Framework-SDK-MIT`。SDK に本体のソースは無いので、本体(`src\menuframework`)は自作。同じフォルダの `SkyshimMenuAbi.h`(ImGui の形が合うかの確認)も自作 |
 | Dear ImGui 1.92.9(docking 版、Omar Cornut、MIT)の amateras の改造版 | `amateras\ext\imgui\src`(ユーザーの指示) | 変更せずに `third_party\imgui-amateras` へ写した(`cmp` で一致)。SHA-256 の先頭 16 桁: `imgui.h` 36638f3dfd9b2494、`imgui_internal.h` 6ad7b7c9f6963464、`imgui.cpp` d0aeea27a5d97247、`imgui_draw.cpp` 3ee3f9f1f4688a96、`imgui_widgets.cpp` 7c46128294e1d7a7、`imgui_tables.cpp` 37f54ee4ccec68a3、`imgui_impl_dx11.cpp` eb11494a65005e6b、`imgui_impl_win32.cpp` d6c08aaba8eae48d。`LICENSE.txt` は `E:\work\work_github\cimgui\imgui` のもの |
 | Font Awesome Free の `fa-solid-900.ttf`、`fa-regular-400.ttf`、`fa-brands-400.ttf`(SIL OFL 1.1) | 元の SDK が使うものと同じ名前のフォント。手元の SexLab++ の配布物から写した | `third_party\SKSE-Menu-Framework-SDK-MIT\fonts`。配布物の `Data\SKSE\Plugins\Fonts` に入れ、`FontAwesome-LICENSE.txt` を添える |
 | `SkyrimMenuFont.ttf` | 元の SDK の配布物 | 権利が分からないので、入れない。利用者が持っていれば使う |
