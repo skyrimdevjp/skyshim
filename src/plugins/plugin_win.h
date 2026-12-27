@@ -16,6 +16,9 @@ namespace skyshim::plugins::win
 	// 実行ファイルと同じフォルダの d3dx9_42.dll(SSE Engine Fixes の Part 2 などのプリローダー)が、読み込まれているか。
 	bool HasPreloaderDll();
 
+	// この DLL の取り込み表に、a_dll の名前があるか(大文字と小文字は区別しない)。DLL の中のコードは動かさない。読めなければ false。
+	bool ImportsDll(const std::wstring& a_path, const char* a_dll);
+
 	// 引数も戻り値も無い関数を、例外を捕まえて呼ぶ。戻り値: 1 = 完了、-1 = 例外。
 	int CallVoid(void* a_fn);
 

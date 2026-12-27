@@ -1140,3 +1140,41 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 - CSV の `main_cpu_ms` は、そのフレームでメインスレッドが使った CPU の時間(待つ間の空回りも含む)。`display_ms` は、フレームの始まりから画面に出るまで(分からないフレームは -1)。`SKYSHIM_RENDERPERF_SETTLE` は、測り始めるまでの秒数(既定 25)。
 - 普通のウィンドウでは、`iVSyncPresentInterval=0` でも約 60 FPS に張り付いた(この PC の場合)。外部の SSE Display Tweaks で `EnableVSync=false`、`EnableTearing=true`、`SwapEffect=flip_discard`、`FramerateLimit=0` にすると外れる。
 - ほかの重い処理が動いていると、フレームの時間が大きくばらつく。区間を短くして、交互に多く測る。
+
+### 10.29 SKSE Menu Framework の SDK の移植(SE 1.5.97、2026-12-28)
+
+SKSE プラグインの設定画面(Mod Control Panel)を、Skyshim が出す。使い方と、元の SDK から移すときの注意は `sdk\menuframework\README.md`。出所は `docs\PROVENANCE.md`。
+
+**作り**
+
+| もの | 場所 | 役目 |
+| :-- | :-- | :-- |
+| `skyshim_menuframework.dll` | `src\menuframework\host.cpp`、`third_party\imgui-amateras` | 画面を描く。ImGui の関数と、SDK の関数(`AddSectionItem` など)を公開する。ゲームにも CommonLib にも依存しない |
+| ゲームの側 | `src\menuframework\menuframework.cpp`(`skyshim.dll` の中) | 使うプラグインを探す、割り込み、入力の振り分け、時間の停止、ぼかし |
+| SDK | `sdk\menuframework` → ビルドすると `build-se\menuframework_sdk` | プラグインを作る人に渡すフォルダ |
+
+- プラグインと画面の側は、同じ ImGui を使わなければならない。元の SDK の `imgui.dll` は 1.90.7 で、1.92.9 とは構造体の配置も関数も違うので、DLL の名前を変えて、古いプラグインが間違ってつながらないようにした。
+- Skyshim は、プラグインを読み込む前に、`Data\SKSE\Plugins`(と `SKYSHIM_PLUGIN_DIR`)の DLL の取り込み表を調べる。`skyshim_menuframework.dll` を使うものが 1 つも無ければ、DLL も読み込まず、割り込みも入れない。
+- プリロード(`<名前>_preload.txt`)するプラグインは、この時点より前に読み込まれるので、この SDK を使えない(プリロードには失敗し、後の普通の読み込みで入る)。
+- 止める: ログのフォルダに `nomenuframework.txt`、または `SKYSHIM_NO_MENU_FRAMEWORK`。DLL は読み込むので、プラグインは動き、画面だけが出ない。AE(1.7.104)でも同じ扱い(割り込み先を確かめていない)。
+- ログは `MENU_FRAMEWORK=PASS`、`off`、`FAIL` と、開閉の行。ウィンドウの配置は、ログのフォルダの `menuframework_layout.ini`。
+
+**割り込み(1.5.97 の実行ファイルで命令を確かめた)**
+
+| 場所 | 元の呼び出し先 | 使い方 |
+| :-- | :-- | :-- |
+| 75461 +0x9 | 101780(引数 `ecx=1`) | 元の処理の後に描く。Present は同じ関数の +0x34 で、Display Tweaks が使う場所とは重ならない |
+| 67315 +0x7B | 67355(入力を配る) | メニューのものを列から抜いてから、元の処理を呼ぶ。列の並びは、呼んだ後に元に戻す |
+
+- 押したときに受け取った側が、離すまで受け取る(`input_filter.h`)。メニューを開く前から押していたキーは、離したことをゲームにも伝える。Esc で閉じた直後に、ゲームのメニューが開くことも無い。
+- ゲームは 67315 で、機器を読む → 配る → 列を空にする、の順に動く。フレームの合間に `BSInputEventQueue` へ足した入力は、この割り込みを通る(`SKYSHIM_PLAYTEST=menu` が使う)。
+- 描画の状態は `src\d3d11_saved_state.h` で保存して戻す(Display Tweaks の OSD と共用)。
+
+**試験**
+
+    build-se\b.bat menuframework_test
+    build-se\menuframework_test.exe third_party\SKSE-Menu-Framework-SDK-MIT\fonts <作業用のフォルダ> build-se\menuframework_example\menuframework_example.dll [画像の出力先] [見た目 0〜2]
+
+ゲームでの確認は、10.28 の隔離した試験で、`SKYSHIM_PLUGIN_DIR=build-se\menuframework_example`、`SKYSHIM_PLAYTEST=menu`。開く前、開いている間、閉じた後の、時間の停止とキーの行き先を `PLAYTEST menu <時点>=PASS` の行に書く。`1`(全部)には入らない。
+
+- ImGui の `ScaleAllSizes` は、1080p より小さい画面では、線の太さとマウスカーソルの大きさを 0 に切り捨てる(線とカーソルが消える)。`host.cpp` の `ApplyStyle` で 1 以上にしている。

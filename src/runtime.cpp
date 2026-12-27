@@ -18,6 +18,7 @@
 #include "bugfixes/bugfixes.h"
 #include "animqueuefix/animqueuefix.h"
 #include "displaytweaks/displaytweaks.h"
+#include "menuframework/menuframework.h"
 #include "renderperf/renderperf.h"
 #include "user_dir.h"
 #if defined(SKYSHIM_ENGINE_FIXES)
@@ -467,6 +468,28 @@ namespace
 #endif
 	}
 
+	// SKSE Menu Framework の SDK で作ったプラグインの設定画面(src/menuframework。1.5.97 だけ)。使うプラグインが無ければ、何もしない。
+	// 止める方法: ログのフォルダに nomenuframework.txt を置くか、環境変数 SKYSHIM_NO_MENU_FRAMEWORK を設定する(プラグインは動き、画面だけが出ない)。
+	void InstallMenuFramework(const std::filesystem::path& gameDir)
+	{
+		if (PluginsDisabled()) return;
+		std::error_code ec;
+		const bool off = (!g_logDir.empty() && std::filesystem::exists(g_logDir / L"nomenuframework.txt", ec)) || GetEnvironmentVariableW(L"SKYSHIM_NO_MENU_FRAMEWORK", nullptr, 0) != 0;
+		std::vector<std::filesystem::path> dirs{ gameDir / L"Data" / L"SKSE" / L"Plugins" };
+		wchar_t extra[MAX_PATH]{};
+		if (GetEnvironmentVariableW(L"SKYSHIM_PLUGIN_DIR", extra, MAX_PATH)) dirs.emplace_back(extra);
+		auto result = skyshim::menuframework::Result::kOff;
+		try {
+			result = skyshim::menuframework::Install(&Log, g_logDir, dirs, !off);
+		} catch (...) {
+			Log("MENU_FRAMEWORK=off (exception while preparing)");
+		}
+		if (result == skyshim::menuframework::Result::kCorrupted) {
+			Log("STOP: MENU_FRAMEWORK cannot restore the game code - terminating the process");
+			TerminateProcess(GetCurrentProcess(), 1);
+		}
+	}
+
 	void LoadPlugins(const Ver& v, const std::filesystem::path& gameDir)
 	{
 		const bool loadDlls = !PluginsDisabled();
@@ -537,6 +560,7 @@ namespace
 		InstallDisplayTweaks();
 		InstallActorLimitFix();  // 内蔵のプラグインは、登録の順に読み込む(DLL の名前の順と同じにしておく)
 		InstallScrambledBugs();
+		InstallMenuFramework(gameDir);  // プラグインより先(プラグインが取り込む DLL を、先に読み込む)
 		LoadPlugins(v, gameDir);
 		if (skyshim::engine::Diag()) skyshim::bugfixes::DumpState(&Log);  // 書き換え先の命令列(内蔵のものと、外部の DLL のものの見比べ用)
 		// クラッシュの記録(crash-<日時>.log)。プラグインのあとに登録し、プラグインが登録した受け口があれば、そちらにも渡す。

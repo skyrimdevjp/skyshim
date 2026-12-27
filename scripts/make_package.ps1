@@ -63,6 +63,9 @@ $builtInPo3Tweaks = ($Edition -eq 'SE')
 if ($builtInPo3Tweaks) { $skyshim += CopyTo (Join-Path $build 'po3_Tweaks.dll') (Join-Path $dst 'Skyshim') }
 # 内蔵の Scrambled Bugs と Actor Limit Fix(KernalsEgg)は skyshim_kernalsegg.dll に入っている(問題 61)。skyshim.dll と同じフォルダに置く。SE 用だけ。
 if ($Edition -eq 'SE') { $skyshim += CopyTo (Join-Path $build 'skyshim_kernalsegg.dll') (Join-Path $dst 'Skyshim') }
+# SKSE Menu Framework の SDK で作ったプラグインの設定画面(src\menuframework)。AE 用でも、プラグインを読み込めるように DLL は入れる(画面は出ない)。
+$menuFramework = ($Edition -eq 'SE')
+$skyshim += CopyTo (Join-Path $build 'skyshim_menuframework.dll') (Join-Path $dst 'Skyshim')
 $pex = Get-ChildItem (Need (Join-Path $build 'Scripts')) -Filter *.pex
 if ($pex.Count -lt 32) { throw ".pex が 32 個ない($($pex.Count) 個)。scripts\build_pex.ps1 で作る(docs\BUILD.md の 8 章)" }
 New-Item -ItemType Directory -Force (Join-Path $dst 'Data\Scripts') | Out-Null
@@ -93,6 +96,11 @@ if ($builtInScrambledBugs) { $plugins += CopyTo (Join-Path $repo 'src\scrambledb
 # 内蔵の Actor Limit Fix の設定ファイル(作者のリポジトリの 1183d0b のもの。src\actorlimitfix に写してある)。SE 用だけ。
 $builtInActorLimitFix = ($Edition -eq 'SE')
 if ($builtInActorLimitFix) { $plugins += CopyTo (Join-Path $repo 'src\actorlimitfix\ActorLimitFix.json') $plugDir }
+if ($menuFramework) {
+    $menuSource = Join-Path $repo 'third_party\SKSE-Menu-Framework-SDK-MIT'
+    $plugins += CopyTo (Join-Path $repo 'sdk\menuframework\SkyshimMenuFramework.ini') $plugDir
+    foreach ($f in 'fa-solid-900.ttf', 'fa-regular-400.ttf', 'fa-brands-400.ttf') { $plugins += CopyTo (Join-Path $menuSource "fonts\$f") (Join-Path $plugDir 'Fonts') }
+}
 if ($WithCrashLogger) { foreach ($f in 'CrashLogger.dll', 'msdia140.dll') { $plugins += CopyTo (Join-Path $CrashLoggerDir $f) $plugDir } }
 # 内蔵の SSE Display Tweaks は SE 用だけ(AE 用の DLL では、頼まれても off)。既定で有効かは、runtime.cpp の値に合わせる。
 $builtInDisplayTweaks = ($Edition -eq 'SE')
@@ -106,6 +114,9 @@ $lic = Join-Path $dst 'licenses'
 New-Item -ItemType Directory -Force $lic | Out-Null
 if ($builtInEngineFixes) { Copy-Item (Need (Join-Path $repo 'src\enginefixes\LICENSE')) (Join-Path $lic 'EngineFixes-LICENSE.txt') }
 if ($builtInPo3Tweaks) { Copy-Item (Need (Join-Path $repo 'src\po3tweaks\LICENSE')) (Join-Path $lic 'po3Tweaks-LICENSE.txt') }
+Copy-Item (Need (Join-Path $repo 'third_party\imgui-amateras\LICENSE.txt')) (Join-Path $lic 'DearImGui-LICENSE.txt')
+Copy-Item (Need (Join-Path $repo 'third_party\SKSE-Menu-Framework-SDK-MIT\LICENSE')) (Join-Path $lic 'SKSE-Menu-Framework-SDK-LICENSE.txt')
+if ($menuFramework) { Copy-Item (Need (Join-Path $menuSource 'fonts\FontAwesome-LICENSE.txt')) (Join-Path $lic 'FontAwesome-LICENSE.txt') }
 # skyshim.dll に静的に入っているライブラリ(vcpkg)の著作権表示。
 $thirdParty = @()
 foreach ($d in Get-ChildItem (Need (Join-Path $build 'vcpkg_installed\x64-windows-static-md\share')) -Directory) {
@@ -178,6 +189,12 @@ if ($builtInEngineFixes) {
 } else {
     $lines += '  クラッシュの記録(Crash Logger に当たるもの)は、skyshim.dll が書きます。SSE Engine Fixes の内蔵は、1.5.97 用だけです(この版には入っていません)。'
 }
+if ($menuFramework) {
+    $lines += '  Skyshim\skyshim_menuframework.dll は、MOD の設定画面を出します。Skyshim のメニューの SDK で作られた MOD が使います。skyshim.dll と同じフォルダに置いてください(SKSE プラグインではありません)。'
+    $lines += '  SKSE Menu Framework(SKSEMenuFramework.dll)用に作られた MOD は、そのままでは使えません。MOD の側を、Skyshim の SDK でビルドし直す必要があります。'
+} else {
+    $lines += '  Skyshim\skyshim_menuframework.dll は、Skyshim のメニューの SDK で作られた MOD を読み込むためのものです。この版では、設定画面は出ません。skyshim.dll と同じフォルダに置いてください。'
+}
 $lines += ''
 $lines += 'Data\Scripts\'
 $lines += ('  Skyshim 用の Papyrus スクリプト {0} 個(SKSE のスクリプトの代わり)。' -f $pex.Count)
@@ -198,6 +215,12 @@ if ($builtInEngineFixes) {
     if ($builtInScrambledBugs) { $lines += '  Scrambled Bugs(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)' }
     if ($builtInActorLimitFix) { $lines += '  Actor Limit Fix(作者: KernalsEgg。skyshim.dll に内蔵) 作者の許可を得て取り込んだもの(公開のライセンスの表示は無い)' }
 }
+if ($menuFramework) {
+    $lines += '  SkyshimMenuFramework.ini は、MOD の設定画面の設定ファイル(開くキー、見た目、文字の大きさなど)。Fonts\ は、設定画面のアイコンの文字。'
+    $lines += '  Font Awesome Free(Fonts\ のフォント)  SIL Open Font License 1.1  licenses\FontAwesome-LICENSE.txt'
+}
+$lines += '  SKSE Menu Framework SDK(作者: Thiago Kaique。API を移植) MIT ライセンス licenses\SKSE-Menu-Framework-SDK-LICENSE.txt'
+$lines += '  Dear ImGui(作者: Omar Cornut。skyshim_menuframework.dll に内蔵) MIT ライセンス licenses\DearImGui-LICENSE.txt'
 if ($WithCrashLogger) { $lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt' }
 $lines += '  SSE Display Tweaks(作者: SlavicPotato) MIT ライセンス licenses\SSEDisplayTweaks-LICENSE.txt'
 $lines += '  Skyshim が使う CommonLibSSE-NG       MIT ライセンス      licenses\CommonLibSSE-NG-LICENSE.txt'
@@ -254,6 +277,10 @@ if ($builtInEngineFixes) {
 if ($builtInPo3Tweaks) {
     $lines += '  - 内蔵の powerofthree''s Tweaks: skyshim.log に PO3_TWEAKS=PASS が出る。入れた修正は Skyshim のログのフォルダの po3_Tweaks.log。'
     $lines += '      止めたいときは、Skyshim のログのフォルダに nopo3tweaks.txt(中身は空)を置く(そのときは、po3_Tweaks.dll があれば、それが読み込まれる)。'
+}
+if ($menuFramework) {
+    $lines += '  - MOD の設定画面: 対応する MOD を入れると、F1 で開く(Esc で閉じる)。対応する MOD が無ければ、何もしない。skyshim.log に MENU_FRAMEWORK=PASS か off(理由つき)が出る。'
+    $lines += '      止めたいときは、Skyshim のログのフォルダに nomenuframework.txt(中身は空)を置く(MOD は動き、設定画面だけが出ない)。'
 }
 if ($builtInDisplayTweaks) {
     $lines += '  - SSE Display Tweaks: 外部の SSEDisplayTweaks.dll と、skyshim.dll の中の内蔵版があり、どちらか片方だけが動く。設定はどちらも SSEDisplayTweaks.ini(と SSEDisplayTweaks_custom.ini)。'
