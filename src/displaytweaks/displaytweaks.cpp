@@ -6,6 +6,7 @@
 //   - 文字列の表の準備(35548 +0xA32)の割り込みを無くした。メニューは名前で見分ける。
 //   - 作成に失敗したら元の設定でもう 1 回試す。装置が失われたとき、ほかの DLL が割り込みを替えたときは、元の動作に戻る(休止)。
 //   - tearing の付いた表示が断られたら(排他の全画面への切り替えなど)、その表示だけ tearing 無しでやり直す。
+//   - 元の WNDPROC は、ウィンドウごとに持つ(window_hook.cpp)。画面の作成の状態は、成功したときだけ替える(swap_chain.h)。
 #include "displaytweaks.h"
 
 #include "frame_limiter.h"
@@ -23,6 +24,10 @@
 #include <d3d11.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+
+// Windows.h を使うもの(CommonLib の後に置く)。
+#include "swap_chain.h"
+#include "window_hook.h"
 
 #include <atomic>
 #include <cstddef>
@@ -54,14 +59,16 @@ namespace skyshim::displaytweaks
 		CreateWindowExA_t* g_createWindow = nullptr;   // ゲームの取り込み表の中の場所。呼ぶたびに読む(ほかの DLL が替えていれば、そちらを通る)
 		GetClientRect_t*   g_getClientRect = nullptr;
 
-		// 休止: 割り込みは残したまま、ゲームの元の処理と同じ動作をする。戻ることは無い。
+		// 休止: 割り込みは残したまま、ゲームの元の処理と同じ動作をする。有効に戻ることは無い。
+		//   元に戻る: 表示の間隔と flags、フレーム制限、画面モードの変更(ResizeTarget)、カーソルの固定、最小化、bLockFramerate、iFPSClamp、固定した物理の時間。
+		//   次の起動まで残る: 作った画面の形式と flags、引き伸ばしたウィンドウと、それに合わせた ResizeBuffers と GetClientRect の値、
+		//   ウィンドウの位置、起動のときに決まる定数。どれも、作った画面と一致していないと失敗や表示のずれになるので、変えない。
 		std::atomic<bool> g_passive{ false };
 
 		// 表示(表示のスレッドだけが使う。作成のときの初期化を除く)
 		FrameLimiter      g_limiter;
 		MenuLimits        g_menuLimits;
 		bool              g_limiterOn = false;
-		bool              g_tearing = false;           // 画面を tearing 可で作った
 		std::int64_t      g_gameLimitUs = 0;
 		std::int64_t      g_frequency = 10000000;
 		int               g_skipTearing = 0;           // この回数の表示の間、tearing を付けない
@@ -69,16 +76,13 @@ namespace skyshim::displaytweaks
 		std::atomic<int>  g_loadState{ 0 };            // 1 = ロードか新規開始の直後
 		SRWLOCK           g_menuLock = SRWLOCK_INIT;
 
-		// 画面を作ったときの値。画面の大きさを直すときに使う(休止の間も使う。作ったときの flags を渡さないと失敗する)。
-		struct { UINT width{ 0 }, height{ 0 }, flags{ DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH }; } g_buffers;
-		DXGI_MODE_DESC g_mode{};
-		bool           g_modeKnown = false;
+		Screen            g_screen;                    // 実際に作れた画面
 
 		// ウィンドウ
-		WNDPROC g_wndProc = nullptr;
-		HWND    g_upscaleWindow = nullptr;
-		bool    g_upscaled = false;
-		RECT    g_upscaleRect{};
+		std::atomic<HWND> g_upscaleWindow{ nullptr };  // 引き伸ばして表示しているウィンドウ。g_upscaleRect を書いた後に入れる
+		bool              g_upscaled = false;          // 最後に作ったウィンドウを引き伸ばした(画面を作るまでの受け渡し)
+		RECT              g_upscaleRect{};
+		std::atomic<bool> g_cursorLocked{ false };     // こちらがカーソルを固定した
 
 		// 替えたゲームの設定の、元の値(休止のときに戻す)
 		RE::Setting* g_lockFramerate = nullptr;
@@ -87,7 +91,7 @@ namespace skyshim::displaytweaks
 		std::int32_t g_oldFpsClamp = 0;
 
 		// 試験用の失敗(環境変数 SKYSHIM_DISPLAY_TWEAKS_TEST)。write = 途中の書き込み、corrupt = 書き込みと、元に戻す書き込み、
-		// device = 1 回目の装置の作成、passive = メインメニューで休止。
+		// device = 1 回目の装置の作成、device2 = 2 回とも、passive = メインメニューで休止、lost = メインメニューの後の表示で装置が失われたことにする。
 		// rate = 1 秒ごとに、表示の回数、制限、Present と待ちにかかった時間を記録する(CountFrame)。
 		bool TestMode(const char* a_what)
 		{
@@ -102,9 +106,15 @@ namespace skyshim::displaytweaks
 			return t.QuadPart;
 		}
 
+		void UnlockCursor()
+		{
+			if (g_cursorLocked.exchange(false)) ClipCursor(nullptr);
+		}
+
 		void GoPassive(const char* a_reason)
 		{
 			if (g_passive.exchange(true)) return;
+			UnlockCursor();
 			if (g_lockFramerate) g_lockFramerate->data.b = g_oldLockFramerate;
 			if (g_fpsClamp) g_fpsClamp->data.i = g_oldFpsClamp;
 			g_log("DISPLAY_TWEAKS=passive (%s); the game's own presentation is used", a_reason);
@@ -114,6 +124,7 @@ namespace skyshim::displaytweaks
 		struct Rate { std::int64_t start{ 0 }, waited{ 0 }, presented{ 0 }; int frames{ 0 }; };
 		Rate g_rate;
 		bool g_testRate = false;
+		std::atomic<bool> g_testLost{ false };
 
 		void CountFrame(std::int64_t a_limitUs, UINT a_interval, UINT a_flags)
 		{
@@ -138,9 +149,16 @@ namespace skyshim::displaytweaks
 		}
 
 		// 自分が書いた場所を読み返す。毎フレームは行わない。
+		std::size_t g_displaySites = 0;
 		void Check(const char* a_when)
 		{
-			if (g_patches.state() == hooks::State::kApplied && !g_passive.load() && !g_patches.StillOurs(g_log)) GoPassive(a_when);
+			if (g_patches.state() != hooks::State::kApplied || g_passive.load()) return;
+			if (!g_patches.StillOurs(g_log, 0, g_displaySites)) GoPassive(a_when);
+		}
+
+		bool IsDeviceLost(HRESULT a_result)
+		{
+			return a_result == DXGI_ERROR_DEVICE_REMOVED || a_result == DXGI_ERROR_DEVICE_RESET || a_result == DXGI_ERROR_DEVICE_HUNG || a_result == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
 		}
 
 		// ---- 表示 ----
@@ -165,7 +183,7 @@ namespace skyshim::displaytweaks
 				}
 				if (limit > 0 && s.limitMode == 0) WaitLimit(limit);
 			}
-			UINT flags = interval == 0 && g_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+			UINT flags = interval == 0 && g_screen.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
 			if (flags && g_skipTearing > 0) { --g_skipTearing; flags = 0; }
 			const auto begin = g_testRate ? Ticks() : 0;
 			HRESULT hr = a_swapChain->Present(interval, flags);
@@ -174,7 +192,9 @@ namespace skyshim::displaytweaks
 				hr = a_swapChain->Present(interval, 0);
 				if (SUCCEEDED(hr)) g_skipTearing = 120;
 			}
-			if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+			if (g_testLost.load(std::memory_order_relaxed)) hr = DXGI_ERROR_DEVICE_REMOVED;
+			if (IsDeviceLost(hr)) {
+				// 失敗はそのままゲームへ返す(作り直しはしない。ゲームにも、作り直す処理は無い)。
 				char reason[64];
 				sprintf_s(reason, "Present returned 0x%08lX", static_cast<unsigned long>(hr));
 				GoPassive(reason);
@@ -188,16 +208,18 @@ namespace skyshim::displaytweaks
 		// 75453 +0x217: 画面の大きさを直す。元の命令は ResizeBuffers(0, 0, 0, UNKNOWN, ALLOW_MODE_SWITCH)。
 		HRESULT ResizeBuffersHook(IDXGISwapChain* a_swapChain)
 		{
-			const HRESULT hr = a_swapChain->ResizeBuffers(0, g_buffers.width, g_buffers.height, DXGI_FORMAT_UNKNOWN, g_buffers.flags);
-			if (FAILED(hr)) g_log("DISPLAY_TWEAKS ResizeBuffers(%ux%u, flags 0x%X) returned 0x%08lX", g_buffers.width, g_buffers.height, g_buffers.flags, static_cast<unsigned long>(hr));
+			// 休止の間も、作ったときの値を渡す(flags が違うと失敗し、大きさが違うと引き伸ばしが崩れる)。
+			const Screen& s = g_screen;
+			const UINT    flags = s.valid ? s.flags : DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH;
+			const HRESULT hr = a_swapChain->ResizeBuffers(0, s.width, s.height, DXGI_FORMAT_UNKNOWN, flags);
+			if (FAILED(hr)) g_log("DISPLAY_TWEAKS ResizeBuffers(%ux%u, flags 0x%X) returned 0x%08lX", s.width, s.height, flags, static_cast<unsigned long>(hr));
 			return hr;
 		}
 
-		// 75454 +0x10A(全画面のときだけ): 作ったときの表示モードに合わせる。元の命令は、ウィンドウの大きさから作ったモードを渡す。
-		HRESULT ResizeTargetHook(IDXGISwapChain* a_swapChain)
+		// 75454 +0x10F(全画面のときだけ): 作ったときの表示モードに合わせる。a_mode は、ゲームがウィンドウの大きさから作ったモード。
+		HRESULT ResizeTargetHook(IDXGISwapChain* a_swapChain, const DXGI_MODE_DESC* a_mode)
 		{
-			if (!g_modeKnown) return S_OK;
-			return a_swapChain->ResizeTarget(&g_mode);
+			return a_swapChain->ResizeTarget(g_screen.valid && !g_passive.load(std::memory_order_relaxed) ? &g_screen.mode : a_mode);
 		}
 
 		struct Capabilities { bool flipDiscard{ false }, flipSequential{ false }, tearing{ false }; };
@@ -259,7 +281,7 @@ namespace skyshim::displaytweaks
 			const bool flip = IsFlip(a_desc.SwapEffect);
 			if (windowed) {
 				if (s.tearing && flip && (!s.vsync || g_limiterOn)) {
-					if (caps.tearing) { a_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING; g_tearing = true; }
+					if (caps.tearing) a_desc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 					else g_log("DISPLAY_TWEAKS tearing is not supported");
 				}
 			} else if (s.scalingMode >= 0) {
@@ -275,45 +297,39 @@ namespace skyshim::displaytweaks
 			}
 		}
 
-		void Remember(const DXGI_SWAP_CHAIN_DESC& a_desc)
-		{
-			if (g_upscaled) { g_buffers.width = a_desc.BufferDesc.Width; g_buffers.height = a_desc.BufferDesc.Height; }
-			g_buffers.flags = a_desc.Flags;
-			g_mode = a_desc.BufferDesc;
-			if (!a_desc.Windowed) g_mode.Format = DXGI_FORMAT_UNKNOWN;
-			g_modeKnown = true;
-		}
-
 		HRESULT WINAPI CreateDeviceHook(IDXGIAdapter* a_adapter, D3D_DRIVER_TYPE a_type, HMODULE a_software, UINT a_flags, const D3D_FEATURE_LEVEL* a_levels, UINT a_levelCount, UINT a_sdk,
 			const DXGI_SWAP_CHAIN_DESC* a_desc, IDXGISwapChain** a_swapChain, ID3D11Device** a_device, D3D_FEATURE_LEVEL* a_level, ID3D11DeviceContext** a_context)
 		{
 			const auto original = reinterpret_cast<PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN>(g_createDevice);
-			if (!a_desc || g_passive.load()) return original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, a_desc, a_swapChain, a_device, a_level, a_context);
+			if (!a_desc) return original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, a_desc, a_swapChain, a_device, a_level, a_context);
 
 			// 元と同じく、呼び出し側の構造体を書き換える(ゲームは、作った後にもこの値を読む)。
-			auto&      desc = const_cast<DXGI_SWAP_CHAIN_DESC&>(*a_desc);
-			const auto before = desc;
-			ApplyTo(desc, a_adapter);
-			const auto& rate = desc.BufferDesc.RefreshRate;
-			g_log("DISPLAY_TWEAKS swap chain %ux%u@%u windowed=%d effect=%s buffers=%u flags=0x%X vsync=%u tearing=%d", desc.BufferDesc.Width, desc.BufferDesc.Height,
-				rate.Denominator ? rate.Numerator / rate.Denominator : 0, desc.Windowed, EffectName(desc.SwapEffect), desc.BufferCount, desc.Flags,
-				g_settings.vsync ? g_settings.vsyncInterval : 0, g_tearing ? 1 : 0);
-			if (!desc.Windowed && IsFlip(desc.SwapEffect)) g_log("DISPLAY_TWEAKS warning: a flip model in exclusive fullscreen may cause issues");
+			auto& desc = const_cast<DXGI_SWAP_CHAIN_DESC&>(*a_desc);
+			auto  wanted = desc;
+			if (!g_passive.load()) ApplyTo(wanted, a_adapter);
+			const auto& rate = wanted.BufferDesc.RefreshRate;
+			g_log("DISPLAY_TWEAKS swap chain %ux%u@%u windowed=%d effect=%s buffers=%u flags=0x%X vsync=%u tearing=%d", wanted.BufferDesc.Width, wanted.BufferDesc.Height,
+				rate.Denominator ? rate.Numerator / rate.Denominator : 0, wanted.Windowed, EffectName(wanted.SwapEffect), wanted.BufferCount, wanted.Flags,
+				g_settings.vsync ? g_settings.vsyncInterval : 0, wanted.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING ? 1 : 0);
+			if (!wanted.Windowed && IsFlip(wanted.SwapEffect)) g_log("DISPLAY_TWEAKS warning: a flip model in exclusive fullscreen may cause issues");
 
-			HRESULT hr = TestMode("device") ? DXGI_ERROR_UNSUPPORTED : original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, a_desc, a_swapChain, a_device, a_level, a_context);
-			if (FAILED(hr) && std::memcmp(&desc, &before, sizeof(desc)) != 0) {
-				g_log("DISPLAY_TWEAKS creating the device failed (0x%08lX), retrying with the game's own settings", static_cast<unsigned long>(hr));
-				desc = before;
-				g_tearing = false;
-				hr = original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, a_desc, a_swapChain, a_device, a_level, a_context);
+			int     failures = TestMode("device2") ? 2 : TestMode("device") ? 1 : 0;
+			HRESULT first = S_OK, hr = S_OK;
+			const auto outcome = CreateScreen(desc, wanted, g_upscaled, g_screen, first, hr, [&](const DXGI_SWAP_CHAIN_DESC& a_try) {
+				if (failures > 0) { --failures; return static_cast<HRESULT>(DXGI_ERROR_UNSUPPORTED); }
+				return original(a_adapter, a_type, a_software, a_flags, a_levels, a_levelCount, a_sdk, &a_try, a_swapChain, a_device, a_level, a_context);
+			});
+			if (outcome == Created::kFallback) g_log("DISPLAY_TWEAKS creating the device failed (0x%08lX); created with the game's own settings", static_cast<unsigned long>(first));
+			if (outcome == Created::kFailed) {
+				g_log("DISPLAY_TWEAKS creating the device failed (0x%08lX, then 0x%08lX with the game's own settings)", static_cast<unsigned long>(first), static_cast<unsigned long>(hr));
+				return hr;
 			}
-			Remember(desc);
+			g_skipTearing = 0;
 			if (g_upscaled && desc.Windowed) {
 				g_upscaleRect = { 0, 0, static_cast<LONG>(desc.BufferDesc.Width), static_cast<LONG>(desc.BufferDesc.Height) };
-				g_upscaleWindow = desc.OutputWindow;
+				g_upscaleWindow.store(desc.OutputWindow, std::memory_order_release);
 			}
-			if (FAILED(hr)) g_log("DISPLAY_TWEAKS D3D11CreateDeviceAndSwapChain returned 0x%08lX", static_cast<unsigned long>(hr));
-			else Check("a hook was changed before the device was created");
+			Check("a hook was changed before the device was created");
 			return hr;
 		}
 
@@ -322,12 +338,22 @@ namespace skyshim::displaytweaks
 		void LockCursorTo(HWND a_window)
 		{
 			RECT rect;
-			if (GetWindowRect(a_window, &rect)) ClipCursor(&rect);
+			if (!GetWindowRect(a_window, &rect) || !ClipCursor(&rect)) return;
+			g_cursorLocked.store(true);
+			if (g_passive.load()) UnlockCursor();  // 固定している間に、表示のスレッドが休止に入った
 		}
 
-		LRESULT CALLBACK WndProcHook(HWND a_window, UINT a_message, WPARAM a_w, LPARAM a_l)
+		// ゲームの処理が終わった後に呼ばれる(window_hook.cpp)。
+		void OnWindowMessage(HWND a_window, UINT a_message, WPARAM a_w, LPARAM)
 		{
-			const LRESULT result = CallWindowProcA(g_wndProc, a_window, a_message, a_w, a_l);
+			if (a_message == WM_NCDESTROY) {
+				// 同じ番号のウィンドウが後で作られても、古い大きさを返さない。
+				HWND expected = a_window;
+				g_upscaleWindow.compare_exchange_strong(expected, nullptr);
+				UnlockCursor();
+				return;
+			}
+			if (g_passive.load(std::memory_order_relaxed)) return;
 			if (g_settings.lockCursor) {
 				switch (a_message) {
 				case WM_SETFOCUS:
@@ -337,16 +363,15 @@ namespace skyshim::displaytweaks
 					break;
 				case WM_ACTIVATE:
 					if (LOWORD(a_w) == WA_ACTIVE && !HIWORD(a_w) && GetFocus() == a_window) LockCursorTo(a_window);
-					else if (LOWORD(a_w) == WA_INACTIVE) ClipCursor(nullptr);
+					else if (LOWORD(a_w) == WA_INACTIVE) UnlockCursor();
 					break;
 				case WM_KILLFOCUS:
 				case WM_DESTROY:
-					ClipCursor(nullptr);
+					UnlockCursor();
 					break;
 				}
 			}
 			if (g_settings.forceMinimize && a_message == WM_KILLFOCUS) ShowWindow(a_window, SW_MINIMIZE);
-			return result;
 		}
 
 		bool MonitorOf(HWND a_window, bool a_primary, RECT& a_rect)
@@ -376,14 +401,19 @@ namespace skyshim::displaytweaks
 		HWND WINAPI CreateWindowHook(DWORD a_exStyle, LPCSTR a_class, LPCSTR a_name, DWORD a_style, int a_x, int a_y, int a_width, int a_height, HWND a_parent, HMENU a_menu, HINSTANCE a_instance, LPVOID a_param)
 		{
 			const HWND window = (*g_createWindow)(a_exStyle, a_class, a_name, a_style, a_x, a_y, a_width, a_height, a_parent, a_menu, a_instance, a_param);
-			if (!window || g_passive.load()) return window;
+			if (!window) return window;
+			g_upscaled = false;
+			if (g_passive.load()) return window;
 			const auto& s = g_settings;
-			if (s.lockCursor || s.forceMinimize) {
-				g_wndProc = reinterpret_cast<WNDPROC>(GetWindowLongPtrA(window, GWLP_WNDPROC));  // 差し替えた直後のメッセージに備えて、先に入れておく
-				if (!g_wndProc || !SetWindowLongPtrA(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WndProcHook))) g_log("DISPLAY_TWEAKS the window messages cannot be hooked (error %lu)", GetLastError());
+			bool        attached = false;
+			if (s.lockCursor || s.forceMinimize || s.upscale) {
+				const char* error = nullptr;
+				attached = AttachWindow(window, &OnWindowMessage, error);
+				if (!attached) g_log("DISPLAY_TWEAKS the window messages cannot be hooked (%s, error %lu)", error, GetLastError());
 			}
 			RECT monitor{};
-			if (s.upscale && MonitorOf(window, s.upscalePrimaryMonitor, monitor)) {
+			// 破棄を見届けられないウィンドウは、引き伸ばさない(古い大きさを返し続けるおそれがある)。
+			if (s.upscale && attached && MonitorOf(window, s.upscalePrimaryMonitor, monitor)) {
 				const auto* const x = FindSetting("iLocation X:Display");
 				const auto* const y = FindSetting("iLocation Y:Display");
 				const int nx = monitor.left + (x && y ? x->data.i : 0), ny = monitor.top + (x && y ? y->data.i : 0);
@@ -404,7 +434,7 @@ namespace skyshim::displaytweaks
 		// 引き伸ばしたウィンドウの大きさとして、ゲームの解像度を返す(マウスの位置などの計算に使われる)。
 		BOOL WINAPI ClientRectHook(HWND a_window, LPRECT a_rect)
 		{
-			if (g_upscaleWindow && a_window == g_upscaleWindow && a_rect) { *a_rect = g_upscaleRect; return TRUE; }
+			if (a_window && a_rect && a_window == g_upscaleWindow.load(std::memory_order_acquire)) { *a_rect = g_upscaleRect; return TRUE; }
 			return (*g_getClientRect)(a_window, a_rect);
 		}
 
@@ -481,7 +511,7 @@ namespace skyshim::displaytweaks
 		constexpr std::uint8_t kNoResizeBuffersNew[] = { 0xE9, 0x89, 0x02, 0x00, 0x00, 0x90 };
 		constexpr std::uint8_t kNoResizeTarget[] = { 0x0F, 0x84, 0x42, 0x01, 0x00, 0x00 };
 		constexpr std::uint8_t kNoResizeTargetNew[] = { 0xE9, 0x43, 0x01, 0x00, 0x00, 0x90 };
-		constexpr std::uint8_t kResizeTarget[] = { 0x48, 0x8D, 0x54, 0x24, 0x50, 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x70 };
+		constexpr std::uint8_t kResizeTarget[] = { 0x48, 0x8B, 0x01, 0xFF, 0x50, 0x70 };  // mov rax,[rcx] / call [rax+70h]
 		constexpr std::uint8_t kCreateWindow[] = { 0xFF, 0x15, 0x9F, 0x77, 0x79, 0x00 };
 		constexpr std::uint8_t kClientRect[] = { 0xFF, 0x15, 0xE8, 0xF4, 0x79, 0x00 };
 		constexpr std::uint8_t kLatency[] = { 0x02, 0x00, 0x00, 0x00 };
@@ -513,7 +543,7 @@ namespace skyshim::displaytweaks
 			p.AddCall("create device", at(75589, 0x2E3), at(102631), &CreateDeviceHook, &g_createDevice);
 			p.AddInlineCall("resize buffers", at(75453, 0x217), kResizeBuffers, sizeof(kResizeBuffers), &ResizeBuffersHook);
 			if (s.fullscreen) {
-				p.AddInlineCall("resize target", at(75454, 0x10A), kResizeTarget, sizeof(kResizeTarget), &ResizeTargetHook);
+				p.AddInlineCall("resize target", at(75454, 0x10F), kResizeTarget, sizeof(kResizeTarget), &ResizeTargetHook);
 			} else {
 				if (s.disableBufferResize) p.AddBytes("no buffer resize", at(75453, 0x27), kNoResizeBuffers, kNoResizeBuffersNew, sizeof(kNoResizeBuffers));
 				if (s.disableTargetResize) p.AddBytes("no target resize", at(75454, 0x22), kNoResizeTarget, kNoResizeTargetNew, sizeof(kNoResizeTarget));
@@ -554,6 +584,7 @@ namespace skyshim::displaytweaks
 		const bool havePrefs = prefs.Load(PrefsPath());
 		g_settings = ReadSettings(ini, prefs);
 		const auto& s = g_settings;
+		for (const auto& w : ini.warnings) a_log("DISPLAY_TWEAKS warning: %s", w.c_str());
 		a_log("DISPLAY_TWEAKS settings: ini=%d custom=%d prefs=%d fullscreen=%d borderless=%d upscale=%d vsync=%u tearing=%d limit=%.6g mode=%s max_rr=%d buffers=%d latency=%d", haveMain, haveCustom, havePrefs, s.fullscreen, s.borderless,
 			s.upscale, s.vsync ? s.vsyncInterval : 0, s.tearing, s.gameLimit, s.limitMode ? "post" : "pre", s.maxRefreshRate, s.bufferCount, s.maxFrameLatency);
 
@@ -571,6 +602,7 @@ namespace skyshim::displaytweaks
 		}
 
 		AddPatches();
+		g_displaySites = g_patches.size();
 		if (!g_patches.Prepare(a_log)) { a_log("DISPLAY_TWEAKS=off (nothing was changed)"); return Result::kOff; }
 		if (TestMode("write") || TestMode("corrupt")) hooks::test::InjectWriteFailure(4, TestMode("corrupt"));
 		const auto state = g_patches.Commit(a_log);
@@ -596,7 +628,10 @@ namespace skyshim::displaytweaks
 		case kPostPostLoad:
 		case kDataLoaded:
 			Check("another module changed a hook during startup");
-			if (a_type == kDataLoaded && TestMode("passive")) GoPassive("test");
+			if (a_type == kDataLoaded) {
+				if (TestMode("passive")) GoPassive("test");
+				if (TestMode("lost")) g_testLost.store(true);
+			}
 			break;
 		case kInputLoaded:
 			if (g_limiterOn) if (auto* const ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menuSink);

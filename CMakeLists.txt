@@ -102,14 +102,16 @@ target_link_libraries(skyshim_renderperf PRIVATE CommonLibSSE::CommonLibSSE skys
 target_link_libraries(skyshim PRIVATE skyshim_renderperf)
 
 # SSE Display Tweaks の内蔵版(SlavicPotato、MIT。src/displaytweaks。原本は third_party/SSEDisplayTweaks-MIT)。
-add_library(skyshim_displaytweaks STATIC src/displaytweaks/displaytweaks.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp)
+add_library(skyshim_displaytweaks STATIC src/displaytweaks/displaytweaks.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
+	src/displaytweaks/window_hook.cpp)
 target_include_directories(skyshim_displaytweaks PRIVATE src)
 target_compile_options(skyshim_displaytweaks PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 target_compile_definitions(skyshim_displaytweaks PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
 target_link_libraries(skyshim_displaytweaks PRIVATE CommonLibSSE::CommonLibSSE skyshim_hooks)
 target_link_libraries(skyshim PRIVATE skyshim_displaytweaks)
 
-add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp)
+add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
+	src/displaytweaks/window_hook.cpp)
 target_include_directories(displaytweaks_test PRIVATE src)
 target_compile_options(displaytweaks_test PRIVATE /utf-8 /permissive-)
 

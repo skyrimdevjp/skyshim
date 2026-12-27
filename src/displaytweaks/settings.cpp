@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <optional>
 
 namespace skyshim::displaytweaks
 {
@@ -25,34 +26,63 @@ namespace skyshim::displaytweaks
 			return a_text.substr(first, a_text.find_last_not_of(space) - first + 1);
 		}
 
-		bool ToBool(const std::string* a_text, bool a_default)
+		// 値の後ろの注釈(空白の後の ; か #)を除く。
+		std::string_view Value(std::string_view a_text)
 		{
-			if (!a_text) return a_default;
-			const auto s = Lower(*a_text);
+			for (std::size_t i = 1; i < a_text.size(); ++i)
+				if ((a_text[i] == ';' || a_text[i] == '#') && (a_text[i - 1] == ' ' || a_text[i - 1] == '\t')) return Trim(a_text.substr(0, i));
+			return !a_text.empty() && (a_text[0] == ';' || a_text[0] == '#') ? std::string_view{} : a_text;
+		}
+
+		std::optional<bool> ToBool(std::string_view a_text)
+		{
+			const auto s = Lower(Value(a_text));
 			if (s == "true" || s == "yes" || s == "on" || s == "1") return true;
 			if (s == "false" || s == "no" || s == "off" || s == "0") return false;
-			return a_default;
+			return std::nullopt;
 		}
 
-		std::int64_t ToInt(const std::string* a_text, std::int64_t a_default)
+		// 全体が 1 つの数(後ろに a_units のどれかが付いてよい)のときだけ読む。
+		std::optional<double> ToNumber(std::string_view a_text, std::initializer_list<const char*> a_units = {})
 		{
-			if (!a_text) return a_default;
-			char*      end = nullptr;
-			const auto v = std::strtoll(a_text->c_str(), &end, 0);
-			return end != a_text->c_str() ? v : a_default;
+			const std::string s(Value(a_text));
+			if (s.empty() || !((s[0] >= '0' && s[0] <= '9') || s[0] == '-' || s[0] == '+' || s[0] == '.')) return std::nullopt;
+			char*        end = nullptr;
+			const double v = std::strtod(s.c_str(), &end);
+			if (end == s.c_str() || !std::isfinite(v)) return std::nullopt;
+			const auto rest = Lower(Trim(end));
+			if (!rest.empty() && std::none_of(a_units.begin(), a_units.end(), [&](const char* u) { return rest == u; })) return std::nullopt;
+			return v;
 		}
 
-		int Clamped(std::int64_t a_value, int a_low, int a_high) { return static_cast<int>(std::clamp<std::int64_t>(a_value, a_low, a_high)); }
-
-		int IndexOf(const std::string& a_text, std::initializer_list<const char*> a_names, int a_notFound)
+		std::optional<double> ToWhole(std::string_view a_text)
 		{
-			const auto s = Lower(a_text);
-			int        i = 0;
-			for (const auto* name : a_names) {
-				if (s == name) return i;
-				++i;
+			const auto v = ToNumber(a_text);
+			return v && *v == std::floor(*v) ? v : std::nullopt;
+		}
+
+		// _custom、本体の順に、a_parse が読めた最初の値。読めない値は、記録して飛ばす。
+		template <class T, class Parse>
+		std::optional<T> First(const IniPair& a_ini, std::string_view a_section, std::string_view a_key, const char* a_reason, Parse&& a_parse)
+		{
+			for (const auto* ini : { &a_ini.custom, &a_ini.main }) {
+				const auto* text = ini->Find(a_section, a_key);
+				if (!text) continue;
+				if (const auto v = a_parse(*text)) return static_cast<T>(*v);
+				a_ini.Warn(a_section, a_key, *text, a_reason);
 			}
-			return a_notFound;
+			return std::nullopt;
+		}
+
+		std::vector<std::string> Names(std::string_view a_text)
+		{
+			std::vector<std::string> out;
+			while (!a_text.empty()) {
+				const auto end = a_text.find(',');
+				if (const auto name = Trim(a_text.substr(0, end)); !name.empty()) out.push_back(Lower(name));
+				a_text.remove_prefix(end == std::string_view::npos ? a_text.size() : end + 1);
+			}
+			return out;
 		}
 	}
 
@@ -61,6 +91,7 @@ namespace skyshim::displaytweaks
 		std::ifstream file(a_path, std::ios::binary);
 		if (!file) return false;
 		const std::string text{ std::istreambuf_iterator<char>(file), {} };
+		if (text.starts_with("\xFF\xFE") || text.starts_with("\xFE\xFF")) return false;
 		Parse(text);
 		return true;
 	}
@@ -90,28 +121,68 @@ namespace skyshim::displaytweaks
 		return it != _values.end() ? &it->second : nullptr;
 	}
 
-	const std::string* IniPair::Find(std::string_view a_section, std::string_view a_key) const
+	void IniPair::Warn(std::string_view s, std::string_view k, std::string_view v, const char* a_reason) const
 	{
-		if (const auto* v = custom.Find(a_section, a_key)) return v;
-		return main.Find(a_section, a_key);
+		if (v.size() > 80) v = v.substr(0, 80);
+		auto text = "[" + std::string(s) + "] " + std::string(k) + "=" + std::string(v) + ": " + a_reason;
+		if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(std::move(text));
 	}
 
-	bool         IniPair::Bool(std::string_view s, std::string_view k, bool d) const { return ToBool(Find(s, k), d); }
-	std::int64_t IniPair::Int(std::string_view s, std::string_view k, std::int64_t d) const { return ToInt(Find(s, k), d); }
+	bool IniPair::Has(std::string_view s, std::string_view k) const { return custom.Find(s, k) || main.Find(s, k); }
 
-	float IniPair::Float(std::string_view s, std::string_view k, float d) const
+	bool IniPair::Bool(std::string_view s, std::string_view k, bool d) const { return First<bool>(*this, s, k, "not true or false, ignored", ToBool).value_or(d); }
+
+	int IniPair::Int(std::string_view s, std::string_view k, int d, int a_low, int a_high) const
 	{
-		const auto* text = Find(s, k);
-		if (!text) return d;
-		char*       end = nullptr;
-		const float v = std::strtof(text->c_str(), &end);
-		return end != text->c_str() && std::isfinite(v) ? v : d;
+		const auto v = First<double>(*this, s, k, "not a whole number, ignored", ToWhole);
+		if (!v) return d;
+		const double c = std::clamp<double>(*v, a_low, a_high);
+		if (c != *v) Warn(s, k, std::to_string(*v), "out of range, limited");
+		return static_cast<int>(c);
 	}
 
-	std::string IniPair::Text(std::string_view s, std::string_view k, const char* d) const
+	float IniPair::Float(std::string_view s, std::string_view k, float d, float a_low, float a_high) const
 	{
-		const auto* text = Find(s, k);
-		return text ? *text : d;
+		const auto v = First<double>(*this, s, k, "not a number, ignored", [](std::string_view t) { return ToNumber(t); });
+		if (!v) return d;
+		const double c = std::clamp<double>(*v, a_low, a_high);
+		if (c != *v) Warn(s, k, std::to_string(*v), "out of range, limited");
+		return static_cast<float>(c);
+	}
+
+	float IniPair::Fps(std::string_view s, std::string_view k, float d) const
+	{
+		const auto v = First<double>(*this, s, k, "not a usable frame rate (use frames per second), ignored", [](std::string_view t) {
+			auto n = ToNumber(t, { "fps", "hz" });
+			if (n && *n > 0.0 && *n < 5.0) n.reset();
+			return n;
+		});
+		if (!v) return d;
+		if (*v > 1000.0) Warn(s, k, std::to_string(*v), "limited to 1000");
+		return static_cast<float>(std::clamp(*v, -1000.0, 1000.0));
+	}
+
+	int IniPair::Word(std::string_view s, std::string_view k, std::initializer_list<const char*> a_words, int d) const
+	{
+		bool       unknown = false;
+		const auto v = First<int>(*this, s, k, "unknown value, ignored", [&](std::string_view t) -> std::optional<int> {
+			const auto word = Lower(Value(t));
+			int        i = 0;
+			for (const auto* w : a_words) {
+				if (word == w) return i;
+				++i;
+			}
+			unknown |= !word.empty();
+			return std::nullopt;
+		});
+		return v ? *v : unknown ? -1 : d;
+	}
+
+	std::string IniPair::Raw(std::string_view s, std::string_view k, const char* d) const
+	{
+		if (const auto* v = custom.Find(s, k)) return *v;
+		if (const auto* v = main.Find(s, k)) return *v;
+		return d;
 	}
 
 	bool Settings::HasLimits() const
@@ -126,8 +197,9 @@ namespace skyshim::displaytweaks
 		constexpr const char* W = "Window";
 		Settings s;
 		const auto screenMode = [&](const char* a_key, const char* a_prefKey, bool a_default) {
-			if (a_ini.Find(R, a_key)) return a_ini.Bool(R, a_key, a_default);
-			return ToBool(a_prefs.Find("Display", a_prefKey), a_default);
+			// ini に無いか、読めないときは、ゲームの設定に従う。
+			const auto* pref = a_prefs.Find("Display", a_prefKey);
+			return a_ini.Bool(R, a_key, pref ? ToBool(*pref).value_or(a_default) : a_default);
 		};
 		s.fullscreen = screenMode("Fullscreen", "bFull Screen", false);
 		s.borderless = screenMode("Borderless", "bBorderless", true);
@@ -136,18 +208,18 @@ namespace skyshim::displaytweaks
 		s.disableBufferResize = a_ini.Bool(R, "DisableBufferResizing", false);
 		s.disableTargetResize = a_ini.Bool(R, "DisableTargetResizing", false);
 		s.vsync = a_ini.Bool(R, "EnableVSync", true);
-		s.vsyncInterval = static_cast<std::uint32_t>(Clamped(a_ini.Int(R, "VSyncPresentInterval", 1), 1, 4));
-		s.maxRefreshRate = Clamped(a_ini.Int(R, "MaximumRefreshRate", 0), 0, 1000);
-		s.swapEffect = IndexOf(a_ini.Text(R, "SwapEffect", "auto"), { "auto", "discard", "sequential", "flip_sequential", "flip_discard" }, -1) - 1;
-		s.scalingMode = IndexOf(a_ini.Text(R, "ScalingMode", "default"), { "unspecified", "centered", "stretched" }, -1);
-		s.bufferCount = Clamped(a_ini.Int(R, "SwapBufferCount", 0), -1, 8);
-		s.maxFrameLatency = Clamped(a_ini.Int(R, "MaxFrameLatency", 0), 0, 16);
+		s.vsyncInterval = static_cast<std::uint32_t>(a_ini.Int(R, "VSyncPresentInterval", 1, 1, 4));
+		s.maxRefreshRate = a_ini.Int(R, "MaximumRefreshRate", 0, 0, 1000);
+		s.swapEffect = a_ini.Word(R, "SwapEffect", { "auto", "discard", "sequential", "flip_sequential", "flip_discard" }, 0) - 1;
+		s.scalingMode = a_ini.Word(R, "ScalingMode", { "unspecified", "centered", "stretched" }, -1);
+		s.bufferCount = a_ini.Int(R, "SwapBufferCount", 0, -1, 8);
+		s.maxFrameLatency = a_ini.Int(R, "MaxFrameLatency", 0, 0, 16);
 		s.tearing = a_ini.Bool(R, "EnableTearing", false);
-		s.limitMode = Clamped(a_ini.Int(R, "FramerateLimitMode", 0), 0, 1);
-		s.gameLimit = a_ini.Float(R, "FramerateLimit", -1.0f);
+		s.limitMode = a_ini.Int(R, "FramerateLimitMode", 0, 0, 1);
+		s.gameLimit = a_ini.Fps(R, "FramerateLimit", -1.0f);
 
 		const auto limit = [&](std::initializer_list<MenuKind> a_kinds, const char* a_key) {
-			const MenuLimit m{ a_ini.Float(R, a_key, 0.0f), a_ini.Bool(R, std::string(a_key) + "VSyncOff", true) };
+			const MenuLimit m{ a_ini.Fps(R, a_key, 0.0f), a_ini.Bool(R, std::string(a_key) + "VSyncOff", true) };
 			for (const auto kind : a_kinds) s.menu[static_cast<int>(kind)] = m;
 		};
 		using enum MenuKind;
@@ -165,35 +237,99 @@ namespace skyshim::displaytweaks
 		limit({ kConsole }, "UIFramerateLimitConsole");
 		limit({ kTween }, "UIFramerateLimitTween");
 		limit({ kSleepWait }, "UIFramerateLimitSleepWait");
-		s.loadingExtra = Clamped(a_ini.Int(R, "LoadingScreenLimitExtraTime", 0), 0, 15);
-		s.loadingExtraPostLoad = Clamped(a_ini.Int(R, "LoadingScreenLimitExtraTimePostLoad", 4), 0, 30);
+		s.loadingExtra = a_ini.Int(R, "LoadingScreenLimitExtraTime", 0, 0, 15);
+		s.loadingExtraPostLoad = a_ini.Int(R, "LoadingScreenLimitExtraTimePostLoad", 4, 0, 30);
 
 		if (!s.fullscreen) {
-			int        w = Clamped(ToInt(a_prefs.Find("Display", "iSize W"), 0), 0, 32768);
-			int        h = Clamped(ToInt(a_prefs.Find("Display", "iSize H"), 0), 0, 32768);
-			bool       change = false;
-			const auto text = a_ini.Text(R, "Resolution", "");
-			if (const auto x = text.find_first_of("xX"); x != std::string::npos) {
-				const int tw = std::atoi(text.c_str()), th = std::atoi(text.c_str() + x + 1);
-				if (tw > 0 && th > 0) { w = tw; h = th; change = true; }
+			// 1 辺は、D3D11 の上限の 16384 まで。それを超える画面は作れない。
+			constexpr double kLow = 32.0, kHigh = 16384.0;
+			const auto       size = [&](const char* a_key) { const auto* t = a_prefs.Find("Display", a_key); return t ? ToWhole(*t).value_or(0.0) : 0.0; };
+			const auto       valid = [&](double a_value) { return a_value >= kLow && a_value <= kHigh; };
+			double           w = size("iSize W"), h = size("iSize H");
+			bool             change = false;
+			struct Size { double w, h; };
+			std::optional<Size> set;
+			for (const auto* ini : { &a_ini.custom, &a_ini.main }) {
+				const auto* text = ini->Find(R, "Resolution");
+				if (!text) continue;
+				const auto value = Value(*text);
+				if (const auto x = value.find_first_of("xX"); x != std::string_view::npos) {
+					const auto tw = ToWhole(Trim(value.substr(0, x))), th = ToWhole(Trim(value.substr(x + 1)));
+					if (tw && th && valid(*tw) && valid(*th)) { set = Size{ *tw, *th }; break; }
+				}
+				if (!value.empty()) a_ini.Warn(R, "Resolution", *text, "not a usable size (for example 1920x1080), ignored");
 			}
-			if (const float scale = a_ini.Float(R, "ResolutionScale", -1.0f); scale > 0.0f && w > 0 && h > 0) {
-				w = static_cast<int>(static_cast<float>(w) * scale);
-				h = static_cast<int>(static_cast<float>(h) * scale);
-				change = true;
+			if (set) { w = set->w; h = set->h; change = true; }
+			if (a_ini.Has(R, "ResolutionScale")) {
+				const auto scale = First<double>(a_ini, R, "ResolutionScale", "not a number, ignored", [](std::string_view t) { return ToNumber(t); }).value_or(-1.0);
+				if (scale > 0.0 && valid(w) && valid(h)) {
+					if (valid(std::floor(w * scale)) && valid(std::floor(h * scale))) { w = std::floor(w * scale); h = std::floor(h * scale); change = true; }
+					else a_ini.Warn(R, "ResolutionScale", std::to_string(scale), "the size would be unusable, ignored");
+				}
 			}
-			if (change) { s.width = std::clamp(w, 32, 32768); s.height = std::clamp(h, 32, 32768); }
+			if (change) { s.width = static_cast<int>(w); s.height = static_cast<int>(h); }
 		}
 
 		// 元の 0.5.12 は [General] から読む。配布の ini は [Main] に書いているので、ini で false にしても効かない。元の動作のままにしてある。
 		s.adjustGameSettings = a_ini.Bool("General", "AdjustGameSettings", true);
+		// 配布の ini は [Main] に置いているが、元は [General] から読む(0.5.12)。動作は元に合わせ、効いていないことだけを知らせる。
+		if (!a_ini.Has("General", "AdjustGameSettings") && !a_ini.Bool("Main", "AdjustGameSettings", true)) a_ini.Warn("Main", "AdjustGameSettings", "false", "read from [General] only, as in the original; ignored");
 
 		s.disableGhosting = a_ini.Bool(W, "DisableProcessWindowsGhosting", false);
 		s.lockCursor = a_ini.Bool(W, "LockCursor", false);
 		s.forceMinimize = a_ini.Bool(W, "ForceMinimize", false);
 		s.autoCenter = !s.fullscreen && a_ini.Bool(W, "AutoCenter", false);
-		s.offsetX = Clamped(a_ini.Int(W, "OffsetX", 0), -100000, 100000);
-		s.offsetY = Clamped(a_ini.Int(W, "OffsetY", 0), -100000, 100000);
+		s.offsetX = a_ini.Int(W, "OffsetX", 0, -100000, 100000);
+		s.offsetY = a_ini.Int(W, "OffsetY", 0, -100000, 100000);
+
+		constexpr const char* H = "HAVOK";
+		constexpr const char* C = "Controls";
+		constexpr const char* M = "Miscellaneous";
+		constexpr const char* P = "Papyrus";
+		s.havok.enabled = a_ini.Bool(H, "Enabled", false);
+		s.havok.dynamic = a_ini.Bool(H, "DynamicMaxTimeScaling", true);
+		s.havok.minFps = (std::max)(a_ini.Fps(H, "MinimumFramerate", 60.0f), 30.0f);
+		if (const float v = a_ini.Fps(H, "MaximumFramerate", 0.0f); v > 0.0f) s.havok.maxFps = (std::max)(v, 30.0f);
+		s.havok.complexOffset = a_ini.Float(H, "MaxTimeComplexOffset", 30.0f, 0.0f, 30.0f);
+		s.havok.performance = a_ini.Bool(H, "PerformanceMode", false);
+		s.havok.damagePatch = a_ini.Bool(H, "PhysicsDamagePatch", true);
+		s.havok.damageMult = a_ini.Float(H, "PhysicsDamageMult", 1.0f, 0.0f, 1.0f);
+
+		auto& c = s.controls;
+		c.movement = a_ini.Bool(C, "ThirdPersonMovementFix", true);
+		c.movementThreshold = a_ini.Float(C, "MovementThreshold", 0.25f, 0.01f, 5.0f);
+		c.sitting = a_ini.Bool(C, "SittingHorizontalLookSensitivityFix", true);
+		c.map = a_ini.Bool(C, "MapMoveKeyboardSpeedFix", true);
+		c.mapSpeed = a_ini.Float(C, "MapMoveKeyboardSpeedMult", 1.0f, -20.0f, 20.0f);
+		c.vanityCamera = a_ini.Bool(C, "AutoVanityCameraSpeedFix", true);
+		c.dialogue = a_ini.Bool(C, "DialogueLookSpeedFix", true);
+		c.dialogueEdge = a_ini.Bool(C, "DialogueLookSmoothEdge", false);
+		c.gamepadCursor = a_ini.Bool(C, "GamepadCursorSpeedFix", true);
+		c.lockpick = a_ini.Bool(C, "LockpickRotationSpeedFix", true);
+		c.freeCameraVertical = a_ini.Bool(C, "FreeCameraVerticalSensitivityFix", true);
+		c.freeCameraMove = a_ini.Bool(C, "FreeCameraMovementSpeedFix", true);
+		c.verticalLook = a_ini.Bool(C, "VerticalLookSensitivityFix", true);
+		c.slowTimeCamera = a_ini.Bool(C, "SlowTimeCameraMovementFix", true);
+
+		s.misc.skipMissingIni = a_ini.Bool(M, "SkipMissingPluginINI", true);
+		s.misc.loadScreenFilter = a_ini.Bool(M, "LoadScreenFilter", false);
+		s.misc.noLensFlare = a_ini.Bool(M, "DisableWeatherLensFlare", false);
+		s.misc.noActorFade = a_ini.Bool(M, "DisableActorFade", false);
+		s.misc.noPlayerFade = a_ini.Bool(M, "DisablePlayerFade", false);
+		for (auto& name : Names(a_ini.Raw(M, "LoadScreenBlock", "All"))) {
+			if (name == "all") { s.misc.blockAll = true; break; }
+			s.misc.block.push_back(std::move(name));
+		}
+		for (auto& name : Names(a_ini.Raw(M, "LoadScreenAllow", ""))) {
+			if (name == "all") break;
+			s.misc.allow.push_back(std::move(name));
+		}
+
+		s.papyrus.expressionFix = a_ini.Bool(P, "SetExpressionOverridePatch", false);
+		s.papyrus.dynamicBudget = a_ini.Bool(P, "DynamicUpdateBudget", false);
+		s.papyrus.budgetBase = a_ini.Float(P, "UpdateBudgetBase", 1.2f, 0.1f, 4.0f);
+		s.papyrus.budgetMaxFps = a_ini.Float(P, "BudgetMaxFPS", 144.0f, 60.0f, 300.0f);
+		s.osd = a_ini.Bool("OSD", "Enable", false);
 		return s;
 	}
 
