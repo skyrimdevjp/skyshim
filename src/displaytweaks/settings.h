@@ -64,6 +64,22 @@ namespace skyshim::displaytweaks
 		bool  disableVSync{ true };
 	};
 
+	// [OSD] と、ほかの節の OSD の項目。
+	struct OsdSettings
+	{
+		enum Show : std::uint32_t { kFps = 1, kBareFps = 2, kFrametime = 4, kBareFrametime = 8, kCounter = 16, kVram = 32 };
+
+		bool          enabled{ false }, initiallyOn{ true }, autoScale{ true }, scaleToWindow{ true };
+		bool          havok{ false }, budget{ false }, overstressed{ true };
+		std::uint32_t show{ kFps | kFrametime };
+		float         interval{ 1.0f };                      // 秒
+		std::uint32_t comboKey{ 0x2A }, toggleKey{ 0xD2 };  // DirectInput の番号(左 Shift と Insert)
+		int           align{ 1 };                            // 1〜4 = 左上、右上、左下、右下
+		float         offsetX{ 4.0f }, offsetY{ 4.0f }, scaleX{ 1.0f }, scaleY{ 1.0f }, outline{ 1.0f };
+		float         color[4]{ 1.0f, 1.0f, 1.0f, 1.0f }, outlineColor[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+		std::string   fontFile;  // Data\SKSE\Plugins\SDTFonts の中の名前
+	};
+
 	struct Settings
 	{
 		// [Render]
@@ -116,7 +132,7 @@ namespace skyshim::displaytweaks
 			bool  expressionFix{ false }, dynamicBudget{ false };
 			float budgetBase{ 1.2f }, budgetMaxFps{ 144.0f };
 		} papyrus;
-		bool osd{ false };  // [OSD] Enable。まだ無いので、ログに書くだけ
+		OsdSettings osd;
 
 		bool HasLimits() const;
 	};

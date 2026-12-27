@@ -1121,7 +1121,7 @@ SOS の PgDn で性器が少ししか下に曲がらない、という報告の�
 - `SKYSHIM_SELFTEST` に `SKYSHIM_SELFTEST_DELETE=1` を足すと、ロードの後にそのセーブを消し、`.ess` と `.skse` の有無を記録する(`SKYSHIM_USER_DIR` を使うときだけ)。
 - 試験用のゲームの `Data\Scripts` に、`build-se\Scripts` の `.pex` を入れておく。無いまま `SKYSHIM_SELFTEST_PAPYRUS` を使うと、`not dispatched` の後に落ちる。
 
-**内蔵の Display Tweaks(D1、D2、既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
+**内蔵の Display Tweaks(既定 off)**: ログのフォルダに `displaytweaks.txt` を置くか、`SKYSHIM_DISPLAY_TWEAKS=1`。止めるのは `nodisplaytweaks.txt` / `SKYSHIM_NO_DISPLAY_TWEAKS`(こちらが優先)。設定は `SSEDisplayTweaks.ini` と `_custom.ini` を読む。
 
 - `SKYSHIM_DISPLAY_TWEAKS_TEST`(試験用): `write`、`corrupt`、`device`(1 回目の作成)、`device2`(2 回とも。ゲームは落ちる)、`passive`、`lost`(装置を失う)は失敗や休止を起こす。`rate` は 1 秒ごとに、表示の回数、制限、待ちと Present の時間、物理の時間をログに書く。
 - `tools\window_test.ps1 -GameDir <試験用のフォルダ> [-FullScreen] [-Cursor]`: 動いている試験用のゲームの大きさを変え、最小化して戻し、全画面と往復させる。`-Cursor` は、カーソルの固定と解除を調べる。

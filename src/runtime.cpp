@@ -406,7 +406,7 @@ namespace
 #endif
 	}
 
-	// SSE Display Tweaks の内蔵版(src/displaytweaks。MIT)。Havok と操作の修正がまだ無いので、既定は off。
+	// SSE Display Tweaks の内蔵版(src/displaytweaks。MIT)。実機での確認が残っているので、既定は off(docs\DISPLAY_TWEAKS_SPS_PLAN.md の 5.4)。
 	// 入れる: ログのフォルダに displaytweaks.txt を置くか、環境変数 SKYSHIM_DISPLAY_TWEAKS を設定する。
 	// 止める(こちらが優先): nodisplaytweaks.txt / SKYSHIM_NO_DISPLAY_TWEAKS。off のときは、外部の SSEDisplayTweaks.dll が今までどおり読み込まれる。
 	void InstallDisplayTweaks()

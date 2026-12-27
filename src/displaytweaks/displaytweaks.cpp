@@ -7,7 +7,7 @@
 //   - 作成に失敗したら元の設定でもう 1 回試す。装置が失われたとき、ほかの DLL が割り込みを替えたときは、元の動作に戻る(休止)。
 //   - tearing の付いた表示が断られたら(排他の全画面への切り替えなど)、その表示だけ tearing 無しでやり直す。
 //   - 元の WNDPROC は、ウィンドウごとに持つ(window_hook.cpp)。画面の作成の状態は、成功したときだけ替える(swap_chain.h)。
-// Havok、操作、そのほか、Papyrus は tweaks.cpp。
+// Havok、操作、そのほか、Papyrus は tweaks.cpp、OSD は osd.cpp。
 #include "displaytweaks.h"
 
 #include "frame_limiter.h"
@@ -27,15 +27,18 @@
 #include <wrl/client.h>
 
 // Windows.h を使うもの(CommonLib の後に置く)。
+#include "osd.h"
 #include "swap_chain.h"
 #include "tweaks.h"
 #include "window_hook.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 namespace skyshim::displaytweaks
 {
@@ -123,8 +126,59 @@ namespace skyshim::displaytweaks
 			g_log("DISPLAY_TWEAKS=passive (%s); the game's own presentation is used", a_reason);
 		}
 
+		// ---- OSD ----
+
+		Osd* g_osd = nullptr;  // 有効なときだけ作る。装置より後に壊すと危険なので、解放しない
+
+		// 組み込みのフォント(src/skyshim.rc)。
+		constexpr int kFontResource = 1201;
+
+		void CreateOsd(const DXGI_SWAP_CHAIN_DESC& a_desc, ID3D11Device* a_device, ID3D11DeviceContext* a_context)
+		{
+			if (!g_settings.osd.enabled || g_osd || g_passive.load()) return;
+			HMODULE self = nullptr;
+			GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&CreateOsd), &self);
+			const auto found = FindResourceW(self, MAKEINTRESOURCEW(kFontResource), MAKEINTRESOURCEW(10));  // RT_RCDATA
+			const auto font = found ? LoadResource(self, found) : nullptr;
+			if (!font) { g_log("DISPLAY_TWEAKS OSD=off (no built-in font)"); return; }
+			RECT       client{};
+			const bool known = GetClientRect(a_desc.OutputWindow, &client) && client.right > 0 && client.bottom > 0;
+			auto       osd = std::make_unique<Osd>();
+			if (!osd->Create(a_device, a_context, g_settings.osd, LockResource(font), SizeofResource(self, found), known ? static_cast<float>(a_desc.BufferDesc.Width) / static_cast<float>(client.right) : 1.0f,
+					known ? static_cast<float>(a_desc.BufferDesc.Height) / static_cast<float>(client.bottom) : 1.0f, g_log)) return;
+			for (int i = 0; i < 3; ++i) if (const auto line = tweaks::OsdLine(i)) osd->AddLine(line);
+			g_osd = osd.release();
+			g_log("DISPLAY_TWEAKS OSD=PASS (toggle key 0x%X with 0x%X)", g_settings.osd.toggleKey, g_settings.osd.comboKey);
+		}
+
+		// ゲームの画面に描く。描く先はゲームの持ち物を毎回読むので、画面を作り直しても古いものを使わない。
+		void DrawOsd()
+		{
+			const auto* const r = RE::BSGraphics::Renderer::GetRendererData();
+			if (r) g_osd->Draw(reinterpret_cast<ID3D11RenderTargetView*>(r->renderWindows[0].renderView));
+		}
+
+		class KeySink final : public RE::BSTEventSink<RE::InputEvent*>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
+			{
+				// 押し続けているキーも毎回届くので、組のキーの状態を覚えておく必要は無い(離した知らせを受け損ねても、押したままにならない)。
+				bool combo = false, toggle = false;
+				for (const auto* e = a_event ? *a_event : nullptr; e; e = e->next) {
+					const auto* const b = e->device == RE::INPUT_DEVICE::kKeyboard ? e->AsButtonEvent() : nullptr;
+					if (!b) continue;
+					if (b->idCode == g_settings.osd.comboKey && b->IsPressed()) combo = true;
+					if (b->idCode == g_settings.osd.toggleKey && b->IsDown()) toggle = true;
+				}
+				if (combo && toggle) g_log("DISPLAY_TWEAKS OSD %s", g_osd->Toggle() ? "shown" : "hidden");
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		KeySink g_keySink;
+
 		// 試験用(rate)。表示のスレッドだけが使う。
-		struct Rate { std::int64_t start{ 0 }, waited{ 0 }, presented{ 0 }; int frames{ 0 }; };
+		struct Rate { std::int64_t start{ 0 }, waited{ 0 }, presented{ 0 }, last{ 0 }, worst{ 0 }; int frames{ 0 }; };
 		Rate g_rate;
 		bool g_testRate = false;
 		std::atomic<bool> g_testLost{ false };
@@ -133,15 +187,17 @@ namespace skyshim::displaytweaks
 		{
 			const auto now = Ticks();
 			++g_rate.frames;
+			if (g_rate.last) g_rate.worst = (std::max)(g_rate.worst, now - g_rate.last);
+			g_rate.last = now;
 			if (g_rate.start && now - g_rate.start < g_frequency) return;
 			if (g_rate.start) {
 				const double ms = 1000.0 / static_cast<double>(g_frequency), n = g_rate.frames;
-				g_log("DISPLAY_TWEAKS rate fps=%.1f limit_us=%lld interval=%u flags=0x%X wait_ms=%.3f present_ms=%.3f", n * 1000.0 / ((now - g_rate.start) * ms), static_cast<long long>(a_limitUs), a_interval, a_flags,
-					g_rate.waited * ms / n, g_rate.presented * ms / n);
+				g_log("DISPLAY_TWEAKS rate fps=%.1f limit_us=%lld interval=%u flags=0x%X wait_ms=%.3f present_ms=%.3f worst_ms=%.2f worst_wake_ms=%.2f", n * 1000.0 / ((now - g_rate.start) * ms), static_cast<long long>(a_limitUs), a_interval, a_flags,
+					g_rate.waited * ms / n, g_rate.presented * ms / n, g_rate.worst * ms, static_cast<double>(g_limiter.TakeWorstWake()) / 1000.0);
 				tweaks::LogState();
 			}
 			g_rate = {};
-			g_rate.start = now;
+			g_rate.start = g_rate.last = now;
 		}
 
 		void WaitLimit(std::int64_t a_limitUs)
@@ -191,6 +247,7 @@ namespace skyshim::displaytweaks
 			}
 			UINT flags = interval == 0 && g_screen.tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
 			if (flags && g_skipTearing > 0) { --g_skipTearing; flags = 0; }
+			if (g_osd) DrawOsd();
 			const auto begin = g_testRate ? Ticks() : 0;
 			HRESULT hr = a_swapChain->Present(interval, flags);
 			if (g_testRate) g_rate.presented += Ticks() - begin;
@@ -207,6 +264,7 @@ namespace skyshim::displaytweaks
 				return hr;
 			}
 			if (g_limiterOn && limit > 0 && s.limitMode == 1) WaitLimit(limit);
+			if (g_osd) g_osd->EndFrame(static_cast<double>(Ticks()) / static_cast<double>(g_frequency));
 			if (g_testRate) CountFrame(limit, interval, flags);
 			return hr;
 		}
@@ -336,6 +394,7 @@ namespace skyshim::displaytweaks
 				g_upscaleRect = { 0, 0, static_cast<LONG>(desc.BufferDesc.Width), static_cast<LONG>(desc.BufferDesc.Height) };
 				g_upscaleWindow.store(desc.OutputWindow, std::memory_order_release);
 			}
+			if (a_device && a_context) CreateOsd(desc, *a_device, *a_context);
 			Check("a hook was changed before the device was created");
 			return hr;
 		}
@@ -622,7 +681,7 @@ namespace skyshim::displaytweaks
 		case hooks::State::kCorrupted: a_log("DISPLAY_TWEAKS=FAIL (cannot restore the game code)"); return Result::kCorrupted;
 		}
 		if (s.disableGhosting) DisableProcessWindowsGhosting();
-		a_log("DISPLAY_TWEAKS=PASS (%u display and %u gameplay patches; no OSD yet)", static_cast<unsigned>(g_displaySites), static_cast<unsigned>(g_patches.size() - g_displaySites));
+		a_log("DISPLAY_TWEAKS=PASS (%u display and %u gameplay patches)", static_cast<unsigned>(g_displaySites), static_cast<unsigned>(g_patches.size() - g_displaySites));
 		return Result::kActive;
 	}
 
@@ -645,6 +704,7 @@ namespace skyshim::displaytweaks
 			break;
 		case kInputLoaded:
 			if (g_limiterOn) if (auto* const ui = RE::UI::GetSingleton()) ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menuSink);
+			if (g_osd) if (auto* const input = RE::BSInputDeviceManager::GetSingleton()) static_cast<RE::BSTEventSource<RE::InputEvent*>*>(input)->AddEventSink(&g_keySink);
 			break;
 		case kPreLoadGame:
 			g_loadState.store(0);

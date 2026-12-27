@@ -53,7 +53,9 @@ namespace skyshim::displaytweaks
 				const auto wake = a_target - _margin;
 				WaitForSingleObject(_timer, static_cast<DWORD>(sleep * 1000 / _frequency) + 20);
 				// 遅れが大きければ、すぐに広げる。小さければ、少しずつ縮める。
-				const auto late = (std::max<std::int64_t>)(Now() - wake, 0) + 50 * us;
+				const auto woke = (std::max<std::int64_t>)(Now() - wake, 0);
+				_worst = (std::max)(_worst, woke);
+				const auto late = woke + 50 * us;
 				_margin = late > _margin ? late : _margin - (_margin - late) / 256;
 				_margin = std::clamp<std::int64_t>(_margin, 200 * us, 2000 * us);
 			}

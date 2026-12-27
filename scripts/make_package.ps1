@@ -116,6 +116,8 @@ foreach ($d in Get-ChildItem (Need (Join-Path $build 'vcpkg_installed\x64-window
 if ($WithCrashLogger) { Copy-Item (Need (Join-Path $SourceRoot 'CrashLoggerSSE\COPYING')) (Join-Path $lic 'CrashLogger-COPYING.txt') }
 Copy-Item (Need (Join-Path $SourceRoot 'SSEDisplayTweaks\LICENSE')) (Join-Path $lic 'SSEDisplayTweaks-LICENSE.txt')
 Copy-Item (Need (Join-Path $repo 'third_party\CommonLibSSE-NG-MIT\LICENSE')) (Join-Path $lic 'CommonLibSSE-NG-LICENSE.txt')
+# OSD の組み込みのフォント(skyshim.dll の中)。
+Copy-Item (Need (Join-Path $repo 'third_party\SSEDisplayTweaks-MIT\DroidSans-LICENSE.txt')) (Join-Path $lic 'DroidSans-LICENSE.txt')
 $skyshimLicense = Join-Path $repo 'LICENSE'
 # Skyshim は配布者の独自のソース。オープンソースのライセンスは付けない(リポジトリに LICENSE を置けば、それを入れる)。
 $skyshimLicenseNote = if (Test-Path $skyshimLicense) { Copy-Item $skyshimLicense (Join-Path $lic 'Skyshim-LICENSE.txt'); 'licenses\Skyshim-LICENSE.txt を参照' } else { '配布者の独自のソース(オープンソースのライセンスではない)。使っている CommonLibSSE-NG は MIT ライセンス' }
@@ -194,6 +196,7 @@ if ($builtInEngineFixes) {
 if ($WithCrashLogger) { $lines += '  Crash Logger SSE(作者: alandtse)  GPL-3.0 以降       licenses\CrashLogger-COPYING.txt、licenses\CrashLogger-NOTICE.txt' }
 $lines += '  SSE Display Tweaks(作者: SlavicPotato) MIT ライセンス licenses\SSEDisplayTweaks-LICENSE.txt'
 $lines += '  Skyshim が使う CommonLibSSE-NG       MIT ライセンス      licenses\CommonLibSSE-NG-LICENSE.txt'
+$lines += '  Droid Sans(skyshim.dll に入っているフォント)  Apache License 2.0  licenses\DroidSans-LICENSE.txt'
 $lines += ('  skyshim.dll に入っているライブラリの著作権表示: licenses\<名前>-copyright.txt({0})' -f ($thirdParty -join '、'))
 $lines += ('  Skyshim 自身のライセンス: {0}' -f $skyshimLicenseNote)
 $lines += ''

@@ -1,0 +1,2 @@
+// OSD の組み込みのフォント(Droid Sans、Apache-2.0。src/displaytweaks/displaytweaks.cpp の kFontResource)
+1201 10 "../third_party/SSEDisplayTweaks-MIT/SSETweaks/droidsans.font"

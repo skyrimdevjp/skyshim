@@ -86,6 +86,76 @@ namespace skyshim::displaytweaks
 		}
 	}
 
+	namespace
+	{
+		// 空白で区切った a_least〜a_most 個の数。1 つでも読めないか、範囲の外なら空。
+		std::vector<float> Numbers(std::string_view a_text, std::size_t a_least, std::size_t a_most, double a_low, double a_high)
+		{
+			std::vector<float> out;
+			for (auto rest = Trim(Value(a_text)); !rest.empty();) {
+				const auto end = rest.find_first_of(" \t");
+				const auto v = ToNumber(rest.substr(0, end));
+				if (!v || *v < a_low || *v > a_high || out.size() == a_most) return {};
+				out.push_back(static_cast<float>(*v));
+				rest = end == std::string_view::npos ? std::string_view{} : Trim(rest.substr(end));
+			}
+			return out.size() < a_least ? std::vector<float>{} : out;
+		}
+
+		OsdSettings ReadOsd(const IniPair& a_ini)
+		{
+			constexpr const char* O = "OSD";
+			using Osd = OsdSettings;
+			OsdSettings s;
+			s.enabled = a_ini.Bool(O, "Enable", false);
+			s.havok = a_ini.Bool("HAVOK", "OSDStatsEnabled", false);
+			s.budget = a_ini.Bool("Papyrus", "OSDStatsEnabled", false);
+			s.overstressed = a_ini.Bool("Papyrus", "OSDWarnVMOverstressed", true);
+			if (!s.enabled) return s;
+			s.initiallyOn = a_ini.Bool(O, "InitiallyOn", true);
+			s.autoScale = a_ini.Bool(O, "AutoScale", true);
+			s.scaleToWindow = a_ini.Bool(O, "ScaleToWindow", true);
+			s.interval = a_ini.Float(O, "UpdateInterval", 1.0f, 0.01f, 900.0f);
+			constexpr std::uint8_t combos[] = { 0x2A, 0x36, 0x1D, 0x9D, 0x38, 0xB8, 0xDB, 0xDC };  // 左右の Shift、Ctrl、Alt、Win
+			const int combo = a_ini.Int(O, "ComboKey", 1, -100000, 100000);
+			s.comboKey = combos[combo >= 1 && combo <= 8 ? combo - 1 : 0];
+			const int key = a_ini.Int(O, "ToggleKey", 0xD2, -100000, 100000);
+			if (key > 0 && key < 256) s.toggleKey = static_cast<std::uint32_t>(key);
+			else a_ini.Warn(O, "ToggleKey", std::to_string(key), "not a key, Insert is used");
+			const int align = a_ini.Int(O, "Align", 1, -100000, 100000);
+			s.align = align >= 1 && align <= 4 ? align : 1;
+			s.outline = a_ini.Float(O, "OutlineOffset", 1.0f, -20.0f, 20.0f);
+			s.fontFile = std::string(Value(a_ini.Raw(O, "FontFile", "")));
+
+			const auto list = [&](const char* a_key, std::size_t a_least, std::size_t a_most, double a_low, double a_high) {
+				const auto text = a_ini.Raw(O, a_key, "");
+				auto       v = Numbers(text, a_least, a_most, a_low, a_high);
+				if (v.empty() && !text.empty()) a_ini.Warn(O, a_key, text, "not usable numbers, the default is used");
+				return v;
+			};
+			if (const auto v = list("Offset", 1, 2, -100000.0, 100000.0); !v.empty()) { s.offsetX = v[0]; if (v.size() > 1) s.offsetY = v[1]; }
+			if (const auto v = list("Scale", 1, 2, 0.05, 20.0); !v.empty()) { s.scaleX = v[0]; s.scaleY = v.back(); }
+			const auto color = [&](const char* a_key, float (&a_out)[4]) {
+				const auto v = list(a_key, 3, 4, 0.0, 255.0);
+				for (std::size_t i = 0; i < v.size(); ++i) a_out[i] = v[i] / 255.0f;
+			};
+			color("Color", s.color);
+			color("OutlineColor", s.outlineColor);
+
+			constexpr struct { const char* name; std::uint32_t flag; } items[] = {
+				{ "fps", Osd::kFps }, { "bare_fps", Osd::kBareFps }, { "frametime", Osd::kFrametime }, { "bare_frametime", Osd::kBareFrametime }, { "counter", Osd::kCounter }, { "vram", Osd::kVram },
+				{ "all", Osd::kFps | Osd::kFrametime | Osd::kCounter | Osd::kVram },
+			};
+			s.show = 0;
+			for (const auto& name : Names(a_ini.Raw(O, "Show", "fps,frametime"))) {
+				const auto* const it = std::find_if(std::begin(items), std::end(items), [&](const auto& i) { return name == i.name; });
+				if (it != std::end(items)) s.show |= it->flag;
+				else a_ini.Warn(O, "Show", name, "unknown item, ignored");
+			}
+			return s;
+		}
+	}
+
 	bool Ini::Load(const std::filesystem::path& a_path)
 	{
 		std::ifstream file(a_path, std::ios::binary);
@@ -329,7 +399,7 @@ namespace skyshim::displaytweaks
 		s.papyrus.dynamicBudget = a_ini.Bool(P, "DynamicUpdateBudget", false);
 		s.papyrus.budgetBase = a_ini.Float(P, "UpdateBudgetBase", 1.2f, 0.1f, 4.0f);
 		s.papyrus.budgetMaxFps = a_ini.Float(P, "BudgetMaxFPS", 144.0f, 60.0f, 300.0f);
-		s.osd = a_ini.Bool("OSD", "Enable", false);
+		s.osd = ReadOsd(a_ini);
 		return s;
 	}
 

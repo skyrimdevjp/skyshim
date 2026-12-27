@@ -6,7 +6,7 @@
 //   - 座ったときの視点は、式の途中で打ち消し合う感度の設定(fMouseHeading*)を掛けない(結果は同じ。感度 0 のときに NaN にならない)。
 //   - 物理の時間は、自分のフレームの時間が読めない値のとき、最も短い時間を使う(havok.h)。
 //   - 視点の上下感度とスロー中のカメラは、1.5.97 では元も何もしない。上下感度は、内蔵の Engine Fixes が直す。
-//   - OSD の表示(OSDStatsEnabled、OSDWarnVMOverstressed)は、まだ無い。
+//   - OSD の値は、更新の時点の値を出す(元は、前の更新からの平均)。
 #include "havok.h"
 #include "stubs.h"
 
@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cwchar>
 #include <limits>
 
 #if !defined(SKYRIM_SUPPORT_AE)  // 場所と命令は 1.5.97 のもの
@@ -54,6 +55,8 @@ namespace skyshim::displaytweaks::tweaks
 		RE::Setting*   g_steps = nullptr;
 		RE::Setting*   g_stepsComplex = nullptr;
 		float          g_oldMaxTime = 0.0f, g_oldMaxTimeComplex = 0.0f;
+		std::int32_t   g_oldSteps = 0, g_oldStepsComplex = 0;
+		bool           g_complex = false;  // 最後の計算で、複雑な場面の値を使った(OSD に出す)
 		bool           g_fixedTime = false;  // 起動のときに 1 回だけ決めた(DynamicMaxTimeScaling=false)
 		// 表示が休止した。こちらのフレーム制限が無くなるので、最大 FPS の見込みは使えない。
 		std::atomic<bool> g_passive{ false };
@@ -66,6 +69,7 @@ namespace skyshim::displaytweaks::tweaks
 
 		void PhysicsTimeHook(float a_time, bool a_complex, std::uint8_t a_unk)
 		{
+			g_complex = a_complex;
 			if (g_maxTime) {
 				auto range = g_range;
 				if (g_passive.load(std::memory_order_relaxed)) range.shortest = (std::min)(range.shortest, 1.0f / 240.0f);
@@ -280,7 +284,6 @@ namespace skyshim::displaytweaks::tweaks
 				a_log("DISPLAY_TWEAKS papyrus budget: %.6g ms at 60 FPS or less, %.6g ms at %.6g FPS", p.budgetBase, p.budgetBase * 60.0f / p.budgetMaxFps, p.budgetMaxFps);
 			}
 		}
-		if (a_settings.osd) a_log("DISPLAY_TWEAKS note: the on-screen display is not built in yet");
 	}
 
 	void OnGameSettingsLoaded()
@@ -304,6 +307,8 @@ namespace skyshim::displaytweaks::tweaks
 		}
 		g_oldMaxTime = time->data.f;
 		g_oldMaxTimeComplex = complex->data.f;
+		g_oldSteps = g_steps->data.i;
+		g_oldStepsComplex = g_stepsComplex->data.i;
 		g_maxTimeComplex = &complex->data.f;
 		g_maxTime = &time->data.f;
 	}
@@ -348,6 +353,29 @@ namespace skyshim::displaytweaks::tweaks
 		if (!g_fixedTime || !g_maxTime) return;
 		*g_maxTime = g_oldMaxTime;
 		*g_maxTimeComplex = g_oldMaxTimeComplex;
+		g_steps->data.i = g_oldSteps;
+		g_stepsComplex->data.i = g_oldStepsComplex;
+		g_log("DISPLAY_TWEAKS physics: back to the game's values, fMaxTime %.6g fMaxTimeComplex %.6g steps %d/%d", g_oldMaxTime, g_oldMaxTimeComplex, g_oldSteps, g_oldStepsComplex);
+	}
+
+	LineFn OsdLine(int a_index)
+	{
+		const auto& s = g_settings;
+		switch (a_index) {
+		case 0:
+			if (!s.osd.havok || !g_physicsTime || !g_maxTime) return nullptr;
+			return [](wchar_t* a_text, std::size_t a_size) { swprintf_s(a_text, a_size, g_complex ? L"fMaxTimeComplex: %.4g" : L"fMaxTime: %.4g", g_complex ? *g_maxTimeComplex : *g_maxTime); };
+		case 1:
+			if (!s.osd.budget || !s.papyrus.dynamicBudget) return nullptr;
+			return [](wchar_t* a_text, std::size_t a_size) { swprintf_s(a_text, a_size, L"fUpdateBudgetMS: %.4g", *g_budgetMs); };
+		case 2:
+			if (!s.osd.overstressed) return nullptr;
+			return [](wchar_t* a_text, std::size_t a_size) {
+				const auto* const vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+				if (vm && vm->overstressed) wcscpy_s(a_text, a_size, L"VM Overstressed");
+			};
+		}
+		return nullptr;
 	}
 
 	void LogState()

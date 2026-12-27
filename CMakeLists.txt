@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(skyshim LANGUAGES CXX)
+if(NOT SKYSHIM_LE)
+	enable_language(RC)  # src/skyshim.rc(OSD のフォント)
+endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -102,13 +105,20 @@ target_link_libraries(skyshim_renderperf PRIVATE CommonLibSSE::CommonLibSSE skys
 target_link_libraries(skyshim PRIVATE skyshim_renderperf)
 
 # SSE Display Tweaks の内蔵版(SlavicPotato、MIT。src/displaytweaks。原本は third_party/SSEDisplayTweaks-MIT)。
+find_package(directxtk CONFIG REQUIRED)
 add_library(skyshim_displaytweaks STATIC src/displaytweaks/displaytweaks.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
-	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp src/displaytweaks/tweaks.cpp)
+	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp src/displaytweaks/tweaks.cpp src/displaytweaks/osd.cpp)
 target_include_directories(skyshim_displaytweaks PRIVATE src)
 target_compile_options(skyshim_displaytweaks PRIVATE /utf-8 /permissive- /Zc:preprocessor /Zi)
 target_compile_definitions(skyshim_displaytweaks PRIVATE $<$<BOOL:${SKYRIM_SUPPORT_AE}>:SKYRIM_SUPPORT_AE=1>)
-target_link_libraries(skyshim_displaytweaks PRIVATE CommonLibSSE::CommonLibSSE skyshim_hooks xbyak::xbyak)
+target_link_libraries(skyshim_displaytweaks PRIVATE CommonLibSSE::CommonLibSSE skyshim_hooks xbyak::xbyak Microsoft::DirectXTK)
 target_link_libraries(skyshim PRIVATE skyshim_displaytweaks)
+target_sources(skyshim PRIVATE src/skyshim.rc)
+
+add_executable(osd_test tests/osd_test.cpp src/displaytweaks/osd.cpp)
+target_include_directories(osd_test PRIVATE src)
+target_compile_options(osd_test PRIVATE /utf-8 /permissive-)
+target_link_libraries(osd_test PRIVATE Microsoft::DirectXTK d3d11 dxgi)
 
 add_executable(displaytweaks_test tests/displaytweaks_test.cpp src/displaytweaks/settings.cpp src/displaytweaks/frame_limiter.cpp
 	src/displaytweaks/window_hook.cpp src/displaytweaks/stubs.cpp)

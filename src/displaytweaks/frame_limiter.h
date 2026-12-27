@@ -21,12 +21,16 @@ namespace skyshim::displaytweaks
 		// 前の予定から a_limitUs マイクロ秒たつまで待つ。同じスレッドから呼ぶ。メモリの確保、ロック、ログは使わない。
 		void Wait(std::int64_t a_limitUs);
 
+		// 前に呼んでからの、タイマーが頼んだ時刻より遅れて起きた最大の時間(マイクロ秒)。試験用。
+		std::int64_t TakeWorstWake() { const auto v = _worst; _worst = 0; return v * 1000000 / _frequency; }
+
 	private:
 		void WaitUntil(std::int64_t a_target);
 
 		void*        _timer{ nullptr };
 		std::int64_t _frequency{ 10000000 };
 		std::int64_t _deadline{ 0 };
+		std::int64_t _worst{ 0 };
 		std::int64_t _margin{ 0 };  // タイマーの遅れに備えて、早めに起きる長さ
 	};
 }
