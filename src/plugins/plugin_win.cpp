@@ -62,6 +62,26 @@ namespace skyshim::plugins::win
 		return _wcsicmp(d.substr(0, dp).c_str(), e.substr(0, ep).c_str()) == 0;
 	}
 
+	bool ImportsDll(const std::wstring& a_path, const char* a_dll)
+	{
+		// 読み取り専用で、実行するときと同じ並びに置く(DllMain は呼ばれない)。
+		const HMODULE module = LoadLibraryExW(a_path.c_str(), nullptr, LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+		if (!module) return false;
+		const auto* const base = reinterpret_cast<const std::uint8_t*>(reinterpret_cast<std::uintptr_t>(module) & ~std::uintptr_t{ 3 });
+		const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+		const std::size_t image = nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR_MAGIC ? nt->OptionalHeader.SizeOfImage : 0;  // 32 ビットの DLL は見ない
+		const std::size_t length = std::strlen(a_dll) + 1;
+		bool              found = false;
+		std::size_t       at = image ? nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress : 0;
+		for (; at && !found && at + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= image; at += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+			const std::size_t name = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + at)->Name;
+			if (!name) break;
+			found = name + length <= image && _strnicmp(reinterpret_cast<const char*>(base + name), a_dll, length) == 0;
+		}
+		FreeLibrary(module);
+		return found;
+	}
+
 	int CallVoid(void* a_fn)
 	{
 		__try {

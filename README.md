@@ -11,6 +11,7 @@
 | Actor Limit Fix 5 | ソースを [src/actorlimitfix](src/actorlimitfix) に取り込んだ(作者の許可あり)。Scrambled Bugs と同じ形で読み込む。外部の `ActorLimitFix.dll` は読み飛ばす。1.5.97 だけ |
 | Crash Logger | GPL なのでコードは写さず、同じ働きを [src/crash](src/crash) に自作した。ログは `Skyshim\crash-<日時>.log` |
 | Animation Queue Fix | これも GPL なので [src/animqueuefix](src/animqueuefix) に自作した。外部の DLL は読み飛ばす |
+| SKSE Menu Framework(v1 の SDK) | SDK(MIT)の API を [sdk/menuframework](sdk/menuframework) に移植した。SDK に本体のソースは無いので、画面を出す側は [src/menuframework](src/menuframework) に自作した。ImGui は amateras の 1.92.9 で、`skyshim.dll` と同じフォルダに置く `skyshim_menuframework.dll` に入っている。元の SDK でビルドしたプラグインは、ビルドし直す必要がある。v3 用のプラグインには対応していない。1.5.97 だけ |
 
 Scrambled Bugs と Actor Limit Fix が使う作者の共通ライブラリ(Shared)は [src/kernalsegg_shared](src/kernalsegg_shared) にあり、元の DLL と同じく、プラグインごとに別にビルドしています。この 2 つは、`skyshim.dll` と同じフォルダに置く `skyshim_kernalsegg.dll` に入っています(DLL の読み込みの時点で Address Library を開くので、MO2 の仮想フォルダが働いてから読み込む必要があるため。docs/PROBLEMS.md の問題 61)。
 

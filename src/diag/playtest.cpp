@@ -4,6 +4,7 @@
 
 #include "../engine.h"
 #include "../mainthread.h"
+#include "../menuframework/menuframework.h"
 #include "../user_dir.h"
 
 #include "RE/Skyrim.h"
@@ -370,6 +371,102 @@ namespace skyshim::diag
 			WaitFor(15.0, [] { return !RE::PlayerCharacter::GetSingleton()->IsInCombat(); });
 		}
 
+		// ゲームが配ったキーを数える。メニュー(src/menuframework)が取ったものは、ここまで来ない。
+		class KeyCounter final : public RE::BSTEventSink<RE::InputEvent*>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
+			{
+				for (const auto* e = a_event ? *a_event : nullptr; e; e = e->next)
+					if (const auto* const b = e->AsButtonEvent(); b && b->GetDevice() == RE::INPUT_DEVICE::kKeyboard && b->GetIDCode() == kKey) ++count;
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			static constexpr std::uint32_t kKey = 0x44;  // F10。ゲームでは何も起きないキー(J などは、名前を付けずに渡しても、ゲームが番号で見て画面を開く)
+			std::atomic<int> count{ 0 };
+		};
+		KeyCounter g_keys;
+
+		// SDK で作ったプラグインの設定画面。例のプラグイン(menuframework_example.dll)を入れて使う。
+		// 入力は、機器から読んだものと同じ列に足すので、メニューの割り込みより前から通る。
+		void ModMenu()
+		{
+			const auto tap = [](std::uint32_t a_key) {
+				for (const float value : { 1.0f, 0.0f }) {
+					Main([a_key, value] { RE::BSInputEventQueue::GetSingleton()->AddButtonEvent(RE::INPUT_DEVICE::kKeyboard, static_cast<std::int32_t>(a_key), value, value > 0.0f ? 0.0f : 0.1f, RE::BSFixedString("")); });
+					std::this_thread::sleep_for(100ms);
+				}
+			};
+			struct Now { float hour; bool open, frozen, paused; };
+			const auto now = [] { return Now{ RE::Calendar::GetSingleton()->GetHour(), menuframework::IsActive(), RE::Main::GetSingleton()->freezeTime, RE::UI::GetSingleton()->GameIsPaused() }; };
+			// 開いているか、ゲームの時間が進むか、キーがゲームに届くか。
+			const auto check = [&](const char* a_when, bool a_open) {
+				const int before = g_keys.count;
+				tap(KeyCounter::kKey);
+				const int reached = g_keys.count - before;
+				const Now from = Main(now);
+				std::this_thread::sleep_for(2s);
+				const bool moved = Main(now).hour != from.hour;
+				const bool ok = from.open == a_open && from.frozen == a_open && (reached == 0) == a_open && moved != a_open;
+				g_log("PLAYTEST menu %s=%s (open=%d frozen=%d clock moved=%d keys reached the game=%d)", a_when, ok ? "PASS" : "FAIL", from.open, from.frozen, moved, reached);
+			};
+			Main([] { static_cast<RE::BSTEventSource<RE::InputEvent*>*>(RE::BSInputDeviceManager::GetSingleton())->AddEventSink(&g_keys); });
+			check("before", false);
+			tap(0x3B);  // F1
+			check("opened", true);
+			for (const std::uint32_t key : { 0xD0, 0x1C, 0xD0, 0x1C }) { tap(key); std::this_thread::sleep_for(200ms); }  // ↓(節)、Enter で開く、↓(最初の項目)、Enter で選ぶ
+			g_log("PLAYTEST menu shown");  // ここで、外から画面を撮ってよい
+			std::this_thread::sleep_for(8s);
+			tap(0x01);  // Esc
+			check("closed", false);
+
+			// 時間を止めるものが、ほかにもあるとき。止めた側が解除するまで止まったままで、解除した後に止まったままにならないか。
+			const auto time = [&](const char* a_when, bool a_open, bool a_frozen, bool a_paused) {
+				std::this_thread::sleep_for(500ms);
+				const Now at = Main(now);
+				g_log("PLAYTEST menu %s=%s (open=%d frozen=%d paused=%d)", a_when, at.open == a_open && at.frozen == a_frozen && at.paused == a_paused ? "PASS" : "FAIL", at.open, at.frozen, at.paused);
+			};
+			constexpr std::uint32_t kF1 = 0x3B;
+			tap(kF1);
+			Console("tfc 1");
+			time("free camera while open", true, true, false);
+			tap(kF1);
+			time("closed in free camera", false, true, false);
+			tap(kF1);
+			tap(kF1);
+			time("opened and closed in free camera", false, true, false);
+			tap(kF1);
+			Console("tfc");
+			time("free camera off while open", true, true, false);
+			tap(kF1);
+			time("closed after free camera", false, false, false);
+			const auto journal = [](bool a_show) {
+				Menu(RE::JournalMenu::MENU_NAME, a_show ? RE::UI_MESSAGE_TYPE::kShow : RE::UI_MESSAGE_TYPE::kHide);
+				if (!WaitFor(5.0, [a_show] { return Open(RE::JournalMenu::MENU_NAME) == a_show; })) g_log("PLAYTEST menu journal=FAIL (did not %s)", a_show ? "open" : "close");
+			};
+			tap(kF1);
+			journal(true);
+			time("journal while open", true, true, true);
+			tap(kF1);
+			time("closed in the journal", false, false, true);
+			tap(kF1);
+			journal(false);
+			time("journal closed while open", true, true, false);
+
+			// 開いたままのロード。
+			Main([] { RE::BGSSaveLoadManager::GetSingleton()->Save("SkyshimPlayTest"); });
+			std::this_thread::sleep_for(6s);
+			Main([] { RE::BGSSaveLoadManager::GetSingleton()->Load("SkyshimPlayTest", false); });
+			std::this_thread::sleep_for(3s);
+			const bool loaded = WaitFor(60.0, [] { const auto* p = RE::PlayerCharacter::GetSingleton(); return p && p->Is3DLoaded() && !Open(RE::LoadingMenu::MENU_NAME) && !Open(RE::FaderMenu::MENU_NAME); });
+			if (!loaded) g_log("PLAYTEST menu load=FAIL (the save was not loaded)");
+			check("open after loading", true);
+			tap(kF1);
+			check("closed after loading", false);
+			Main([] { static_cast<RE::BSTEventSource<RE::InputEvent*>*>(RE::BSInputDeviceManager::GetSingleton())->RemoveEventSink(&g_keys); });
+			tap(kF1);  // 開いたまま、ゲームを終わる
+			time("left open", true, true, false);
+		}
+
 		struct Ending { const char* line; bool quit; };  // 最後にログへ書く行と、ゲームを終了させるか
 
 		Ending Steps()
@@ -392,6 +489,7 @@ namespace skyshim::diag
 			step("dialogue", Dialogue);
 			step("lockpick", Lockpick);
 			step("combat", Combat);
+			if (only.find("menu") != std::string::npos) ModMenu();  // 例のプラグインが要るので、1(全部)には入れない
 			State("end");
 			if (only == "1" || only.find("osd") != std::string::npos) {
 				// 内蔵の OSD の切り替え(左の Shift + Insert)。2 回押して、元に戻す。
